@@ -1,0 +1,760 @@
+/**
+ * NuevaVentaScreen — Caja rápida (solo CONTADO)
+ *
+ * Flujo:
+ *  1. Busca productos por texto O por voz (micrófono → interpreta IA)
+ *  2. Arma el carrito con +/- cantidad y precio editable
+ *  3. Selecciona método de pago
+ *  4. Al confirmar → descuenta stock + registra venta
+ *  5. Si método = Yape o Plin → muestra QR de cobro del negocio
+ */
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import {
+  View, Text, StyleSheet, ScrollView, TouchableOpacity,
+  TextInput, ActivityIndicator, Alert, Modal, Image,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { useRouter } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
+import { Audio } from 'expo-av';
+import Toast from 'react-native-toast-message';
+
+import { inventarioApi, ventasApi } from '../../services/api';
+import { useAuthStore } from '../../store/authStore';
+import { solicitarPermisoMicrofono } from '../../services/permisos';
+import { VOZ_PRESET } from '../../components/common/BotonVoz';
+import { emparejarProducto } from '../../utils/matchProducto';
+import { Colors, Typography, Spacing, Radius, moderateScale, Shadow } from '../../theme';
+
+// ─── Tipos ────────────────────────────────────────────────────────────────────
+
+interface Producto {
+  id: string;
+  nombre: string;
+  precio_venta: number;
+  stock_actual: number;
+  unidad_venta: string;
+}
+
+interface Linea {
+  producto_id: string;
+  descripcion: string;
+  cantidad: number;
+  precio_unitario: number;
+  descuento: number;
+  unidad: string;
+  stock_max: number;
+}
+
+// ─── Métodos de pago ──────────────────────────────────────────────────────────
+
+const METODOS = [
+  { value: 'EFECTIVO', label: 'Efectivo',  icon: 'cash-outline',           color: '#16A34A' },
+  { value: 'YAPE',     label: 'Yape',      icon: 'qr-code-outline',        color: '#7C3AED' },
+  { value: 'PLIN',     label: 'Plin',      icon: 'qr-code-outline',        color: '#0EA5E9' },
+  { value: 'IZIPAY',   label: 'Izipay',    icon: 'card-outline',            color: '#EA580C' },
+  { value: 'TARJETA',  label: 'Tarjeta',   icon: 'card-outline',            color: '#2563EB' },
+  { value: 'MIXTO',    label: 'Mixto',     icon: 'wallet-outline',          color: Colors.gray600 },
+] as const;
+
+// ─── Componente principal ─────────────────────────────────────────────────────
+
+export default function NuevaVentaScreen() {
+  const router = useRouter();
+  const { personalizacion } = useAuthStore();
+
+  const [metodoPago, setMetodoPago] = useState<string>('EFECTIVO');
+  const [lineas, setLineas] = useState<Linea[]>([]);
+  const [notas, setNotas] = useState('');
+  const [guardando, setGuardando] = useState(false);
+
+  // Búsqueda de productos
+  const [searchProd, setSearchProd] = useState('');
+  const [productos, setProductos] = useState<Producto[]>([]);
+  const [buscandoProd, setBuscandoProd] = useState(false);
+  const [showProdList, setShowProdList] = useState(false);
+
+  // Voz
+  const [grabando, setGrabando] = useState(false);
+  const [interpretando, setInterpretando] = useState(false);
+  const [ultimaTranscripcion, setUltimaTranscripcion] = useState('');
+  const recordingRef = useRef<Audio.Recording | null>(null);
+
+  // Catálogo precargado (con stock) para emparejar lo dictado por voz sin
+  // ida-y-vuelta al servidor por cada producto — clave para que sea rápido.
+  const [catalogo, setCatalogo] = useState<Producto[]>([]);
+  const catalogoRef = useRef<Producto[]>([]);
+
+  // QR modal post-venta
+  const [qrVisible, setQrVisible] = useState(false);
+  const [qrBase64, setQrBase64] = useState<string | null>(null);
+  const [qrMetodo, setQrMetodo] = useState('');
+  const [ventaGuardada, setVentaGuardada] = useState(false);
+
+  // ── Catálogo (precarga para emparejar voz rápido) ────────────────────────────
+
+  const cargarCatalogo = useCallback(async (): Promise<Producto[]> => {
+    try {
+      const r = await inventarioApi.listarProductos();
+      // Las ventas NO están sujetas al stock: se listan todos los productos
+      // activos, tengan o no stock registrado. El stock es solo informativo.
+      const todos: Producto[] = r.data;
+      catalogoRef.current = todos;
+      setCatalogo(todos);
+      return todos;
+    } catch {
+      return catalogoRef.current;
+    }
+  }, []);
+
+  useEffect(() => {
+    cargarCatalogo();
+  }, [cargarCatalogo]);
+
+  // ── Búsqueda de productos ────────────────────────────────────────────────────
+
+  useEffect(() => {
+    const t = setTimeout(async () => {
+      if (!searchProd.trim()) { setProductos([]); setShowProdList(false); return; }
+      setBuscandoProd(true);
+      try {
+        const r = await inventarioApi.listarProductos(searchProd);
+        // Sin filtro de stock: se pueden vender productos sin stock registrado.
+        setProductos(r.data);
+        setShowProdList(true);
+      } catch {} finally { setBuscandoProd(false); }
+    }, 300);
+    return () => clearTimeout(t);
+  }, [searchProd]);
+
+  const agregarProducto = useCallback((p: Producto) => {
+    setLineas(prev => {
+      const idx = prev.findIndex(l => l.producto_id === p.id);
+      if (idx >= 0) {
+        return prev.map((l, i) =>
+          i === idx ? { ...l, cantidad: l.cantidad + 1 } : l
+        );
+      }
+      return [...prev, {
+        producto_id: p.id,
+        descripcion: p.nombre,
+        cantidad: 1,
+        precio_unitario: parseFloat(String(p.precio_venta)),
+        descuento: 0,
+        unidad: p.unidad_venta,
+        stock_max: p.stock_actual,
+      }];
+    });
+    setSearchProd('');
+    setShowProdList(false);
+  }, []);
+
+  // Agrega (o suma cantidad si ya está) un producto emparejado al carrito.
+  // No se limita a la cantidad en stock: las ventas no están sujetas al stock.
+  const agregarLinea = useCallback((p: Producto, cantidad: number) => {
+    setLineas(prev => {
+      const idx = prev.findIndex(l => l.producto_id === p.id);
+      if (idx >= 0) {
+        return prev.map((l, i) =>
+          i === idx ? { ...l, cantidad: l.cantidad + cantidad } : l
+        );
+      }
+      return [...prev, {
+        producto_id: p.id,
+        descripcion: p.nombre,
+        cantidad,
+        precio_unitario: parseFloat(String(p.precio_venta)),
+        descuento: 0,
+        unidad: p.unidad_venta,
+        stock_max: p.stock_actual,
+      }];
+    });
+  }, []);
+
+  // ── Voz ──────────────────────────────────────────────────────────────────────
+
+  const iniciarGrabacion = async () => {
+    try {
+      const concedido = await solicitarPermisoMicrofono();
+      if (!concedido) { Toast.show({ type: 'error', text1: 'Permiso de micrófono denegado' }); return; }
+      await Audio.setAudioModeAsync({ allowsRecordingIOS: true, playsInSilentModeIOS: true });
+      // Mismo preset que el módulo de fiados: 44.1kHz mono AAC, afinado para Whisper.
+      const recording = new Audio.Recording();
+      await recording.prepareToRecordAsync(VOZ_PRESET);
+      await recording.startAsync();
+      recordingRef.current = recording;
+      setGrabando(true);
+    } catch {
+      Toast.show({ type: 'error', text1: 'Error al iniciar grabación' });
+    }
+  };
+
+  const detenerGrabacion = async () => {
+    if (!recordingRef.current) return;
+    setGrabando(false);
+    setInterpretando(true);
+    try {
+      await recordingRef.current.stopAndUnloadAsync();
+      const uri = recordingRef.current.getURI();
+      recordingRef.current = null;
+      if (!uri) throw new Error('Sin URI');
+
+      // Convertir a base64 y pedir la interpretación al backend (Whisper + IA)
+      // en paralelo con asegurar que el catálogo esté cargado — así no se pierde
+      // tiempo esperando uno y luego el otro.
+      const [base64, catalogoInicial] = await Promise.all([
+        uriToBase64(uri),
+        catalogoRef.current.length > 0 ? Promise.resolve(catalogoRef.current) : cargarCatalogo(),
+      ]);
+      const r = await ventasApi.interpretarVoz({ audio_base64: base64 });
+      const items: { nombre_buscado: string; cantidad: number }[] = r.data.items;
+      setUltimaTranscripcion(r.data.texto_original || '');
+
+      if (items.length === 0) {
+        Toast.show({ type: 'info', text1: 'No entendí productos en ese audio', text2: r.data.texto_original ? `Escuché: "${r.data.texto_original}"` : undefined, visibilityTime: 3000 });
+        return;
+      }
+
+      // Si el catálogo no cargó (p. ej. falló la primera petición al abrir la
+      // pantalla), reintenta antes de decidir que "no se encontró" nada —
+      // evita el falso negativo de decir que no hay match cuando en realidad
+      // nunca se pudo comparar contra el inventario.
+      let catalogoActual = catalogoInicial;
+      if (catalogoActual.length === 0) {
+        catalogoActual = await cargarCatalogo();
+      }
+      if (catalogoActual.length === 0) {
+        Toast.show({
+          type: 'error',
+          text1: 'No se pudo cargar tu inventario',
+          text2: 'Revisa tu conexión y vuelve a intentar. Nada se comparó todavía.',
+          visibilityTime: 3500,
+        });
+        return;
+      }
+
+      // Emparejamiento local (instantáneo, sin ida-y-vuelta al servidor por item)
+      const encontrados: { producto: Producto; cantidad: number }[] = [];
+      const noEncontrados: string[] = [];
+      for (const item of items) {
+        const producto = emparejarProducto(item.nombre_buscado, catalogoActual);
+        if (producto) encontrados.push({ producto, cantidad: item.cantidad || 1 });
+        else noEncontrados.push(item.nombre_buscado);
+      }
+
+      encontrados.forEach(({ producto, cantidad }) => agregarLinea(producto, cantidad));
+
+      if (encontrados.length > 0) {
+        Toast.show({
+          type: noEncontrados.length ? 'info' : 'success',
+          text1: `${encontrados.length} producto(s) agregado(s) por voz`,
+          text2: noEncontrados.length ? `No encontrados: ${noEncontrados.join(', ')} — agrégalos con el buscador` : undefined,
+          visibilityTime: 3500,
+        });
+      } else {
+        Toast.show({
+          type: 'info',
+          text1: 'No encontré esos productos en tu inventario',
+          text2: `Escuché: "${r.data.texto_original}" — busca "${noEncontrados[0]}" manualmente si el nombre no calza`,
+          visibilityTime: 4000,
+        });
+        setSearchProd(noEncontrados[0] || '');
+      }
+    } catch (e: any) {
+      Toast.show({ type: 'error', text1: e.response?.data?.detail || 'Error al interpretar voz' });
+    } finally {
+      setInterpretando(false);
+    }
+  };
+
+  // ── Controles de carrito ─────────────────────────────────────────────────────
+
+  const actualizarCantidad = (idx: number, val: string) => {
+    const n = parseFloat(val);
+    if (isNaN(n) || n < 0) return;
+    // Sin tope de stock: el vendedor puede vender aunque no haya registrado stock.
+    setLineas(prev => prev.map((l, i) =>
+      i === idx ? { ...l, cantidad: n } : l
+    ));
+  };
+
+  const actualizarPrecio = (idx: number, val: string) => {
+    const n = parseFloat(val);
+    setLineas(prev => prev.map((l, i) =>
+      i === idx ? { ...l, precio_unitario: isNaN(n) ? 0 : n } : l
+    ));
+  };
+
+  const eliminarLinea = (idx: number) => setLineas(prev => prev.filter((_, i) => i !== idx));
+
+  const subtotal = lineas.reduce((s, l) => s + l.cantidad * l.precio_unitario - l.descuento, 0);
+
+  // ── Guardar venta ────────────────────────────────────────────────────────────
+
+  const guardar = async () => {
+    if (lineas.length === 0) {
+      Toast.show({ type: 'error', text1: 'Agrega al menos un producto' });
+      return;
+    }
+    setGuardando(true);
+    try {
+      await ventasApi.crear({
+        tipo_pago: 'CONTADO',
+        metodo_pago: metodoPago,
+        igv: 0,
+        notas: notas.trim() || undefined,
+        detalles: lineas.map(l => ({
+          producto_id: l.producto_id,
+          descripcion: l.descripcion,
+          cantidad: l.cantidad,
+          precio_unitario: l.precio_unitario,
+          descuento: l.descuento,
+        })),
+      });
+      setVentaGuardada(true);
+
+      // Mostrar QR si el método lo requiere y está configurado
+      if (metodoPago === 'YAPE' && personalizacion.yape_qr_base64) {
+        setQrBase64(personalizacion.yape_qr_base64);
+        setQrMetodo('Yape');
+        setQrVisible(true);
+      } else if (metodoPago === 'PLIN' && personalizacion.plin_qr_base64) {
+        setQrBase64(personalizacion.plin_qr_base64);
+        setQrMetodo('Plin');
+        setQrVisible(true);
+      } else {
+        Toast.show({ type: 'success', text1: 'Venta registrada ✓', text2: `S/${subtotal.toFixed(2)} · ${metodoPago}` });
+        router.back();
+      }
+    } catch (e: any) {
+      Toast.show({ type: 'error', text1: e.response?.data?.detail || 'Error al registrar venta' });
+    } finally {
+      setGuardando(false);
+    }
+  };
+
+  const cerrarQR = () => {
+    setQrVisible(false);
+    router.back();
+  };
+
+  // ── Render ───────────────────────────────────────────────────────────────────
+
+  return (
+    <SafeAreaView style={styles.safe} edges={['top']}>
+
+      {/* Modal QR post-venta */}
+      <Modal visible={qrVisible} transparent animationType="fade" onRequestClose={cerrarQR}>
+        <View style={styles.qrOverlay}>
+          <View style={styles.qrCard}>
+            <Text style={styles.qrTitle}>Cobrar por {qrMetodo}</Text>
+            <Text style={styles.qrMonto}>S/{subtotal.toFixed(2)}</Text>
+            {qrBase64 && (
+              <Image
+                source={{ uri: `data:image/png;base64,${qrBase64}` }}
+                style={styles.qrImage}
+                resizeMode="contain"
+              />
+            )}
+            <Text style={styles.qrHint}>Muestra este QR al cliente para que escanee</Text>
+            <TouchableOpacity style={styles.qrCerrarBtn} onPress={cerrarQR}>
+              <Text style={styles.qrCerrarText}>Venta registrada ✓ — Cerrar</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Header */}
+      <View style={styles.header}>
+        <TouchableOpacity onPress={() => router.back()} style={styles.back}>
+          <Ionicons name="close" size={moderateScale(24)} color={Colors.textPrimary} />
+        </TouchableOpacity>
+        <View>
+          <Text style={styles.headerTitle}>Nueva venta</Text>
+          <Text style={styles.headerSub}>Contado · Caja rápida</Text>
+        </View>
+        <TouchableOpacity
+          onPress={guardar}
+          disabled={guardando || lineas.length === 0}
+          style={[styles.guardarBtn, (guardando || lineas.length === 0) && { opacity: 0.4 }]}
+        >
+          {guardando
+            ? <ActivityIndicator size="small" color={Colors.white} />
+            : <Text style={styles.guardarBtnText}>Cobrar</Text>
+          }
+        </TouchableOpacity>
+      </View>
+
+      <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
+
+        {/* Búsqueda de productos + voz */}
+        <View style={styles.searchRow}>
+          <View style={[styles.searchBox, { flex: 1 }]}>
+            <Ionicons name="search" size={moderateScale(18)} color={Colors.gray400} />
+            <TextInput
+              style={styles.searchInput}
+              placeholder="Buscar producto..."
+              placeholderTextColor={Colors.gray400}
+              value={searchProd}
+              onChangeText={setSearchProd}
+              onFocus={() => searchProd && setShowProdList(true)}
+            />
+            {buscandoProd && <ActivityIndicator size="small" color={Colors.gray400} />}
+          </View>
+
+          {/* Micrófono */}
+          <TouchableOpacity
+            style={[styles.micBtn, grabando && styles.micBtnActivo]}
+            onPress={grabando ? detenerGrabacion : iniciarGrabacion}
+            disabled={interpretando}
+          >
+            {interpretando
+              ? <ActivityIndicator size="small" color={Colors.white} />
+              : <Ionicons
+                  name={grabando ? 'stop-circle' : 'mic'}
+                  size={moderateScale(22)}
+                  color={Colors.white}
+                />
+            }
+          </TouchableOpacity>
+        </View>
+
+        {grabando && (
+          <View style={styles.grabandoBanner}>
+            <View style={styles.grabandoDot} />
+            <Text style={styles.grabandoText}>Grabando... toca detener cuando termines</Text>
+          </View>
+        )}
+        {interpretando && (
+          <View style={styles.grabandoBanner}>
+            <ActivityIndicator size="small" color={Colors.primary} />
+            <Text style={styles.grabandoText}>Interpretando lo que dijiste...</Text>
+          </View>
+        )}
+
+        {/* Última transcripción — para verificar qué entendió la IA */}
+        {!!ultimaTranscripcion && !grabando && !interpretando && (
+          <TouchableOpacity style={styles.transcripcionBox} onPress={() => setUltimaTranscripcion('')}>
+            <Ionicons name="mic-outline" size={moderateScale(13)} color={Colors.gray400} />
+            <Text style={styles.transcripcionText} numberOfLines={2}>"{ultimaTranscripcion}"</Text>
+            <Ionicons name="close" size={moderateScale(14)} color={Colors.gray400} />
+          </TouchableOpacity>
+        )}
+
+        {/* Dropdown productos */}
+        {showProdList && productos.length > 0 && (
+          <View style={styles.dropList}>
+            {productos.slice(0, 7).map(p => (
+              <TouchableOpacity key={p.id} style={styles.dropItem} onPress={() => agregarProducto(p)}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.dropItemText}>{p.nombre}</Text>
+                  <Text style={styles.dropItemSub}>
+                    S/{parseFloat(String(p.precio_venta)).toFixed(2)} ·{' '}
+                    {p.stock_actual > 0 ? `Stock: ${p.stock_actual} ${p.unidad_venta}` : 'Sin stock registrado'}
+                  </Text>
+                </View>
+                <Ionicons name="add-circle" size={moderateScale(22)} color={Colors.secondary} />
+              </TouchableOpacity>
+            ))}
+          </View>
+        )}
+        {showProdList && productos.length === 0 && searchProd.length > 0 && !buscandoProd && (
+          <View style={styles.dropList}>
+            <View style={styles.dropItem}>
+              <Text style={styles.dropItemSub}>Sin resultados para "{searchProd}"</Text>
+            </View>
+          </View>
+        )}
+
+        {/* Carrito */}
+        {lineas.length > 0 && (
+          <View style={styles.carrito}>
+            <Text style={styles.sectionTitle}>Carrito ({lineas.length})</Text>
+            {lineas.map((l, idx) => (
+              <View key={l.producto_id + idx} style={styles.lineaRow}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.lineaNombre} numberOfLines={1}>{l.descripcion}</Text>
+                  <View style={styles.lineaControls}>
+                    <TouchableOpacity
+                      style={styles.cantBtn}
+                      onPress={() => {
+                        if (l.cantidad <= 1) { eliminarLinea(idx); }
+                        else { actualizarCantidad(idx, String(l.cantidad - 1)); }
+                      }}
+                    >
+                      <Ionicons name={l.cantidad <= 1 ? 'trash-outline' : 'remove'} size={moderateScale(14)} color={l.cantidad <= 1 ? Colors.danger : Colors.textPrimary} />
+                    </TouchableOpacity>
+                    <TextInput
+                      style={styles.cantInput}
+                      value={String(l.cantidad)}
+                      onChangeText={v => actualizarCantidad(idx, v)}
+                      keyboardType="decimal-pad"
+                    />
+                    <TouchableOpacity
+                      style={styles.cantBtn}
+                      onPress={() => actualizarCantidad(idx, String(l.cantidad + 1))}
+                    >
+                      <Ionicons name="add" size={moderateScale(14)} color={Colors.textPrimary} />
+                    </TouchableOpacity>
+                    <Text style={styles.lineaUnidad}>{l.unidad}</Text>
+                    <Text style={styles.lineaX}>×</Text>
+                    <TextInput
+                      style={styles.precioInput}
+                      value={String(l.precio_unitario)}
+                      onChangeText={v => actualizarPrecio(idx, v)}
+                      keyboardType="decimal-pad"
+                    />
+                  </View>
+                </View>
+                <Text style={styles.lineaSubtotal}>
+                  S/{(l.cantidad * l.precio_unitario - l.descuento).toFixed(2)}
+                </Text>
+              </View>
+            ))}
+          </View>
+        )}
+
+        {/* Total */}
+        {lineas.length > 0 && (
+          <View style={styles.totalBox}>
+            <View style={styles.totalRow}>
+              <Text style={styles.totalLabel}>TOTAL</Text>
+              <Text style={styles.totalMonto}>S/{subtotal.toFixed(2)}</Text>
+            </View>
+          </View>
+        )}
+
+        {/* Método de pago */}
+        <Text style={styles.sectionTitle}>Método de pago</Text>
+        <View style={styles.metodosGrid}>
+          {METODOS.map(m => {
+            const tieneQR = m.value === 'YAPE'
+              ? !!personalizacion.yape_qr_base64
+              : m.value === 'PLIN'
+              ? !!personalizacion.plin_qr_base64
+              : false;
+            const activo = metodoPago === m.value;
+            return (
+              <TouchableOpacity
+                key={m.value}
+                style={[
+                  styles.metodoBtn,
+                  activo && { backgroundColor: m.color, borderColor: m.color },
+                ]}
+                onPress={() => setMetodoPago(m.value)}
+              >
+                <Ionicons
+                  name={m.icon as any}
+                  size={moderateScale(20)}
+                  color={activo ? Colors.white : m.color}
+                />
+                <Text style={[styles.metodoBtnText, activo && { color: Colors.white, fontWeight: Typography.bold }]}>
+                  {m.label}
+                </Text>
+                {tieneQR && (
+                  <View style={styles.qrDot}>
+                    <Ionicons name="qr-code" size={moderateScale(10)} color={activo ? Colors.white : m.color} />
+                  </View>
+                )}
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+
+        {/* Hint QR */}
+        {(metodoPago === 'YAPE' || metodoPago === 'PLIN') && (
+          <View style={[styles.hintBox, {
+            backgroundColor: metodoPago === 'YAPE' ? '#7C3AED15' : '#0EA5E915',
+            borderColor: metodoPago === 'YAPE' ? '#7C3AED' : '#0EA5E9',
+          }]}>
+            <Ionicons name="qr-code-outline" size={moderateScale(18)} color={metodoPago === 'YAPE' ? '#7C3AED' : '#0EA5E9'} />
+            <Text style={[styles.hintText, { color: metodoPago === 'YAPE' ? '#7C3AED' : '#0EA5E9' }]}>
+              {metodoPago === 'YAPE'
+                ? personalizacion.yape_qr_base64
+                  ? 'Se mostrará tu QR de Yape al confirmar el cobro'
+                  : 'Sin QR configurado — el admin debe subirlo en el panel'
+                : personalizacion.plin_qr_base64
+                  ? 'Se mostrará tu QR de Plin al confirmar el cobro'
+                  : 'Sin QR configurado — el admin debe subirlo en el panel'
+              }
+            </Text>
+          </View>
+        )}
+
+        {/* Notas */}
+        <Text style={styles.label}>Notas (opcional)</Text>
+        <TextInput
+          style={[styles.input, { height: moderateScale(54), textAlignVertical: 'top' }]}
+          value={notas}
+          onChangeText={setNotas}
+          placeholder="Ej: entrega, descuento especial..."
+          placeholderTextColor={Colors.gray400}
+          multiline
+        />
+
+        <View style={{ height: Spacing['4xl'] }} />
+      </ScrollView>
+    </SafeAreaView>
+  );
+}
+
+// ─── Helpers ──────────────────────────────────────────────────────────────────
+
+async function uriToBase64(uri: string): Promise<string> {
+  // En Expo, usamos FileSystem para leer como base64
+  const { readAsStringAsync, EncodingType } = await import('expo-file-system') as any;
+  return readAsStringAsync(uri, { encoding: EncodingType.Base64 });
+}
+
+// ─── Estilos ──────────────────────────────────────────────────────────────────
+
+const styles = StyleSheet.create({
+  safe: { flex: 1, backgroundColor: Colors.background },
+
+  // Header
+  header: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+    padding: Spacing.base, borderBottomWidth: 1, borderBottomColor: Colors.border,
+    backgroundColor: Colors.white,
+  },
+  back: { padding: Spacing.xs },
+  headerTitle: { fontSize: Typography.base, fontWeight: Typography.bold, color: Colors.textPrimary },
+  headerSub: { fontSize: Typography.xs, color: Colors.secondary, fontWeight: Typography.medium },
+  guardarBtn: {
+    backgroundColor: Colors.secondary, paddingHorizontal: Spacing.md,
+    paddingVertical: Spacing.sm, borderRadius: Radius.lg,
+    flexDirection: 'row', alignItems: 'center', gap: 4, minWidth: moderateScale(70), justifyContent: 'center',
+  },
+  guardarBtnText: { fontSize: Typography.base, fontWeight: Typography.bold, color: Colors.white },
+
+  body: { padding: Spacing.base, gap: Spacing.sm },
+  sectionTitle: { fontSize: Typography.sm, fontWeight: Typography.bold, color: Colors.textPrimary, marginTop: Spacing.xs },
+  label: { fontSize: Typography.sm, color: Colors.textSecondary, fontWeight: Typography.medium },
+  input: {
+    backgroundColor: Colors.white, borderWidth: 1, borderColor: Colors.border,
+    borderRadius: Radius.lg, paddingHorizontal: Spacing.md, paddingVertical: Spacing.sm,
+    fontSize: Typography.base, color: Colors.textPrimary,
+  },
+
+  // Búsqueda + micrófono
+  searchRow: { flexDirection: 'row', gap: Spacing.sm, alignItems: 'center' },
+  searchBox: {
+    flexDirection: 'row', alignItems: 'center', gap: Spacing.sm,
+    backgroundColor: Colors.white, borderRadius: Radius.lg,
+    paddingHorizontal: Spacing.md, borderWidth: 1, borderColor: Colors.border,
+    height: moderateScale(48),
+  },
+  searchInput: { flex: 1, fontSize: Typography.base, color: Colors.textPrimary },
+  micBtn: {
+    width: moderateScale(48), height: moderateScale(48), borderRadius: Radius.lg,
+    backgroundColor: Colors.primary, alignItems: 'center', justifyContent: 'center',
+    ...Shadow.sm,
+  },
+  micBtnActivo: { backgroundColor: Colors.danger },
+  grabandoBanner: {
+    flexDirection: 'row', alignItems: 'center', gap: Spacing.sm,
+    backgroundColor: Colors.dangerLight, borderRadius: Radius.md, padding: Spacing.sm,
+  },
+  grabandoDot: {
+    width: 8, height: 8, borderRadius: 4, backgroundColor: Colors.danger,
+  },
+  grabandoText: { fontSize: Typography.sm, color: Colors.danger, fontWeight: Typography.medium },
+  transcripcionBox: {
+    flexDirection: 'row', gap: Spacing.xs, alignItems: 'flex-start',
+    backgroundColor: Colors.gray100, borderRadius: Radius.md,
+    padding: Spacing.sm,
+  },
+  transcripcionText: { fontSize: Typography.xs, color: Colors.textSecondary, flex: 1, fontStyle: 'italic' },
+
+  // Dropdown
+  dropList: {
+    backgroundColor: Colors.white, borderWidth: 1, borderColor: Colors.border,
+    borderRadius: Radius.lg, overflow: 'hidden', marginTop: -4, ...Shadow.sm,
+  },
+  dropItem: {
+    flexDirection: 'row', alignItems: 'center', gap: Spacing.sm,
+    paddingHorizontal: Spacing.md, paddingVertical: Spacing.sm,
+    borderBottomWidth: 1, borderBottomColor: Colors.gray100,
+  },
+  dropItemText: { fontSize: Typography.sm, fontWeight: Typography.medium, color: Colors.textPrimary },
+  dropItemSub: { fontSize: Typography.xs, color: Colors.textSecondary, marginTop: 1 },
+
+  // Carrito
+  carrito: {
+    backgroundColor: Colors.white, borderRadius: Radius.xl,
+    borderWidth: 1, borderColor: Colors.border, overflow: 'hidden',
+    gap: 0,
+  },
+  lineaRow: {
+    flexDirection: 'row', alignItems: 'center',
+    paddingHorizontal: Spacing.md, paddingVertical: Spacing.sm,
+    borderBottomWidth: 1, borderBottomColor: Colors.gray100, gap: Spacing.sm,
+  },
+  lineaNombre: { fontSize: Typography.sm, fontWeight: Typography.semibold, color: Colors.textPrimary, marginBottom: 4 },
+  lineaControls: { flexDirection: 'row', alignItems: 'center', gap: Spacing.xs },
+  cantBtn: {
+    width: moderateScale(28), height: moderateScale(28), borderRadius: Radius.md,
+    backgroundColor: Colors.gray100, alignItems: 'center', justifyContent: 'center',
+  },
+  cantInput: {
+    width: moderateScale(40), textAlign: 'center', fontSize: Typography.sm,
+    color: Colors.textPrimary, backgroundColor: Colors.background,
+    borderRadius: Radius.sm, borderWidth: 1, borderColor: Colors.border, paddingVertical: 2,
+  },
+  lineaUnidad: { fontSize: Typography.xs, color: Colors.textSecondary },
+  lineaX: { fontSize: Typography.sm, color: Colors.gray400 },
+  precioInput: {
+    width: moderateScale(54), textAlign: 'center', fontSize: Typography.sm,
+    color: Colors.textPrimary, backgroundColor: Colors.background,
+    borderRadius: Radius.sm, borderWidth: 1, borderColor: Colors.border, paddingVertical: 2,
+  },
+  lineaSubtotal: { fontSize: Typography.base, fontWeight: Typography.bold, color: Colors.textPrimary },
+
+  // Total
+  totalBox: {
+    backgroundColor: Colors.secondary, borderRadius: Radius.xl,
+    padding: Spacing.md, ...Shadow.md,
+  },
+  totalRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  totalLabel: { fontSize: Typography.base, color: Colors.white + 'CC', fontWeight: Typography.medium },
+  totalMonto: { fontSize: Typography['3xl'], fontWeight: Typography.extrabold, color: Colors.white },
+
+  // Métodos de pago
+  metodosGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.sm },
+  metodoBtn: {
+    flexDirection: 'row', alignItems: 'center', gap: Spacing.xs,
+    paddingHorizontal: Spacing.md, paddingVertical: Spacing.sm,
+    backgroundColor: Colors.white, borderWidth: 1.5, borderColor: Colors.border,
+    borderRadius: Radius.lg, position: 'relative',
+  },
+  metodoBtnText: { fontSize: Typography.sm, color: Colors.textSecondary },
+  qrDot: {
+    position: 'absolute', top: -5, right: -5,
+    backgroundColor: Colors.white, borderRadius: 8, padding: 1,
+  },
+  hintBox: {
+    flexDirection: 'row', alignItems: 'center', gap: Spacing.sm,
+    borderRadius: Radius.md, padding: Spacing.sm, borderWidth: 1, marginTop: 4,
+  },
+  hintText: { flex: 1, fontSize: Typography.xs, fontWeight: Typography.medium },
+
+  // QR Modal
+  qrOverlay: {
+    flex: 1, backgroundColor: 'rgba(0,0,0,0.7)',
+    alignItems: 'center', justifyContent: 'center', padding: Spacing.xl,
+  },
+  qrCard: {
+    backgroundColor: Colors.white, borderRadius: Radius.xl,
+    padding: Spacing.xl, alignItems: 'center', gap: Spacing.md,
+    width: '100%', maxWidth: moderateScale(340), ...Shadow.md,
+  },
+  qrTitle: { fontSize: Typography.xl, fontWeight: Typography.bold, color: Colors.textPrimary },
+  qrMonto: { fontSize: Typography['3xl'], fontWeight: Typography.extrabold, color: Colors.secondary },
+  qrImage: { width: moderateScale(220), height: moderateScale(220) },
+  qrHint: { fontSize: Typography.sm, color: Colors.textSecondary, textAlign: 'center' },
+  qrCerrarBtn: {
+    backgroundColor: Colors.secondary, borderRadius: Radius.xl,
+    paddingHorizontal: Spacing.xl, paddingVertical: Spacing.md, marginTop: Spacing.sm,
+  },
+  qrCerrarText: { fontSize: Typography.base, fontWeight: Typography.bold, color: Colors.white },
+});

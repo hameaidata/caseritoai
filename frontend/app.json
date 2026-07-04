@@ -1,0 +1,83 @@
+{
+  "expo": {
+    "name": "CaseritoAI",
+    "slug": "caseritoai",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "splash": {
+      "image": "./assets/splash.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#2C4257"
+    },
+    "android": {
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#2C4257"
+      },
+      "package": "com.caseritoai.app",
+      "versionCode": 1,
+      "permissions": [
+        "android.permission.RECORD_AUDIO",
+        "android.permission.MODIFY_AUDIO_SETTINGS",
+        "android.permission.READ_CONTACTS",
+        "android.permission.RECEIVE_BOOT_COMPLETED",
+        "android.permission.VIBRATE",
+        "android.permission.POST_NOTIFICATIONS",
+        "android.permission.INTERNET",
+        "android.permission.ACCESS_NETWORK_STATE",
+        "android.permission.READ_MEDIA_IMAGES"
+      ],
+      "minSdkVersion": 23,
+      "targetSdkVersion": 34,
+      "blockedPermissions": [
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.READ_MEDIA_VIDEO",
+        "android.permission.READ_MEDIA_AUDIO",
+        "android.permission.CAMERA",
+        "android.permission.ACCESS_FINE_LOCATION",
+        "android.permission.ACCESS_COARSE_LOCATION"
+      ]
+    },
+    "plugins": [
+      "expo-router",
+      [
+        "expo-av",
+        {
+          "microphonePermission": "CaseritoAI necesita el micrófono para que puedas registrar fiados y pagos por voz. Sin este permiso, solo podrás ingresar datos manualmente."
+        }
+      ],
+      [
+        "expo-contacts",
+        {
+          "contactsPermission": "CaseritoAI accede a tus contactos únicamente cuando tú lo solicitas, para facilitar el registro de clientes sin escribir su nombre y número manualmente. No almacenamos ni enviamos tu lista de contactos."
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "CaseritoAI necesita acceder a tus fotos para que puedas subir el logo de tu negocio y los códigos QR de Yape/Plin."
+        }
+      ],
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/notification-icon.png",
+          "color": "#2C4257",
+          "sounds": []
+        }
+      ],
+      "expo-font"
+    ],
+    "scheme": "caseritoai",
+    "extra": {
+      "router": {
+        "origin": false
+      },
+      "eas": {
+        "projectId": "67416db0-3a96-4a75-bdfd-84d4643903ba"
+      }
+    }
+  }
+}

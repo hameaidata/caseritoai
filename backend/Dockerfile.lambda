@@ -1,0 +1,25 @@
+# Dockerfile.lambda — imagen para AWS Lambda (despliegue "pago por uso")
+#
+# Distinto del Dockerfile normal (ese es para docker-compose / EC2 con
+# uvicorn+gunicorn siempre corriendo). Este parte de la imagen base oficial
+# de Lambda para Python, que ya trae el Runtime Interface Client (RIC) —
+# el mecanismo que Lambda usa para invocar tu función por evento.
+#
+# Se construye y sube a ECR desde el workflow de GitHub Actions
+# (.github/workflows/deploy-caseritoai.yml) en cada push a main. No se usa
+# manualmente salvo para probar en local con el emulador de Lambda.
+
+FROM public.ecr.aws/lambda/python:3.12
+
+# Dependencias del sistema para compilar asyncpg/bcrypt
+RUN dnf install -y gcc libpq-devel && dnf clean all
+
+COPY requirements.txt ${LAMBDA_TASK_ROOT}/
+RUN pip install --no-cache-dir -r ${LAMBDA_TASK_ROOT}/requirements.txt
+
+COPY app ${LAMBDA_TASK_ROOT}/app
+COPY alembic ${LAMBDA_TASK_ROOT}/alembic
+COPY alembic.ini ${LAMBDA_TASK_ROOT}/
+
+# El Runtime Interface Client invoca esto como: modulo.atributo
+CMD ["app.lambda_handler.handler"]

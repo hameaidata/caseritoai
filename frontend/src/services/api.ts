@@ -1,0 +1,176 @@
+import axios from 'axios';
+import * as SecureStore from 'expo-secure-store';
+
+// Usa la URL del túnel de Cloudflare (configurada en eas.json como EXPO_PUBLIC_API_URL)
+// En dev local también puede apuntar al túnel; así el APK funciona igual en ambos modos
+const BASE_URL =
+  process.env.EXPO_PUBLIC_API_URL ||
+  'http://192.168.18.25:8000'; // IP local del laptop — cambiar si cambia la red
+
+export const api = axios.create({
+  baseURL: `${BASE_URL}/api/v1`,
+  timeout: 15000,
+  headers: {
+    'Content-Type': 'application/json',
+    'ngrok-skip-browser-warning': 'true',
+  },
+});
+
+// Interceptor: adjunta JWT a cada request
+api.interceptors.request.use(async (config) => {
+  const token = await SecureStore.getItemAsync('access_token');
+  if (token) config.headers.Authorization = `Bearer ${token}`;
+  return config;
+});
+
+// Interceptor: manejo global de errores 401
+api.interceptors.response.use(
+  (res) => res,
+  async (error) => {
+    if (error.response?.status === 401) {
+      await SecureStore.deleteItemAsync('access_token');
+      // El store de auth detectará token nulo y redirigirá al login
+    }
+    return Promise.reject(error);
+  }
+);
+
+// ── Auth ──────────────────────────────────────────────────────────────────────
+export const authApi = {
+  register: (data: { negocio: { nombre: string; celular: string }; usuario: { nombre: string; email: string; password: string } }) =>
+    api.post('/auth/register', data),
+  login: (email: string, password: string) =>
+    api.post('/auth/login', { email, password }),
+  me: () => api.get('/auth/me'),
+  logout: () => api.post('/auth/logout'),
+  sesiones: () => api.get('/auth/sesiones'),
+  cambiarPassword: (password_actual: string, password_nuevo: string) =>
+    api.patch('/auth/cambiar-password', { password_actual, password_nuevo }),
+  recuperarPassword: (email: string) =>
+    api.post('/auth/recuperar-password', { email }),
+  confirmarRecuperacion: (email: string, codigo: string, password_nuevo: string) =>
+    api.post('/auth/confirmar-recuperacion', { email, codigo, password_nuevo }),
+};
+
+// ── Suscripción ───────────────────────────────────────────────────────────────
+export const suscripcionApi = {
+  estado: () => api.get('/suscripcion/estado'),
+  limite: () => api.get('/suscripcion/limite'),
+  planes: () => api.get('/suscripcion/planes'),
+  pagar: (culqi_token: string, num_dispositivos: number) =>
+    api.post('/suscripcion/pagar', { culqi_token, num_dispositivos }),
+  cancelar: () => api.post('/suscripcion/cancelar'),
+  adminStats: () => api.get('/suscripcion/admin/stats'),
+};
+
+// ── Clientes ──────────────────────────────────────────────────────────────────
+export const clientesApi = {
+  listar: (q?: string, favoritos?: boolean) =>
+    api.get('/clientes', { params: { q, favoritos } }),
+  crear: (data: { nombre: string; celular: string; notas?: string }) =>
+    api.post('/clientes', data),
+  obtener: (id: string) => api.get(`/clientes/${id}`),
+  actualizar: (id: string, data: any) => api.patch(`/clientes/${id}`, data),
+  eliminar: (id: string) => api.delete(`/clientes/${id}`),
+  movimientos: (id: string) => api.get(`/clientes/${id}/movimientos`),
+  registrarMovimiento: (id: string, data: { tipo: 'FIADO' | 'PAGO'; monto: number; descripcion?: string; transcripcion_voz?: string; producto_id?: string; cantidad?: number }) =>
+    api.post(`/clientes/${id}/movimientos`, data),
+  interpretarVoz: (data: { texto?: string; audio_base64?: string }) =>
+    api.post('/clientes/voz/interpretar', data),
+  reportePdf: (id: string) =>
+    api.get(`/clientes/${id}/reporte-pdf`, { responseType: 'blob' }),
+  eliminarMovimiento: (clienteId: string, movimientoId: string) =>
+    api.delete(`/clientes/${clienteId}/movimientos/${movimientoId}`),
+};
+
+// ── Proveedores ────────────────────────────────────────────────────────────────
+export const proveedoresApi = {
+  listar: (q?: string) => api.get('/proveedores', { params: { q } }),
+  crear: (data: { nombre: string; celular?: string; ruc?: string }) =>
+    api.post('/proveedores', data),
+  obtener: (id: string) => api.get(`/proveedores/${id}`),
+  actualizar: (id: string, data: any) => api.patch(`/proveedores/${id}`, data),
+  eliminar: (id: string) => api.delete(`/proveedores/${id}`),
+  movimientos: (id: string) => api.get(`/proveedores/${id}/movimientos`),
+  registrarMovimiento: (id: string, data: { tipo: 'COMPRA' | 'PAGO'; monto: number; descripcion?: string; transcripcion_voz?: string }) =>
+    api.post(`/proveedores/${id}/movimientos`, data),
+  interpretarVoz: (data: { texto?: string; audio_base64?: string }) =>
+    api.post('/proveedores/voz/interpretar', data),
+  eliminarMovimiento: (proveedorId: string, movimientoId: string) =>
+    api.delete(`/proveedores/${proveedorId}/movimientos/${movimientoId}`),
+};
+
+// ── Admin ─────────────────────────────────────────────────────────────────────
+export const adminApi = {
+  usuarios: () => api.get('/admin/usuarios'),
+  crearUsuario: (data: { nombre: string; email: string; password: string; es_admin?: boolean }) =>
+    api.post('/admin/usuarios', data),
+  cambiarPasswordUsuario: (usuarioId: string, password_nuevo: string) =>
+    api.patch(`/admin/usuarios/${usuarioId}/password`, { password_nuevo }),
+  desactivarUsuario: (usuarioId: string) => api.delete(`/admin/usuarios/${usuarioId}`),
+  sesiones: () => api.get('/admin/sesiones'),
+  cerrarSesion: (sesionId: string) => api.delete(`/admin/sesiones/${sesionId}`),
+};
+
+// ── Negocio / Personalización ──────────────────────────────────────────────────
+export const negocioApi = {
+  personalizacion: () => api.get('/negocio/personalizacion'),
+  actualizarPersonalizacion: (data: {
+    color_primario?: string | null;
+    color_secundario?: string | null;
+    logo_base64?: string | null;
+    yape_qr_base64?: string | null;
+    plin_qr_base64?: string | null;
+  }) => api.patch('/negocio/personalizacion', data),
+  configuracion: () => api.get('/negocio/configuracion'),
+  actualizarConfiguracion: (data: { openai_api_key?: string; max_dispositivos?: number }) =>
+    api.patch('/negocio/configuracion', data),
+};
+
+// ── Reportes ───────────────────────────────────────────────────────────────────
+export const reportesApi = {
+  general: (periodo: 'hoy' | 'semana' | 'mes', formato: 'pdf' | 'excel') =>
+    api.get('/reportes/general', { params: { periodo, formato }, responseType: 'blob' }),
+};
+
+// ── Inventario ────────────────────────────────────────────────────────────────
+export const inventarioApi = {
+  // Categorías
+  listarCategorias: () => api.get('/inventario/categorias'),
+  crearCategoria: (data: { nombre: string; color?: string; icono?: string }) =>
+    api.post('/inventario/categorias', data),
+  actualizarCategoria: (id: string, data: any) =>
+    api.patch(`/inventario/categorias/${id}`, data),
+
+  // Productos
+  listarProductos: (q?: string, categoriaId?: string, soloAlertas?: boolean) =>
+    api.get('/inventario/productos', { params: { q, categoria_id: categoriaId, solo_alertas: soloAlertas } }),
+  crearProducto: (data: any) => api.post('/inventario/productos', data),
+  obtenerProducto: (id: string) => api.get(`/inventario/productos/${id}`),
+  actualizarProducto: (id: string, data: any) => api.patch(`/inventario/productos/${id}`, data),
+  eliminarProducto: (id: string) => api.delete(`/inventario/productos/${id}`),
+  ajustarStock: (id: string, data: { cantidad: number; descripcion?: string }) =>
+    api.post(`/inventario/productos/${id}/ajuste`, data),
+  kardexProducto: (id: string) => api.get(`/inventario/productos/${id}/kardex`),
+
+  // Alertas
+  alertas: () => api.get('/inventario/alertas'),
+};
+
+// ── Ventas ────────────────────────────────────────────────────────────────────
+export const ventasApi = {
+  listar: (clienteId?: string) =>
+    api.get('/ventas', { params: { cliente_id: clienteId } }),
+  crear: (data: {
+    tipo_pago: string;
+    metodo_pago?: string;
+    cliente_id?: string;
+    igv?: number;
+    notas?: string;
+    detalles: { producto_id?: string; descripcion: string; cantidad: number; precio_unitario: number; descuento?: number }[];
+  }) => api.post('/ventas', data),
+  obtener: (id: string) => api.get(`/ventas/${id}`),
+  anular: (id: string) => api.delete(`/ventas/${id}`),
+  interpretarVoz: (data: { texto?: string; audio_base64?: string }) =>
+    api.post('/ventas/voz/interpretar', data),
+};

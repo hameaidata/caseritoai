@@ -1,0 +1,348 @@
+import React, { useEffect, useState } from 'react';
+import {
+  View, Text, StyleSheet, ScrollView, TouchableOpacity,
+  ActivityIndicator, Alert,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { useRouter } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
+import { format } from 'date-fns';
+import { es } from 'date-fns/locale';
+import Toast from 'react-native-toast-message';
+
+import { suscripcionApi } from '../../services/api';
+import { useAuthStore } from '../../store/authStore';
+import { Card } from '../../components/common/Card';
+import { Button } from '../../components/common/Button';
+import { CulqiCheckout } from '../../components/common/CulqiCheckout';
+import { Colors, Typography, Spacing, Radius, moderateScale } from '../../theme';
+
+const BENEFICIOS = [
+  'Clientes y fiados ilimitados',
+  'Proveedores y compras ilimitadas',
+  'Operaciones por voz con IA',
+  'Reportes PDF y Excel ejecutivos',
+  'Recordatorios por WhatsApp',
+  'Sin límite diario de operaciones',
+  'Soporte prioritario',
+];
+
+interface Plan {
+  dispositivos: number;
+  precio_cents: number;
+  precio_soles: number;
+  nombre: string;
+}
+
+export default function SuscripcionScreen() {
+  const router = useRouter();
+  const { usuario } = useAuthStore();
+  const [estado, setEstado] = useState<any>(null);
+  const [limite, setLimite] = useState<any>(null);
+  const [planes, setPlanes] = useState<Plan[]>([]);
+  const [planSeleccionado, setPlanSeleccionado] = useState<Plan | null>(null);
+  const [culqiPublicKey, setCulqiPublicKey] = useState<string>('');
+  const [loading, setLoading] = useState(true);
+  const [pagando, setPagando] = useState(false);
+  const [checkoutVisible, setCheckoutVisible] = useState(false);
+
+  const cargar = () =>
+    Promise.all([suscripcionApi.estado(), suscripcionApi.limite(), suscripcionApi.planes()])
+      .then(([eRes, lRes, pRes]) => {
+        setEstado(eRes.data);
+        setLimite(lRes.data);
+        const listaPlanes: Plan[] = pRes.data.planes;
+        setPlanes(listaPlanes);
+        setCulqiPublicKey(pRes.data.culqi_public_key || '');
+        // Bodega Familiar (1 dispositivo) es el plan de entrada para el
+        // mercado principal — bodegas y tiendas operadas por una familia.
+        setPlanSeleccionado(prev => prev ?? listaPlanes.find(p => p.dispositivos === 1) ?? listaPlanes[0]);
+      })
+      .catch(() => Toast.show({ type: 'error', text1: 'Error al cargar suscripción' }));
+
+  useEffect(() => {
+    cargar().finally(() => setLoading(false));
+  }, []);
+
+  const handlePagar = () => {
+    if (!planSeleccionado) return;
+    if (!culqiPublicKey) {
+      Toast.show({ type: 'error', text1: 'Los pagos no están disponibles en este momento', text2: 'Contáctanos por WhatsApp' });
+      return;
+    }
+    Alert.alert(
+      'Activar plan',
+      `¿Activar ${planSeleccionado.nombre} por S/${planSeleccionado.precio_soles.toFixed(2)}/mes para ${planSeleccionado.dispositivos} dispositivo(s)?\n\nEn el siguiente paso ingresas los datos de tu tarjeta directamente en el formulario seguro de Culqi.`,
+      [
+        { text: 'Cancelar', style: 'cancel' },
+        { text: 'Continuar', onPress: () => setCheckoutVisible(true) },
+      ]
+    );
+  };
+
+  const handleToken = async (tokenId: string) => {
+    if (!planSeleccionado) return;
+    setCheckoutVisible(false);
+    setPagando(true);
+    try {
+      const res = await suscripcionApi.pagar(tokenId, planSeleccionado.dispositivos);
+      Toast.show({ type: 'success', text1: '¡Pago exitoso!', text2: res.data.mensaje });
+      await cargar();
+    } catch (e: any) {
+      Toast.show({
+        type: 'error',
+        text1: 'No se pudo activar el plan',
+        text2: e.response?.data?.detail || 'Intenta de nuevo o contáctanos por WhatsApp',
+      });
+    } finally {
+      setPagando(false);
+    }
+  };
+
+  const handleErrorCheckout = (mensaje: string) => {
+    setCheckoutVisible(false);
+    Toast.show({ type: 'error', text1: 'Pago no procesado', text2: mensaje });
+  };
+
+  if (loading) return <ActivityIndicator style={{ flex: 1 }} color={Colors.primary} size="large" />;
+
+  const esActiva = estado?.estado === 'ACTIVA';
+  const esTrial  = estado?.estado === 'TRIAL';
+  const esVencida = estado?.estado === 'VENCIDA';
+
+  return (
+    <SafeAreaView style={styles.safe} edges={['top']}>
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scroll}>
+
+        {/* Header */}
+        <View style={styles.header}>
+          <TouchableOpacity onPress={() => router.back()}>
+            <Ionicons name="arrow-back" size={moderateScale(22)} color={Colors.textPrimary} />
+          </TouchableOpacity>
+          <Text style={styles.headerTitle}>Suscripción</Text>
+          <View style={{ width: moderateScale(22) }} />
+        </View>
+
+        {/* Estado actual */}
+        <Card style={[styles.estadoCard, {
+          borderColor: esActiva ? Colors.secondary : esVencida ? Colors.danger : Colors.warning,
+        }]}>
+          <View style={styles.estadoRow}>
+            <Ionicons
+              name={esActiva ? 'shield-checkmark' : esVencida ? 'shield-outline' : 'time-outline'}
+              size={moderateScale(32)}
+              color={esActiva ? Colors.secondary : esVencida ? Colors.danger : Colors.warning}
+            />
+            <View style={styles.estadoTexts}>
+              <Text style={styles.estadoLabel}>Estado actual</Text>
+              <Text style={[styles.estadoBadge, {
+                color: esActiva ? Colors.secondary : esVencida ? Colors.danger : Colors.warning,
+                backgroundColor: esActiva ? Colors.secondaryLight : esVencida ? Colors.dangerLight : Colors.warningLight,
+              }]}>
+                {esActiva ? '✓ Plan activo' : esVencida ? '✗ Vencida' : '⏱ Prueba gratuita'}
+              </Text>
+              {esActiva && estado?.plan_nombre && (
+                <Text style={styles.planActivoLabel}>{estado.plan_nombre}</Text>
+              )}
+            </View>
+          </View>
+
+          {esTrial && (
+            <View style={styles.trialInfo}>
+              <View style={styles.trialStat}>
+                <Text style={styles.trialNum}>{estado.dias_trial_restantes}</Text>
+                <Text style={styles.trialLabel}>Días restantes</Text>
+              </View>
+              <View style={styles.trialDivider} />
+              <View style={styles.trialStat}>
+                <Text style={styles.trialNum}>{limite?.operaciones_restantes_hoy ?? 0}</Text>
+                <Text style={styles.trialLabel}>Ops. hoy</Text>
+              </View>
+              <View style={styles.trialDivider} />
+              <View style={styles.trialStat}>
+                <Text style={styles.trialNum}>{estado.trial_ops_por_dia}</Text>
+                <Text style={styles.trialLabel}>Límite diario</Text>
+              </View>
+            </View>
+          )}
+
+          {esActiva && estado.fecha_vencimiento && (
+            <Text style={styles.vencimientoText}>
+              Válido hasta: {format(new Date(estado.fecha_vencimiento), "d 'de' MMMM yyyy", { locale: es })}
+            </Text>
+          )}
+        </Card>
+
+        {/* Selector de planes */}
+        {!esActiva && planes.length > 0 && (
+          <Card style={styles.planesCard}>
+            <Text style={styles.planesTitulo}>Elige tu plan</Text>
+            <Text style={styles.planesSub}>Un precio por mes · Cancela cuando quieras</Text>
+
+            <View style={styles.planesGrid}>
+              {planes.map((plan) => {
+                const seleccionado = planSeleccionado?.dispositivos === plan.dispositivos;
+                return (
+                  <TouchableOpacity
+                    key={plan.dispositivos}
+                    style={[styles.planCard, seleccionado && styles.planCardActivo]}
+                    onPress={() => setPlanSeleccionado(plan)}
+                    activeOpacity={0.8}
+                  >
+                    {seleccionado && (
+                      <View style={styles.planCheck}>
+                        <Ionicons name="checkmark-circle" size={moderateScale(16)} color={Colors.primary} />
+                      </View>
+                    )}
+                    <Ionicons
+                      name={
+                        plan.dispositivos === 1 ? 'phone-portrait' :
+                        plan.dispositivos === 3 ? 'people' :
+                        plan.dispositivos === 5 ? 'business' : 'storefront'
+                      }
+                      size={moderateScale(26)}
+                      color={seleccionado ? Colors.primary : Colors.textSecondary}
+                    />
+                    <Text style={[styles.planNombre, seleccionado && styles.planNombreActivo]}>
+                      {plan.nombre}
+                    </Text>
+                    <Text style={[styles.planDispositivos, seleccionado && { color: Colors.primary }]}>
+                      {plan.dispositivos} {plan.dispositivos === 1 ? 'celular' : 'celulares'}
+                    </Text>
+                    <View style={styles.planPrecioRow}>
+                      <Text style={[styles.planPrecio, seleccionado && { color: Colors.primary }]}>
+                        S/{plan.precio_soles.toFixed(0)}
+                      </Text>
+                      <Text style={styles.planPrecioMes}>/mes</Text>
+                    </View>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+
+            {planSeleccionado && (
+              <View style={styles.resumenPlan}>
+                <Text style={styles.resumenText}>
+                  {planSeleccionado.nombre} · {planSeleccionado.dispositivos} dispositivo(s) · S/{planSeleccionado.precio_soles.toFixed(2)}/mes
+                </Text>
+              </View>
+            )}
+
+            {/* Beneficios */}
+            <View style={styles.beneficios}>
+              {BENEFICIOS.map((b, i) => (
+                <View key={i} style={styles.beneficioRow}>
+                  <Ionicons name="checkmark-circle" size={moderateScale(16)} color={Colors.secondary} />
+                  <Text style={styles.beneficioText}>{b}</Text>
+                </View>
+              ))}
+            </View>
+
+            <Button
+              title={planSeleccionado ? `Activar ${planSeleccionado.nombre} — S/${planSeleccionado.precio_soles.toFixed(2)}/mes` : 'Selecciona un plan'}
+              onPress={handlePagar}
+              loading={pagando}
+              fullWidth
+              size="lg"
+              disabled={!planSeleccionado}
+            />
+
+            <Text style={styles.cancelText}>Sin permanencia · Cancela cuando quieras</Text>
+          </Card>
+        )}
+
+        {/* Ya activo — beneficios y cancelar */}
+        {esActiva && (
+          <Card style={{ gap: Spacing.sm }}>
+            <Text style={styles.activoTitle}>Tu plan incluye:</Text>
+            {BENEFICIOS.map((b, i) => (
+              <View key={i} style={styles.beneficioRow}>
+                <Ionicons name="checkmark-circle" size={moderateScale(16)} color={Colors.secondary} />
+                <Text style={styles.beneficioText}>{b}</Text>
+              </View>
+            ))}
+            <TouchableOpacity style={styles.cancelarBtn} onPress={async () => {
+              await suscripcionApi.cancelar();
+              Toast.show({ type: 'success', text1: 'Renovación automática desactivada' });
+            }}>
+              <Text style={styles.cancelarText}>Cancelar renovación automática</Text>
+            </TouchableOpacity>
+          </Card>
+        )}
+
+      </ScrollView>
+
+      {planSeleccionado && (
+        <CulqiCheckout
+          visible={checkoutVisible}
+          publicKey={culqiPublicKey}
+          amountCents={planSeleccionado.precio_cents}
+          title={`CaseritoAI — ${planSeleccionado.nombre}`}
+          email={usuario?.email}
+          onToken={handleToken}
+          onCancel={() => setCheckoutVisible(false)}
+          onError={handleErrorCheckout}
+        />
+      )}
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  safe: { flex: 1, backgroundColor: Colors.background },
+  scroll: { padding: Spacing.base, gap: Spacing.base, paddingBottom: Spacing['3xl'] },
+  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: Spacing.sm },
+  headerTitle: { fontSize: Typography.xl, fontWeight: Typography.bold as any, color: Colors.textPrimary },
+
+  // Estado
+  estadoCard: { borderWidth: 2 },
+  estadoRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.md, marginBottom: Spacing.md },
+  estadoTexts: { flex: 1 },
+  estadoLabel: { fontSize: Typography.sm, color: Colors.textSecondary },
+  estadoBadge: { fontSize: Typography.sm, fontWeight: '700', paddingHorizontal: Spacing.sm, paddingVertical: 2, borderRadius: Radius.full, alignSelf: 'flex-start', marginTop: Spacing.xs },
+  planActivoLabel: { fontSize: Typography.xs, color: Colors.textSecondary, marginTop: 2 },
+  trialInfo: { flexDirection: 'row', backgroundColor: Colors.gray100, borderRadius: Radius.lg, padding: Spacing.md },
+  trialStat: { flex: 1, alignItems: 'center' },
+  trialNum: { fontSize: Typography['2xl'], fontWeight: Typography.extrabold as any, color: Colors.textPrimary },
+  trialLabel: { fontSize: Typography.xs, color: Colors.textSecondary, textAlign: 'center' },
+  trialDivider: { width: 1, backgroundColor: Colors.border },
+  vencimientoText: { fontSize: Typography.sm, color: Colors.textSecondary, marginTop: Spacing.md, textAlign: 'center' },
+
+  // Planes
+  planesCard: { gap: Spacing.base },
+  planesTitulo: { fontSize: Typography.xl, fontWeight: '800' as any, color: Colors.textPrimary },
+  planesSub: { fontSize: Typography.sm, color: Colors.textSecondary, marginTop: -Spacing.sm },
+  planesGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.sm },
+  planCard: {
+    width: '47%',
+    borderWidth: 1.5,
+    borderColor: Colors.border,
+    borderRadius: Radius.lg,
+    padding: Spacing.md,
+    gap: 4,
+    backgroundColor: Colors.white,
+    position: 'relative',
+  },
+  planCardActivo: {
+    borderColor: Colors.primary,
+    backgroundColor: '#EFF6FF',
+  },
+  planCheck: { position: 'absolute', top: 6, right: 6 },
+  planNombre: { fontSize: Typography.sm, fontWeight: '700' as any, color: Colors.textPrimary, marginTop: 4 },
+  planNombreActivo: { color: Colors.primary },
+  planDispositivos: { fontSize: Typography.xs, color: Colors.textSecondary },
+  planPrecioRow: { flexDirection: 'row', alignItems: 'baseline', gap: 2, marginTop: 4 },
+  planPrecio: { fontSize: Typography.xl, fontWeight: '800' as any, color: Colors.textPrimary },
+  planPrecioMes: { fontSize: Typography.xs, color: Colors.textSecondary },
+  resumenPlan: { backgroundColor: Colors.gray100, borderRadius: Radius.md, padding: Spacing.sm },
+  resumenText: { fontSize: Typography.sm, color: Colors.textPrimary, textAlign: 'center', fontWeight: '600' as any },
+  beneficios: { gap: Spacing.xs },
+  beneficioRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm },
+  beneficioText: { fontSize: Typography.sm, color: Colors.textPrimary, flex: 1 },
+  cancelText: { fontSize: Typography.xs, color: Colors.textSecondary, textAlign: 'center' },
+
+  // Activo
+  activoTitle: { fontSize: Typography.lg, fontWeight: Typography.semibold as any, color: Colors.textPrimary, marginBottom: Spacing.sm },
+  cancelarBtn: { marginTop: Spacing.md, alignItems: 'center' },
+  cancelarText: { fontSize: Typography.sm, color: Colors.danger, textDecorationLine: 'underline' },
+});

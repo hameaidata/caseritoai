@@ -1,0 +1,116 @@
+import uuid
+from datetime import datetime
+from sqlalchemy import String, DateTime, Integer, Boolean, Text, ForeignKey, func, text, Index
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+from app.db.base import Base
+
+
+class ConfiguracionSistema(Base):
+    """
+    Singleton: solo debe existir UN registro.
+    Almacena claves de pago y parámetros de trial/plan.
+    Se inicializa con valores del .env al arrancar si no existe.
+    """
+    __tablename__ = "configuracion_sistema"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
+
+    # Culqi — claves del dueño del sistema (Hamer)
+    culqi_public_key: Mapped[str] = mapped_column(String(200), default="pk_test_...")
+    culqi_secret_key: Mapped[str] = mapped_column(String(200), default="sk_test_...")
+
+    # Trial por negocio
+    trial_days: Mapped[int] = mapped_column(Integer, default=14)
+    trial_operations_per_day: Mapped[int] = mapped_column(Integer, default=10)
+
+    # Plan
+    plan_price_cents: Mapped[int] = mapped_column(Integer, default=2900)   # S/29.00
+    plan_name: Mapped[str] = mapped_column(String(100), default="Plan Pro")
+
+    # Límite de dispositivos por negocio (default global)
+    max_dispositivos_por_negocio: Mapped[int] = mapped_column(Integer, default=3)
+
+    # OpenAI — clave global de Hamer (fallback si el negocio no pone la suya)
+    openai_api_key: Mapped[str] = mapped_column(String(200), default="")
+
+    # Planes por cantidad de dispositivos (precio en céntimos de sol).
+    # Calibrados según el mercado objetivo real (bodegas/tiendas familiares como
+    # núcleo, locales de 3-5 personas, empresas de 10+) y el costo real de la
+    # API de OpenAI a volúmenes de venta reales (~300-500 ventas/día por
+    # dispositivo) — ver ANALISIS_ESTADO_Y_PRECIOS.md para el cálculo completo.
+    plan_1_dispositivo_cents: Mapped[int] = mapped_column(Integer, default=3990)    # S/39.90 — Bodega Familiar
+    plan_3_dispositivos_cents: Mapped[int] = mapped_column(Integer, default=9990)   # S/99.90 — Local (3 disp.)
+    plan_5_dispositivos_cents: Mapped[int] = mapped_column(Integer, default=15990)  # S/159.90 — Local (5 disp.)
+    plan_10_dispositivos_cents: Mapped[int] = mapped_column(Integer, default=28990) # S/289.90 — Empresa
+
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
+class ConfiguracionNegocio(Base):
+    """
+    Una fila por negocio. Almacena la clave de OpenAI propia del negocio
+    y el límite de dispositivos que puede usar simultáneamente.
+    Se crea automáticamente al registrar el negocio.
+    """
+    __tablename__ = "configuracion_negocio"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4, server_default=text("gen_random_uuid()"))
+    negocio_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("negocios.id"), unique=True, index=True)
+
+    # Clave OpenAI propia del negocio (requerida para usar voz/IA)
+    openai_api_key: Mapped[str] = mapped_column(String(200), nullable=True)
+
+    # Cuántos dispositivos pueden usar la cuenta al mismo tiempo
+    # None = usar el default de ConfiguracionSistema.max_dispositivos_por_negocio
+    max_dispositivos: Mapped[int] = mapped_column(Integer, nullable=True)
+
+    # Personalización visual del negocio (el admin la configura desde el panel)
+    color_primario: Mapped[str] = mapped_column(String(7), nullable=True)    # hex, p.ej. "#3B82F6"
+    color_secundario: Mapped[str] = mapped_column(String(7), nullable=True)  # hex, p.ej. "#10B981"
+    logo_base64: Mapped[str] = mapped_column(Text, nullable=True)            # imagen en base64 (JPEG/PNG comprimida)
+
+    # QR de cobro para ventas rápidas (el admin sube los QR de su Yape/Plin)
+    yape_qr_base64: Mapped[str] = mapped_column(Text, nullable=True)         # QR Yape del negocio
+    plin_qr_base64: Mapped[str] = mapped_column(Text, nullable=True)         # QR Plin del negocio
+
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+    negocio: Mapped["Negocio"] = relationship("Negocio", back_populates="configuracion")
+
+
+class SesionUsuario(Base):
+    """
+    Una fila por sesión activa. El token JWT se almacena hasheado.
+    Permite revocar sesiones individuales o ver dispositivos conectados.
+    """
+    __tablename__ = "sesiones_usuario"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4, server_default=text("gen_random_uuid()"))
+    usuario_id: Mapped[uuid.UUID] = mapped_column(index=True)
+    negocio_id: Mapped[uuid.UUID] = mapped_column(index=True)
+
+    # Hash SHA-256 del JWT (no guardamos el token en claro)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+
+    activo: Mapped[bool] = mapped_column(Boolean, default=True)
+    dispositivo: Mapped[str] = mapped_column(String(200), nullable=True)   # "Android / Expo Go"
+    ip_address: Mapped[str] = mapped_column(String(50), nullable=True)
+
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    last_used_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+    __table_args__ = (
+        # Índice compuesto para acelerar la consulta más frecuente: sesiones activas del negocio
+        Index("ix_sesiones_negocio_activo", "negocio_id", "activo"),
+        # Índice para buscar sesiones de un usuario específico
+        Index("ix_sesiones_usuario_activo", "usuario_id", "activo"),
+    )

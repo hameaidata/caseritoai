@@ -1,0 +1,31 @@
+# Secretos — NUNCA subir esto a GitHub
+backend/.env
+frontend/.env
+infra/prod/.env.prod
+*.pem
+*.key
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+*.egg-info/
+
+# Node / Expo
+node_modules/
+frontend/.expo/
+frontend/dist/
+frontend/web-build/
+npm-debug.log*
+
+# Sistema / editor
+.DS_Store
+Thumbs.db
+*.lnk
+.vscode/
+.idea/
+
+# Docker
+infra/docker/postgres_data/

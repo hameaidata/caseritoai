@@ -1,0 +1,186 @@
+"""
+Endpoints para configuración y personalización del negocio.
+Permite al admin ver/actualizar clave OpenAI, límite de dispositivos, logo y colores.
+"""
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select
+from pydantic import BaseModel, field_validator
+from typing import Optional
+import re
+
+from app.db.base import get_db
+from app.models.usuario import Usuario
+from app.models.configuracion import ConfiguracionNegocio, ConfiguracionSistema
+from app.api.v1.deps import get_current_usuario
+
+router = APIRouter(prefix="/negocio", tags=["Negocio"])
+
+_RE_HEX = re.compile(r'^#[0-9A-Fa-f]{6}$')
+
+
+class ConfiguracionNegocioUpdate(BaseModel):
+    openai_api_key: Optional[str] = None
+    max_dispositivos: Optional[int] = None
+
+
+class ConfiguracionNegocioResponse(BaseModel):
+    negocio_id: str
+    openai_api_key_configurada: bool
+    max_dispositivos: int
+    max_dispositivos_propio: Optional[int]
+
+    model_config = {"from_attributes": True}
+
+
+# ── Personalización visual ─────────────────────────────────────────────────────
+
+class PersonalizacionUpdate(BaseModel):
+    color_primario: Optional[str] = None
+    color_secundario: Optional[str] = None
+    logo_base64: Optional[str] = None       # None para quitar el logo, "" también lo quita
+    yape_qr_base64: Optional[str] = None    # QR Yape; "" para eliminar
+    plin_qr_base64: Optional[str] = None    # QR Plin; "" para eliminar
+
+    @field_validator('color_primario', 'color_secundario', mode='before')
+    @classmethod
+    def validar_hex(cls, v):
+        if v is not None and v != "" and not _RE_HEX.match(v):
+            raise ValueError("El color debe ser un código hex válido (ej: #3B82F6)")
+        return v
+
+
+class PersonalizacionResponse(BaseModel):
+    color_primario: Optional[str]
+    color_secundario: Optional[str]
+    tiene_logo: bool
+    logo_base64: Optional[str] = None
+    # QR de cobro rápido para ventas
+    yape_qr_base64: Optional[str] = None
+    plin_qr_base64: Optional[str] = None
+
+    model_config = {"from_attributes": True}
+
+
+@router.get("/personalizacion", response_model=PersonalizacionResponse)
+async def obtener_personalizacion(
+    current_user: Usuario = Depends(get_current_usuario),
+    db: AsyncSession = Depends(get_db),
+):
+    """Devuelve colores y logo del negocio. Incluye logo_base64 completo para mostrarlo en la app."""
+    conf = await _get_or_create_conf(current_user.negocio_id, db)
+    return PersonalizacionResponse(
+        color_primario=conf.color_primario,
+        color_secundario=conf.color_secundario,
+        tiene_logo=bool(conf.logo_base64),
+        logo_base64=conf.logo_base64,
+        yape_qr_base64=conf.yape_qr_base64,
+        plin_qr_base64=conf.plin_qr_base64,
+    )
+
+
+@router.patch("/personalizacion", response_model=PersonalizacionResponse)
+async def actualizar_personalizacion(
+    data: PersonalizacionUpdate,
+    current_user: Usuario = Depends(get_current_usuario),
+    db: AsyncSession = Depends(get_db),
+):
+    """Actualiza logo, colores y QR de cobro. Solo el administrador puede modificar."""
+    if not current_user.es_admin:
+        raise HTTPException(status_code=403, detail="Solo el administrador puede personalizar el negocio")
+
+    conf = await _get_or_create_conf(current_user.negocio_id, db)
+
+    if data.color_primario is not None:
+        conf.color_primario = data.color_primario or None
+    if data.color_secundario is not None:
+        conf.color_secundario = data.color_secundario or None
+    if data.logo_base64 is not None:
+        conf.logo_base64 = data.logo_base64 or None
+    if data.yape_qr_base64 is not None:
+        conf.yape_qr_base64 = data.yape_qr_base64 or None
+    if data.plin_qr_base64 is not None:
+        conf.plin_qr_base64 = data.plin_qr_base64 or None
+
+    await db.commit()
+    await db.refresh(conf)
+
+    return PersonalizacionResponse(
+        color_primario=conf.color_primario,
+        color_secundario=conf.color_secundario,
+        tiene_logo=bool(conf.logo_base64),
+        logo_base64=conf.logo_base64,
+        yape_qr_base64=conf.yape_qr_base64,
+        plin_qr_base64=conf.plin_qr_base64,
+    )
+
+
+# ── Configuración técnica ──────────────────────────────────────────────────────
+
+@router.get("/configuracion", response_model=ConfiguracionNegocioResponse)
+async def obtener_configuracion(
+    current_user: Usuario = Depends(get_current_usuario),
+    db: AsyncSession = Depends(get_db),
+):
+    conf = await _get_or_create_conf(current_user.negocio_id, db)
+    sistema = await _get_sistema(db)
+    max_efectivo = conf.max_dispositivos if conf.max_dispositivos is not None else sistema.max_dispositivos_por_negocio
+    return ConfiguracionNegocioResponse(
+        negocio_id=str(current_user.negocio_id),
+        openai_api_key_configurada=bool(conf.openai_api_key),
+        max_dispositivos=max_efectivo,
+        max_dispositivos_propio=conf.max_dispositivos,
+    )
+
+
+@router.patch("/configuracion", response_model=ConfiguracionNegocioResponse)
+async def actualizar_configuracion(
+    data: ConfiguracionNegocioUpdate,
+    current_user: Usuario = Depends(get_current_usuario),
+    db: AsyncSession = Depends(get_db),
+):
+    if not current_user.es_admin:
+        raise HTTPException(status_code=403, detail="Solo el administrador puede modificar la configuración")
+
+    conf = await _get_or_create_conf(current_user.negocio_id, db)
+    sistema = await _get_sistema(db)
+
+    if data.openai_api_key is not None:
+        conf.openai_api_key = data.openai_api_key.strip() or None
+    if data.max_dispositivos is not None:
+        if data.max_dispositivos < 1:
+            raise HTTPException(status_code=400, detail="El mínimo de dispositivos es 1")
+        conf.max_dispositivos = data.max_dispositivos
+
+    await db.commit()
+    await db.refresh(conf)
+
+    max_efectivo = conf.max_dispositivos if conf.max_dispositivos is not None else sistema.max_dispositivos_por_negocio
+    return ConfiguracionNegocioResponse(
+        negocio_id=str(current_user.negocio_id),
+        openai_api_key_configurada=bool(conf.openai_api_key),
+        max_dispositivos=max_efectivo,
+        max_dispositivos_propio=conf.max_dispositivos,
+    )
+
+
+# ── Helpers ────────────────────────────────────────────────────────────────────
+
+async def _get_or_create_conf(negocio_id, db: AsyncSession) -> ConfiguracionNegocio:
+    result = await db.execute(
+        select(ConfiguracionNegocio).where(ConfiguracionNegocio.negocio_id == negocio_id)
+    )
+    conf = result.scalar_one_or_none()
+    if not conf:
+        conf = ConfiguracionNegocio(negocio_id=negocio_id)
+        db.add(conf)
+        await db.flush()
+    return conf
+
+
+async def _get_sistema(db: AsyncSession) -> ConfiguracionSistema:
+    result = await db.execute(select(ConfiguracionSistema).where(ConfiguracionSistema.id == 1))
+    sistema = result.scalar_one_or_none()
+    if not sistema:
+        sistema = ConfiguracionSistema()
+    return sistema

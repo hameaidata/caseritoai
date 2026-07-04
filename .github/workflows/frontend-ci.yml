@@ -1,0 +1,42 @@
+name: CI Frontend (Android/Expo)
+
+# Corre en cada push y pull request que toquen el frontend.
+# Solo valida (tipos + configuración de Expo) — no construye ni publica nada.
+on:
+  push:
+    branches: ["**"]
+    paths:
+      - "frontend/**"
+      - ".github/workflows/frontend-ci.yml"
+  pull_request:
+    paths:
+      - "frontend/**"
+      - ".github/workflows/frontend-ci.yml"
+
+defaults:
+  run:
+    working-directory: frontend
+
+jobs:
+  typecheck:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configurar Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Instalar dependencias
+        run: npm ci
+
+      - name: Chequeo de tipos (TypeScript)
+        run: npx tsc --noEmit
+
+      - name: Chequeo de configuración de Expo
+        run: npx expo-doctor
+        continue-on-error: true # informativo: no bloquea el PR, solo avisa

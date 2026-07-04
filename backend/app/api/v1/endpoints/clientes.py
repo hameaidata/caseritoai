@@ -1,0 +1,356 @@
+from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import Response
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select, or_
+from typing import Optional
+from uuid import UUID
+
+from app.db.base import get_db
+from app.models.usuario import Usuario
+from app.models.cliente import Cliente, MovimientoCliente, TipoMovimiento, EstadoCliente
+from app.models.inventario import Producto, MovimientoKardex, TipoKardex
+from app.schemas.cliente import (
+    ClienteCreate, ClienteUpdate, ClienteResponse,
+    MovimientoCreate, MovimientoResponse,
+    VozRequest, VozInterpretado, ItemVoz,
+)
+from app.api.v1.deps import get_current_usuario
+from app.middleware.suscripcion import verificar_limite_operacion, registrar_operacion
+from app.services.voz_service import procesar_voz
+from app.services.reporte_service import generar_pdf_cliente
+
+router = APIRouter(prefix="/clientes", tags=["Clientes"])
+
+
+def _generar_codigo(numero: int) -> str:
+    return f"CLI-{numero:06d}"
+
+
+@router.post("", response_model=ClienteResponse, status_code=201)
+async def crear_cliente(
+    data: ClienteCreate,
+    current_user: Usuario = Depends(get_current_usuario),
+    db: AsyncSession = Depends(get_db),
+):
+    # Verificar celular único en el negocio
+    result = await db.execute(
+        select(Cliente).where(Cliente.negocio_id == current_user.negocio_id, Cliente.celular == data.celular)
+    )
+    if result.scalar_one_or_none():
+        raise HTTPException(status_code=400, detail="Ya existe un cliente con ese celular")
+
+    # Generar código secuencial
+    result2 = await db.execute(
+        select(Cliente).where(Cliente.negocio_id == current_user.negocio_id).order_by(Cliente.created_at.desc()).limit(1)
+    )
+    ultimo = result2.scalar_one_or_none()
+    numero = 1
+    if ultimo:
+        numero = int(ultimo.codigo.split("-")[1]) + 1
+
+    cliente = Cliente(
+        negocio_id=current_user.negocio_id,
+        codigo=_generar_codigo(numero),
+        nombre=data.nombre,
+        celular=data.celular,
+        notas=data.notas,
+    )
+    db.add(cliente)
+    await db.commit()
+    await db.refresh(cliente)
+    return cliente
+
+
+@router.get("", response_model=list[ClienteResponse])
+async def listar_clientes(
+    q: Optional[str] = Query(None, description="Buscar por nombre o celular"),
+    favoritos: bool = False,
+    current_user: Usuario = Depends(get_current_usuario),
+    db: AsyncSession = Depends(get_db),
+):
+    query = select(Cliente).where(
+        Cliente.negocio_id == current_user.negocio_id,
+        Cliente.estado == EstadoCliente.ACTIVO,
+    )
+    if q:
+        query = query.where(or_(Cliente.nombre.ilike(f"%{q}%"), Cliente.celular.ilike(f"%{q}%")))
+    if favoritos:
+        query = query.where(Cliente.es_favorito == True)
+    query = query.order_by(Cliente.nombre)
+    result = await db.execute(query)
+    return result.scalars().all()
+
+
+@router.get("/{cliente_id}", response_model=ClienteResponse)
+async def obtener_cliente(
+    cliente_id: UUID,
+    current_user: Usuario = Depends(get_current_usuario),
+    db: AsyncSession = Depends(get_db),
+):
+    result = await db.execute(
+        select(Cliente).where(Cliente.id == cliente_id, Cliente.negocio_id == current_user.negocio_id)
+    )
+    cliente = result.scalar_one_or_none()
+    if not cliente:
+        raise HTTPException(status_code=404, detail="Cliente no encontrado")
+    return cliente
+
+
+@router.patch("/{cliente_id}", response_model=ClienteResponse)
+async def actualizar_cliente(
+    cliente_id: UUID,
+    data: ClienteUpdate,
+    current_user: Usuario = Depends(get_current_usuario),
+    db: AsyncSession = Depends(get_db),
+):
+    result = await db.execute(
+        select(Cliente).where(Cliente.id == cliente_id, Cliente.negocio_id == current_user.negocio_id)
+    )
+    cliente = result.scalar_one_or_none()
+    if not cliente:
+        raise HTTPException(status_code=404, detail="Cliente no encontrado")
+
+    for field, value in data.model_dump(exclude_none=True).items():
+        setattr(cliente, field, value)
+
+    await db.commit()
+    await db.refresh(cliente)
+    return cliente
+
+
+@router.get("/{cliente_id}/movimientos", response_model=list[MovimientoResponse])
+async def historial_movimientos(
+    cliente_id: UUID,
+    current_user: Usuario = Depends(get_current_usuario),
+    db: AsyncSession = Depends(get_db),
+):
+    result = await db.execute(
+        select(MovimientoCliente)
+        .where(
+            MovimientoCliente.cliente_id == cliente_id,
+            MovimientoCliente.negocio_id == current_user.negocio_id,
+            MovimientoCliente.eliminado == False,
+        )
+        .order_by(MovimientoCliente.created_at.desc())
+        .limit(200)
+    )
+    return result.scalars().all()
+
+
+@router.delete("/{cliente_id}/movimientos/{movimiento_id}", status_code=204)
+async def eliminar_movimiento(
+    cliente_id: UUID,
+    movimiento_id: UUID,
+    current_user: Usuario = Depends(get_current_usuario),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Elimina (soft-delete) un movimiento individual y ajusta el saldo del cliente.
+    FIADO eliminado → saldo baja. PAGO eliminado → saldo sube.
+    Si el FIADO estaba vinculado a un producto, se le devuelve el stock descontado.
+    """
+    result = await db.execute(
+        select(MovimientoCliente).where(
+            MovimientoCliente.id == movimiento_id,
+            MovimientoCliente.cliente_id == cliente_id,
+            MovimientoCliente.negocio_id == current_user.negocio_id,
+            MovimientoCliente.eliminado == False,
+        )
+    )
+    mov = result.scalar_one_or_none()
+    if not mov:
+        raise HTTPException(status_code=404, detail="Movimiento no encontrado")
+
+    # Ajustar saldo del cliente (inverso del movimiento original)
+    result2 = await db.execute(
+        select(Cliente).where(Cliente.id == cliente_id, Cliente.negocio_id == current_user.negocio_id)
+    )
+    cliente = result2.scalar_one_or_none()
+    if cliente:
+        if mov.tipo == TipoMovimiento.FIADO:
+            cliente.saldo = float(cliente.saldo) - float(mov.monto)
+        else:  # PAGO
+            cliente.saldo = float(cliente.saldo) + float(mov.monto)
+
+    # Revertir stock si el fiado estaba vinculado a un producto
+    if mov.tipo == TipoMovimiento.FIADO and mov.producto_id and mov.cantidad:
+        prod_result = await db.execute(
+            select(Producto).where(Producto.id == mov.producto_id)
+        )
+        producto = prod_result.scalar_one_or_none()
+        if producto:
+            nuevo_stock = producto.stock_actual + float(mov.cantidad)
+            producto.stock_actual = nuevo_stock
+            kardex = MovimientoKardex(
+                negocio_id=current_user.negocio_id,
+                producto_id=producto.id,
+                usuario_id=current_user.id,
+                tipo=TipoKardex.DEVOLUCION_VENTA,
+                cantidad=float(mov.cantidad),
+                costo_unitario=float(producto.costo_promedio),
+                saldo_resultante=nuevo_stock,
+                referencia_tipo="FIADO",
+                referencia_id=mov.id,
+                descripcion="Reversión fiado eliminado",
+            )
+            db.add(kardex)
+
+    mov.eliminado = True
+    await db.commit()
+
+
+@router.post(
+    "/{cliente_id}/movimientos",
+    response_model=MovimientoResponse,
+    status_code=201,
+    dependencies=[Depends(verificar_limite_operacion)],
+)
+async def registrar_movimiento(
+    cliente_id: UUID,
+    data: MovimientoCreate,
+    current_user: Usuario = Depends(get_current_usuario),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    REGLA: nunca registrar sin cliente seleccionado (cliente_id en URL garantiza esto).
+
+    Si es FIADO y viene vinculado a un producto real del inventario
+    (producto_id + cantidad), se descuenta el stock automáticamente — un
+    fiado consume producto igual que una venta al contado. Esto NO bloquea
+    el registro si el producto no existe en inventario o no se envió
+    producto_id: el vendedor debe poder fiar cualquier cosa igual, sin
+    depender de que esté cargada en el inventario. El stock puede quedar
+    en negativo (no se valida stock suficiente).
+    """
+    result = await db.execute(
+        select(Cliente).where(Cliente.id == cliente_id, Cliente.negocio_id == current_user.negocio_id)
+    )
+    cliente = result.scalar_one_or_none()
+    if not cliente:
+        raise HTTPException(status_code=404, detail="Cliente no encontrado")
+
+    if data.monto <= 0:
+        raise HTTPException(status_code=400, detail="El monto debe ser mayor a 0")
+
+    saldo_anterior = float(cliente.saldo)
+    if data.tipo == TipoMovimiento.FIADO:
+        nuevo_saldo = saldo_anterior + data.monto
+    else:  # PAGO
+        nuevo_saldo = saldo_anterior - data.monto
+
+    cliente.saldo = nuevo_saldo
+
+    # Solo FIADO consume stock (un PAGO es solo abono de deuda, no vende nada)
+    producto_id = data.producto_id if data.tipo == TipoMovimiento.FIADO else None
+    cantidad = data.cantidad if producto_id else None
+
+    movimiento = MovimientoCliente(
+        cliente_id=cliente_id,
+        negocio_id=current_user.negocio_id,
+        tipo=data.tipo,
+        descripcion=data.descripcion,
+        monto=data.monto,
+        saldo_anterior=saldo_anterior,
+        saldo_resultante=nuevo_saldo,
+        transcripcion_voz=data.transcripcion_voz,
+        producto_id=producto_id,
+        cantidad=cantidad,
+    )
+    db.add(movimiento)
+    await db.flush()
+
+    if producto_id and cantidad:
+        prod_result = await db.execute(
+            select(Producto).where(
+                Producto.id == producto_id,
+                Producto.negocio_id == current_user.negocio_id,
+            )
+        )
+        producto = prod_result.scalar_one_or_none()
+        if producto:
+            nuevo_stock = producto.stock_actual - cantidad
+            producto.stock_actual = nuevo_stock
+            kardex = MovimientoKardex(
+                negocio_id=current_user.negocio_id,
+                producto_id=producto.id,
+                usuario_id=current_user.id,
+                tipo=TipoKardex.SALIDA_VENTA,
+                cantidad=cantidad,
+                costo_unitario=float(producto.costo_promedio),
+                saldo_resultante=nuevo_stock,
+                referencia_tipo="FIADO",
+                referencia_id=movimiento.id,
+                descripcion=f"Fiado a {cliente.nombre}",
+            )
+            db.add(kardex)
+
+    await db.commit()
+    await db.refresh(movimiento)
+
+    # Registrar operación para control de límites
+    await registrar_operacion(current_user.negocio_id, db)
+
+    return movimiento
+
+
+@router.post("/voz/interpretar", response_model=VozInterpretado)
+async def interpretar_voz(
+    data: VozRequest,
+    current_user: Usuario = Depends(get_current_usuario),
+    db: AsyncSession = Depends(get_db),
+):
+    """Transcribe y/o interpreta audio/texto sin guardar nada. El usuario confirma antes de guardar."""
+    try:
+        resultado = await procesar_voz(
+            audio_base64=data.audio_base64,
+            texto=data.texto,
+            contexto="cliente",
+            negocio_id=current_user.negocio_id,
+            db=db,
+        )
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error al procesar voz: {str(e)}")
+
+    if resultado.get("error"):
+        raise HTTPException(status_code=422, detail=resultado["error"])
+
+    items = [
+        ItemVoz(
+            descripcion=i.get("descripcion", "") or "",
+            monto=float(i.get("monto", 0) or 0),
+            confianza=i.get("confianza", "baja"),
+        )
+        for i in resultado.get("items", [])
+    ]
+    return VozInterpretado(items=items, transcripcion=resultado.get("transcripcion", "") or "")
+
+
+@router.delete("/{cliente_id}", status_code=204)
+async def eliminar_cliente(
+    cliente_id: UUID,
+    current_user: Usuario = Depends(get_current_usuario),
+    db: AsyncSession = Depends(get_db),
+):
+    """Soft-delete: marca el cliente como INACTIVO."""
+    result = await db.execute(
+        select(Cliente).where(Cliente.id == cliente_id, Cliente.negocio_id == current_user.negocio_id)
+    )
+    cliente = result.scalar_one_or_none()
+    if not cliente:
+        raise HTTPException(status_code=404, detail="Cliente no encontrado")
+    cliente.estado = EstadoCliente.INACTIVO
+    await db.commit()
+
+
+@router.get("/{cliente_id}/reporte-pdf")
+async def reporte_pdf(
+    cliente_id: UUID,
+    current_user: Usuario = Depends(get_current_usuario),
+    db: AsyncSession = Depends(get_db),
+):
+    pdf_bytes = await generar_pdf_cliente(cliente_id, current_user.negocio_id, db)
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f"attachment; filename=reporte_{cliente_id}.pdf"},
+    )

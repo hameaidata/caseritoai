@@ -1,0 +1,55 @@
+version: "3.9"
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: caseritoai
+      POSTGRES_PASSWORD: password
+      POSTGRES_DB: caseritoai
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U caseritoai"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s   # tiempo de gracia para init de PostgreSQL en primera ejecución
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+
+  api:
+    build:
+      context: ../../backend
+      dockerfile: Dockerfile
+    ports:
+      - "8000:8000"
+    # Todas las variables vienen del .env (que ya usa nombres de servicio Docker: db, redis).
+    # No duplicamos aquí para evitar conflictos.
+    env_file:
+      - ../../backend/.env
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    volumes:
+      - ../../backend:/app
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+
+  tunnel:
+    image: ngrok/ngrok:latest
+    restart: unless-stopped
+    environment:
+      - NGROK_AUTHTOKEN=3EZPSbwzYRzilRvD2NGvHu0Hi8z_2PfKYaVRgsx4DgytPJiAS
+    command: http api:8000 --url=curing-blurry-unroasted.ngrok-free.dev
+    depends_on:
+      - api
+
+volumes:
+  postgres_data:

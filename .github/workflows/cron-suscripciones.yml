@@ -1,0 +1,36 @@
+name: Cron diario — revisar vencimientos de suscripción
+
+# Gratis: GitHub Actions da 2,000 minutos/mes gratis en repos privados (y
+# minutos ilimitados en repos públicos). Este job tarda segundos, así que no
+# se acerca ni de lejos al límite.
+#
+# Reemplaza al scheduler interno cuando el backend corre en una plataforma
+# que escala a cero (Cloud Run, Render free, etc.) — ver ENABLE_INTERNAL_SCHEDULER
+# en backend/app/core/config.py y backend/app/api/v1/endpoints/cron.py.
+#
+# Configura estos secrets en GitHub: Settings → Secrets and variables →
+# Actions → New repository secret
+#   API_URL      → ej. https://api-caseritoai-xxxxx.run.app
+#   CRON_SECRET  → el mismo valor que CRON_SECRET en el entorno del backend
+
+on:
+  schedule:
+    # 14:00 UTC = 9:00am hora Perú (UTC-5), todos los días
+    - cron: "0 14 * * *"
+  workflow_dispatch: {}  # permite disparo manual desde la pestaña Actions
+
+jobs:
+  revisar-suscripciones:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Llamar al endpoint de cron
+        run: |
+          respuesta=$(curl -s -o /tmp/body.txt -w "%{http_code}" -X POST \
+            "${{ secrets.API_URL }}/api/v1/cron/revisar-suscripciones" \
+            -H "X-Cron-Secret: ${{ secrets.CRON_SECRET }}")
+          echo "HTTP $respuesta"
+          cat /tmp/body.txt
+          if [ "$respuesta" -ge 300 ]; then
+            echo "El job de vencimientos falló (HTTP $respuesta)"
+            exit 1
+          fi

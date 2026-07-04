@@ -1,0 +1,145 @@
+"""
+Job diario de vencimientos de suscripción.
+
+Sin infraestructura nueva (no hay worker/Celery separado en docker-compose):
+corre como una tarea de fondo dentro del mismo proceso de la API, arrancada
+en el lifespan de main.py. Se despierta una vez al día y:
+
+  1. Avisa por email 2 días antes del vencimiento (una sola vez).
+  2. Avisa por email 1 día antes del vencimiento (una sola vez).
+  3. Corta el servicio automáticamente el día que vence: pasa el estado a
+     VENCIDA (no espera a que el usuario intente una operación) y avisa por
+     email. No se borra ningún dato — solo cambia el estado, que es lo que
+     usa /auth/login para bloquear el acceso.
+"""
+import asyncio
+import logging
+from datetime import date, datetime, timedelta
+
+from sqlalchemy import select
+
+from app.db.base import AsyncSessionLocal
+from app.models.suscripcion import Suscripcion, EstadoSuscripcion
+from app.models.usuario import Usuario
+from app.services.email_service import enviar_recordatorio_vencimiento, enviar_aviso_plan_vencido
+
+logger = logging.getLogger(__name__)
+
+# Hora local (aprox.) a la que corre el job cada día. No es crítico que sea
+# exacta — lo importante es que corra una vez al día.
+HORA_EJECUCION = 9  # 9:00 am
+
+
+async def _admins_del_negocio(db, negocio_id) -> list[Usuario]:
+    result = await db.execute(
+        select(Usuario).where(Usuario.negocio_id == negocio_id, Usuario.es_admin == True, Usuario.activo == True)
+    )
+    admins = list(result.scalars().all())
+    if admins:
+        return admins
+    # Fallback: si por alguna razón no hay admin activo, avisar a cualquier
+    # usuario activo del negocio para no dejar a nadie sin aviso.
+    result2 = await db.execute(
+        select(Usuario).where(Usuario.negocio_id == negocio_id, Usuario.activo == True).limit(1)
+    )
+    return list(result2.scalars().all())
+
+
+async def revisar_suscripciones() -> None:
+    """Una pasada del job. Pensado para poder llamarse también manualmente/en tests."""
+    hoy = date.today()
+
+    async with AsyncSessionLocal() as db:
+        # ── 1. Recordatorio a 2 días ────────────────────────────────────────
+        result = await db.execute(
+            select(Suscripcion).where(
+                Suscripcion.estado == EstadoSuscripcion.ACTIVA,
+                Suscripcion.fecha_vencimiento == hoy + timedelta(days=2),
+                Suscripcion.recordatorio_2d_enviado == False,
+            )
+        )
+        for suscripcion in result.scalars().all():
+            admins = await _admins_del_negocio(db, suscripcion.negocio_id)
+            for admin in admins:
+                try:
+                    await enviar_recordatorio_vencimiento(
+                        to_email=admin.email, nombre=admin.nombre, dias_restantes=2,
+                        fecha_vencimiento=suscripcion.fecha_vencimiento,
+                        nombre_plan=suscripcion.plan_nombre or "CaseritoAI",
+                    )
+                except Exception:
+                    logger.exception("Error enviando recordatorio 2d (negocio_id=%s)", suscripcion.negocio_id)
+            suscripcion.recordatorio_2d_enviado = True
+
+        # ── 2. Recordatorio a 1 día ─────────────────────────────────────────
+        result = await db.execute(
+            select(Suscripcion).where(
+                Suscripcion.estado == EstadoSuscripcion.ACTIVA,
+                Suscripcion.fecha_vencimiento == hoy + timedelta(days=1),
+                Suscripcion.recordatorio_1d_enviado == False,
+            )
+        )
+        for suscripcion in result.scalars().all():
+            admins = await _admins_del_negocio(db, suscripcion.negocio_id)
+            for admin in admins:
+                try:
+                    await enviar_recordatorio_vencimiento(
+                        to_email=admin.email, nombre=admin.nombre, dias_restantes=1,
+                        fecha_vencimiento=suscripcion.fecha_vencimiento,
+                        nombre_plan=suscripcion.plan_nombre or "CaseritoAI",
+                    )
+                except Exception:
+                    logger.exception("Error enviando recordatorio 1d (negocio_id=%s)", suscripcion.negocio_id)
+            suscripcion.recordatorio_1d_enviado = True
+
+        # ── 3. Corte automático — ya venció ─────────────────────────────────
+        result = await db.execute(
+            select(Suscripcion).where(
+                Suscripcion.estado == EstadoSuscripcion.ACTIVA,
+                Suscripcion.fecha_vencimiento < hoy,
+            )
+        )
+        for suscripcion in result.scalars().all():
+            suscripcion.estado = EstadoSuscripcion.VENCIDA
+            admins = await _admins_del_negocio(db, suscripcion.negocio_id)
+            for admin in admins:
+                try:
+                    await enviar_aviso_plan_vencido(
+                        to_email=admin.email, nombre=admin.nombre,
+                        nombre_plan=suscripcion.plan_nombre or "CaseritoAI",
+                    )
+                except Exception:
+                    logger.exception("Error enviando aviso de vencimiento (negocio_id=%s)", suscripcion.negocio_id)
+            logger.info("Suscripción cortada por vencimiento — negocio_id=%s", suscripcion.negocio_id)
+
+        await db.commit()
+
+
+def _segundos_hasta_proxima_ejecucion() -> float:
+    ahora = datetime.now()
+    proxima = ahora.replace(hour=HORA_EJECUCION, minute=0, second=0, microsecond=0)
+    if proxima <= ahora:
+        proxima += timedelta(days=1)
+    return (proxima - ahora).total_seconds()
+
+
+async def iniciar_scheduler_suscripciones() -> None:
+    """
+    Tarea de fondo de larga duración — se lanza una vez al arrancar la app
+    (ver lifespan en main.py) y corre para siempre, una pasada por día.
+    """
+    # Corre una vez al arrancar (no esperar hasta la próxima hora fija) para
+    # no dejar negocios vencidos sin cortar si el contenedor estuvo caído.
+    try:
+        await revisar_suscripciones()
+    except Exception:
+        logger.exception("Error en la primera revisión de suscripciones al arrancar")
+
+    while True:
+        espera = _segundos_hasta_proxima_ejecucion()
+        logger.info("Próxima revisión de suscripciones en %.0f minutos", espera / 60)
+        await asyncio.sleep(espera)
+        try:
+            await revisar_suscripciones()
+        except Exception:
+            logger.exception("Error en la revisión diaria de suscripciones")

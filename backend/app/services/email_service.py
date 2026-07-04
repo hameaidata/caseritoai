@@ -1,0 +1,266 @@
+"""
+Servicio de envío de email — recuperación de contraseña y avisos de
+vencimiento de suscripción.
+
+Usa Resend (resend.com) como proveedor principal — sin dependencias extra,
+solo urllib que viene en Python.
+
+Configurar en .env:
+  RESEND_API_KEY=re_xxxxxxxxxxxx   ← obtener en resend.com (gratis, 3000 emails/mes)
+
+Como fallback, si no hay RESEND_API_KEY, intenta SMTP:
+  SMTP_HOST=smtp.gmail.com
+  SMTP_PORT=587
+  SMTP_USER=tucorreo@gmail.com
+  SMTP_PASSWORD=app_password_de_16_chars
+  SMTP_FROM=CaseritoAI <tucorreo@gmail.com>
+
+En desarrollo sin ninguna clave: imprime el contenido en los logs del backend.
+"""
+import asyncio
+import json
+import logging
+import smtplib
+import ssl
+import urllib.request
+from datetime import date
+from email.mime.multipart import MIMEMultipart
+from email.mime.text import MIMEText
+from functools import partial
+
+from app.core.config import settings
+
+log = logging.getLogger("email_service")
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Envío genérico — Resend → SMTP → log (en ese orden). Ambos canales
+# (recuperación de contraseña, avisos de vencimiento) pasan por aquí.
+# ─────────────────────────────────────────────────────────────────────────────
+
+def _send_resend(to_email: str, subject: str, html_body: str, text_body: str) -> None:
+    from_addr = settings.SMTP_FROM or "CaseritoAI <onboarding@resend.dev>"
+
+    payload = json.dumps({
+        "from": from_addr,
+        "to": [to_email],
+        "subject": subject,
+        "html": html_body,
+        "text": text_body,
+    }).encode("utf-8")
+
+    req = urllib.request.Request(
+        "https://api.resend.com/emails",
+        data=payload,
+        headers={
+            "Authorization": f"Bearer {settings.RESEND_API_KEY}",
+            "Content-Type": "application/json",
+        },
+        method="POST",
+    )
+
+    with urllib.request.urlopen(req, timeout=10) as resp:
+        result = json.loads(resp.read())
+        log.info(f"[RESEND] Email enviado a {to_email} — id: {result.get('id')}")
+
+
+def _send_smtp(to_email: str, subject: str, html_body: str, text_body: str) -> None:
+    msg = MIMEMultipart("alternative")
+    msg["Subject"] = subject
+    msg["From"] = settings.SMTP_FROM or f"CaseritoAI <{settings.SMTP_USER}>"
+    msg["To"] = to_email
+    msg.attach(MIMEText(text_body, "plain", "utf-8"))
+    msg.attach(MIMEText(html_body, "html", "utf-8"))
+
+    context = ssl.create_default_context()
+    with smtplib.SMTP(settings.SMTP_HOST, settings.SMTP_PORT, timeout=10) as server:
+        server.ehlo()
+        server.starttls(context=context)
+        server.login(settings.SMTP_USER, settings.SMTP_PASSWORD)
+        server.sendmail(settings.SMTP_USER, to_email, msg.as_string())
+        log.info(f"[SMTP] Email enviado a {to_email}")
+
+
+def _send_sync(to_email: str, subject: str, html_body: str, text_body: str) -> None:
+    """Intenta Resend → SMTP → log (en ese orden)."""
+
+    if settings.RESEND_API_KEY:
+        _send_resend(to_email, subject, html_body, text_body)
+        return
+
+    if settings.SMTP_HOST and settings.SMTP_USER and settings.SMTP_PASSWORD:
+        _send_smtp(to_email, subject, html_body, text_body)
+        return
+
+    log.warning(
+        f"\n{'='*50}\n"
+        f"[EMAIL-SIM] Para: {to_email}\n"
+        f"Asunto: {subject}\n"
+        f"{text_body}\n"
+        f"(configura RESEND_API_KEY en .env para enviar emails reales)\n"
+        f"{'='*50}"
+    )
+
+
+async def enviar_email(to_email: str, subject: str, html_body: str, text_body: str) -> None:
+    """Entry point async genérico — no bloquea el event loop."""
+    loop = asyncio.get_event_loop()
+    fn = partial(_send_sync, to_email, subject, html_body, text_body)
+    await loop.run_in_executor(None, fn)
+
+
+def _envoltorio_html(titulo_header: str, contenido_html: str) -> str:
+    """Envoltorio visual compartido por todos los correos (header navy + card blanca)."""
+    return f"""<!DOCTYPE html>
+<html lang="es">
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0"></head>
+<body style="margin:0;padding:0;background:#FAFAF9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;">
+  <table width="100%" cellpadding="0" cellspacing="0" style="background:#FAFAF9;padding:40px 20px;">
+    <tr><td align="center">
+      <table width="100%" cellpadding="0" cellspacing="0" style="max-width:480px;background:#FFFFFF;border-radius:16px;border:1px solid #E5E3DF;overflow:hidden;">
+        <tr>
+          <td style="background:#2C4257;padding:28px 32px;text-align:center;">
+            <h1 style="margin:0;color:#FFFFFF;font-size:22px;font-weight:700;">CaseritoAI</h1>
+            <p style="margin:4px 0 0;color:#F4F1EC;font-size:13px;">{titulo_header}</p>
+          </td>
+        </tr>
+        <tr>
+          <td style="padding:32px;">
+            {contenido_html}
+          </td>
+        </tr>
+        <tr>
+          <td style="background:#FAFAF9;padding:16px 32px;border-top:1px solid #E5E3DF;text-align:center;">
+            <p style="margin:0;color:#94A3B8;font-size:12px;">CaseritoAI — Sistema de gestión para bodegas peruanas · Hamer AI & Data</p>
+          </td>
+        </tr>
+      </table>
+    </td></tr>
+  </table>
+</body>
+</html>"""
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Recuperación de contraseña
+# ─────────────────────────────────────────────────────────────────────────────
+
+async def enviar_codigo_recuperacion(to_email: str, nombre: str, codigo: str) -> None:
+    text_body = f"""Hola {nombre},
+
+Tu código de recuperación de contraseña es:
+
+    {codigo}
+
+Válido por 15 minutos · Solo puede usarse una vez.
+
+Si no solicitaste este cambio, ignora este correo.
+
+— CaseritoAI
+"""
+    contenido = f"""
+    <p style="margin:0 0 8px;color:#64748B;font-size:14px;">Hola, <strong style="color:#0F172A;">{nombre}</strong></p>
+    <p style="margin:0 0 24px;color:#475569;font-size:15px;line-height:1.6;">
+      Ingresa este código en la app para recuperar tu contraseña:
+    </p>
+    <div style="background:#E7EBEE;border:2px dashed #2C4257;border-radius:12px;padding:24px;text-align:center;margin:0 0 24px;">
+      <p style="margin:0 0 4px;color:#2C4257;font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:1px;">Código de verificación</p>
+      <p style="margin:0;color:#1E2E3D;font-size:40px;font-weight:800;letter-spacing:8px;font-family:'Courier New',monospace;">{codigo}</p>
+    </div>
+    <p style="margin:0 0 24px;color:#64748B;font-size:13px;text-align:center;">
+      Válido por <strong>15 minutos</strong> · Solo puede usarse <strong>una vez</strong>
+    </p>
+    <div style="background:#F3ECDE;border-radius:8px;padding:12px 16px;">
+      <p style="margin:0;color:#A97A35;font-size:13px;">
+        Si no solicitaste este cambio, ignora este correo.
+      </p>
+    </div>
+    """
+    html_body = _envoltorio_html("Recuperación de contraseña", contenido)
+    await enviar_email(to_email, "Código de recuperación — CaseritoAI", html_body, text_body)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Avisos de vencimiento de suscripción
+# ─────────────────────────────────────────────────────────────────────────────
+
+def _formatear_fecha(f: date) -> str:
+    meses = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio",
+             "agosto", "septiembre", "octubre", "noviembre", "diciembre"]
+    return f"{f.day} de {meses[f.month - 1]}"
+
+
+async def enviar_recordatorio_vencimiento(
+    to_email: str, nombre: str, dias_restantes: int, fecha_vencimiento: date, nombre_plan: str,
+) -> None:
+    """
+    dias_restantes: 2 o 1. El asunto y el tono cambian ligeramente para que
+    el aviso de 1 día se sienta más urgente que el de 2.
+    """
+    fecha_txt = _formatear_fecha(fecha_vencimiento)
+    urgente = dias_restantes <= 1
+    palabra_dia = "mañana" if dias_restantes == 1 else f"en {dias_restantes} días"
+
+    text_body = f"""Hola {nombre},
+
+Tu plan {nombre_plan} de CaseritoAI vence {palabra_dia} ({fecha_txt}).
+
+Para seguir usando la app sin interrupciones, renueva tu plan antes de esa fecha
+desde la sección "Suscripción" en la app.
+
+Si tu plan vence, no perderás ningún dato — solo se bloqueará el acceso hasta
+que renueves.
+
+— CaseritoAI
+"""
+    color = "#A34444" if urgente else "#A97A35"
+    fondo = "#F1E5E5" if urgente else "#F3ECDE"
+    contenido = f"""
+    <p style="margin:0 0 8px;color:#64748B;font-size:14px;">Hola, <strong style="color:#0F172A;">{nombre}</strong></p>
+    <div style="background:{fondo};border-radius:12px;padding:20px;text-align:center;margin:0 0 20px;">
+      <p style="margin:0 0 4px;color:{color};font-size:13px;font-weight:600;text-transform:uppercase;letter-spacing:0.5px;">Tu plan vence {palabra_dia}</p>
+      <p style="margin:0;color:{color};font-size:22px;font-weight:800;">{fecha_txt}</p>
+    </div>
+    <p style="margin:0 0 20px;color:#475569;font-size:15px;line-height:1.6;">
+      Tu plan <strong>{nombre_plan}</strong> está por vencer. Renueva desde la sección
+      "Suscripción" en la app para seguir registrando ventas, fiados y compras sin interrupciones.
+    </p>
+    <p style="margin:0;color:#64748B;font-size:13px;line-height:1.5;">
+      Si el plan vence, no se elimina ningún dato — solo se bloquea el acceso hasta que renueves.
+    </p>
+    """
+    html_body = _envoltorio_html("Aviso de vencimiento", contenido)
+    asunto = "Tu plan vence mañana — CaseritoAI" if urgente else f"Tu plan vence en {dias_restantes} días — CaseritoAI"
+    await enviar_email(to_email, asunto, html_body, text_body)
+
+
+async def enviar_aviso_plan_vencido(to_email: str, nombre: str, nombre_plan: str) -> None:
+    """Se envía cuando el plan efectivamente vence y se corta el acceso."""
+    text_body = f"""Hola {nombre},
+
+Tu plan {nombre_plan} de CaseritoAI venció y tu acceso quedó bloqueado.
+
+Ningún dato se eliminó: tus ventas, fiados, proveedores e inventario siguen
+guardados tal cual los dejaste. Apenas renueves tu plan, vuelves a tener acceso
+completo de inmediato.
+
+Para renovar, contáctanos por WhatsApp: +51 975 682 160
+
+— CaseritoAI
+"""
+    contenido = """
+    <p style="margin:0 0 16px;color:#475569;font-size:15px;line-height:1.6;">
+      Tu plan venció y el acceso a CaseritoAI quedó bloqueado.
+    </p>
+    <div style="background:#F1E5E5;border-radius:8px;padding:16px;margin:0 0 20px;">
+      <p style="margin:0;color:#A34444;font-size:14px;line-height:1.5;">
+        Ningún dato se eliminó — tus ventas, fiados, proveedores e inventario siguen
+        guardados tal cual. Apenas renueves, recuperas el acceso completo de inmediato.
+      </p>
+    </div>
+    <p style="margin:0;color:#475569;font-size:14px;">
+      Para renovar, escríbenos por WhatsApp: <strong>+51 975 682 160</strong>
+    </p>
+    """
+    html_body = _envoltorio_html("Plan vencido", contenido)
+    await enviar_email(to_email, "Tu plan venció — CaseritoAI", html_body, text_body)

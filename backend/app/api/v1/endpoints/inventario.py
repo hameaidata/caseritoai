@@ -1,0 +1,311 @@
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select
+from typing import Optional
+from uuid import UUID
+from datetime import date, timedelta
+
+from app.db.base import get_db
+from app.models.usuario import Usuario
+from app.models.inventario import Categoria, Producto, MovimientoKardex, TipoKardex
+from app.schemas.inventario import (
+    CategoriaCreate, CategoriaUpdate, CategoriaResponse,
+    ProductoCreate, ProductoUpdate, ProductoResponse,
+    AjusteStockRequest, KardexResponse, AlertaResponse,
+)
+from app.api.v1.deps import get_current_usuario
+
+router = APIRouter(prefix="/inventario", tags=["Inventario"])
+
+
+def _producto_to_response(p: Producto) -> ProductoResponse:
+    hoy = date.today()
+    alerta_stock = p.stock_actual <= p.stock_minimo and p.stock_minimo > 0
+    alerta_venc = False
+    if p.fecha_vencimiento:
+        alerta_venc = p.fecha_vencimiento <= hoy + timedelta(days=p.dias_alerta_vencimiento)
+    return ProductoResponse(
+        id=p.id,
+        codigo=p.codigo,
+        nombre=p.nombre,
+        descripcion=p.descripcion,
+        categoria_id=p.categoria_id,
+        proveedor_id=p.proveedor_id,
+        unidad_venta=p.unidad_venta.value,
+        unidad_compra=p.unidad_compra.value,
+        factor_conversion=p.factor_conversion,
+        precio_venta=float(p.precio_venta),
+        costo_promedio=float(p.costo_promedio),
+        stock_actual=p.stock_actual,
+        stock_minimo=p.stock_minimo,
+        fecha_vencimiento=p.fecha_vencimiento,
+        dias_alerta_vencimiento=p.dias_alerta_vencimiento,
+        afectacion_igv=p.afectacion_igv.value,
+        activo=p.activo,
+        alerta_stock=alerta_stock,
+        alerta_vencimiento=alerta_venc,
+    )
+
+
+# ── Categorías ────────────────────────────────────────────────────────────────
+
+@router.get("/categorias", response_model=list[CategoriaResponse])
+async def listar_categorias(
+    current_user: Usuario = Depends(get_current_usuario),
+    db: AsyncSession = Depends(get_db),
+):
+    result = await db.execute(
+        select(Categoria)
+        .where(Categoria.negocio_id == current_user.negocio_id, Categoria.activo == True)
+        .order_by(Categoria.nombre)
+    )
+    return result.scalars().all()
+
+
+@router.post("/categorias", response_model=CategoriaResponse, status_code=201)
+async def crear_categoria(
+    data: CategoriaCreate,
+    current_user: Usuario = Depends(get_current_usuario),
+    db: AsyncSession = Depends(get_db),
+):
+    cat = Categoria(negocio_id=current_user.negocio_id, **data.model_dump())
+    db.add(cat)
+    await db.commit()
+    await db.refresh(cat)
+    return cat
+
+
+@router.patch("/categorias/{cat_id}", response_model=CategoriaResponse)
+async def actualizar_categoria(
+    cat_id: UUID,
+    data: CategoriaUpdate,
+    current_user: Usuario = Depends(get_current_usuario),
+    db: AsyncSession = Depends(get_db),
+):
+    result = await db.execute(
+        select(Categoria).where(Categoria.id == cat_id, Categoria.negocio_id == current_user.negocio_id)
+    )
+    cat = result.scalar_one_or_none()
+    if not cat:
+        raise HTTPException(404, "Categoría no encontrada")
+    for field, value in data.model_dump(exclude_none=True).items():
+        setattr(cat, field, value)
+    await db.commit()
+    await db.refresh(cat)
+    return cat
+
+
+# ── Productos ─────────────────────────────────────────────────────────────────
+
+@router.get("/productos", response_model=list[ProductoResponse])
+async def listar_productos(
+    q: Optional[str] = Query(None),
+    categoria_id: Optional[UUID] = Query(None),
+    solo_alertas: bool = Query(False),
+    current_user: Usuario = Depends(get_current_usuario),
+    db: AsyncSession = Depends(get_db),
+):
+    query = select(Producto).where(
+        Producto.negocio_id == current_user.negocio_id,
+        Producto.activo == True,
+    )
+    if q:
+        query = query.where(Producto.nombre.ilike(f"%{q}%"))
+    if categoria_id:
+        query = query.where(Producto.categoria_id == categoria_id)
+    query = query.order_by(Producto.nombre)
+    result = await db.execute(query)
+    productos = result.scalars().all()
+
+    responses = [_producto_to_response(p) for p in productos]
+
+    if solo_alertas:
+        responses = [r for r in responses if r.alerta_stock or r.alerta_vencimiento]
+
+    return responses
+
+
+@router.post("/productos", response_model=ProductoResponse, status_code=201)
+async def crear_producto(
+    data: ProductoCreate,
+    current_user: Usuario = Depends(get_current_usuario),
+    db: AsyncSession = Depends(get_db),
+):
+    producto = Producto(
+        negocio_id=current_user.negocio_id,
+        **data.model_dump(),
+    )
+    db.add(producto)
+    # IMPORTANTE: sin este flush, producto.id sigue siendo None (el UUID lo
+    # genera SQLAlchemy recién al hacer flush/commit) y el kardex de abajo se
+    # guardaría con producto_id=NULL, lo que viola la FK NOT NULL y hace
+    # fallar TODO el registro cuando se ingresa un producto con stock inicial.
+    await db.flush()
+
+    # Kardex inicial si viene con stock
+    if data.stock_actual > 0:
+        kardex = MovimientoKardex(
+            negocio_id=current_user.negocio_id,
+            producto_id=producto.id,
+            usuario_id=current_user.id,
+            tipo=TipoKardex.AJUSTE_POSITIVO,
+            cantidad=data.stock_actual,
+            costo_unitario=data.costo_promedio,
+            saldo_resultante=data.stock_actual,
+            descripcion="Stock inicial",
+            referencia_tipo="AJUSTE",
+        )
+        db.add(kardex)
+
+    await db.commit()
+    await db.refresh(producto)
+    return _producto_to_response(producto)
+
+
+@router.get("/productos/{producto_id}", response_model=ProductoResponse)
+async def obtener_producto(
+    producto_id: UUID,
+    current_user: Usuario = Depends(get_current_usuario),
+    db: AsyncSession = Depends(get_db),
+):
+    result = await db.execute(
+        select(Producto).where(
+            Producto.id == producto_id,
+            Producto.negocio_id == current_user.negocio_id,
+        )
+    )
+    p = result.scalar_one_or_none()
+    if not p:
+        raise HTTPException(404, "Producto no encontrado")
+    return _producto_to_response(p)
+
+
+@router.patch("/productos/{producto_id}", response_model=ProductoResponse)
+async def actualizar_producto(
+    producto_id: UUID,
+    data: ProductoUpdate,
+    current_user: Usuario = Depends(get_current_usuario),
+    db: AsyncSession = Depends(get_db),
+):
+    result = await db.execute(
+        select(Producto).where(
+            Producto.id == producto_id,
+            Producto.negocio_id == current_user.negocio_id,
+        )
+    )
+    p = result.scalar_one_or_none()
+    if not p:
+        raise HTTPException(404, "Producto no encontrado")
+    for field, value in data.model_dump(exclude_none=True).items():
+        setattr(p, field, value)
+    await db.commit()
+    await db.refresh(p)
+    return _producto_to_response(p)
+
+
+@router.delete("/productos/{producto_id}", status_code=204)
+async def eliminar_producto(
+    producto_id: UUID,
+    current_user: Usuario = Depends(get_current_usuario),
+    db: AsyncSession = Depends(get_db),
+):
+    result = await db.execute(
+        select(Producto).where(
+            Producto.id == producto_id,
+            Producto.negocio_id == current_user.negocio_id,
+        )
+    )
+    p = result.scalar_one_or_none()
+    if not p:
+        raise HTTPException(404, "Producto no encontrado")
+    p.activo = False
+    await db.commit()
+
+
+@router.post("/productos/{producto_id}/ajuste", response_model=ProductoResponse)
+async def ajustar_stock(
+    producto_id: UUID,
+    data: AjusteStockRequest,
+    current_user: Usuario = Depends(get_current_usuario),
+    db: AsyncSession = Depends(get_db),
+):
+    """Ajuste manual de stock (positivo o negativo)."""
+    result = await db.execute(
+        select(Producto).where(
+            Producto.id == producto_id,
+            Producto.negocio_id == current_user.negocio_id,
+        )
+    )
+    p = result.scalar_one_or_none()
+    if not p:
+        raise HTTPException(404, "Producto no encontrado")
+
+    nuevo_stock = p.stock_actual + data.cantidad
+    if nuevo_stock < 0:
+        raise HTTPException(400, f"Stock insuficiente. Stock actual: {p.stock_actual}")
+
+    tipo = TipoKardex.AJUSTE_POSITIVO if data.cantidad > 0 else TipoKardex.AJUSTE_NEGATIVO
+
+    kardex = MovimientoKardex(
+        negocio_id=current_user.negocio_id,
+        producto_id=p.id,
+        usuario_id=current_user.id,
+        tipo=tipo,
+        cantidad=abs(data.cantidad),
+        costo_unitario=float(p.costo_promedio),
+        saldo_resultante=nuevo_stock,
+        descripcion=data.descripcion or "Ajuste manual",
+        referencia_tipo="AJUSTE",
+    )
+    db.add(kardex)
+    p.stock_actual = nuevo_stock
+    await db.commit()
+    await db.refresh(p)
+    return _producto_to_response(p)
+
+
+@router.get("/productos/{producto_id}/kardex", response_model=list[KardexResponse])
+async def kardex_producto(
+    producto_id: UUID,
+    current_user: Usuario = Depends(get_current_usuario),
+    db: AsyncSession = Depends(get_db),
+):
+    result = await db.execute(
+        select(MovimientoKardex)
+        .where(
+            MovimientoKardex.producto_id == producto_id,
+            MovimientoKardex.negocio_id == current_user.negocio_id,
+        )
+        .order_by(MovimientoKardex.created_at.desc())
+        .limit(200)
+    )
+    return result.scalars().all()
+
+
+# ── Alertas ───────────────────────────────────────────────────────────────────
+
+@router.get("/alertas", response_model=AlertaResponse)
+async def alertas(
+    current_user: Usuario = Depends(get_current_usuario),
+    db: AsyncSession = Depends(get_db),
+):
+    result = await db.execute(
+        select(Producto).where(
+            Producto.negocio_id == current_user.negocio_id,
+            Producto.activo == True,
+        )
+    )
+    todos = result.scalars().all()
+    hoy = date.today()
+    bajo_stock = []
+    por_vencer = []
+    for p in todos:
+        r = _producto_to_response(p)
+        if r.alerta_stock:
+            bajo_stock.append(r)
+        if r.alerta_vencimiento:
+            por_vencer.append(r)
+    return AlertaResponse(
+        productos_bajo_stock=bajo_stock,
+        productos_por_vencer=por_vencer,
+    )

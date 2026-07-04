@@ -1,0 +1,448 @@
+import hashlib
+import random
+import string
+from datetime import date, datetime, timezone, timedelta
+from fastapi import APIRouter, Depends, HTTPException, Request
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select, update
+
+from app.db.base import get_db
+from app.core.security import get_password_hash, verify_password, create_access_token
+from app.core.config import settings
+from app.models.negocio import Negocio
+from app.models.usuario import Usuario
+from app.models.suscripcion import Suscripcion, EstadoSuscripcion
+from app.models.configuracion import ConfiguracionSistema, ConfiguracionNegocio, SesionUsuario
+from app.models.recuperacion import TokenRecuperacion
+from app.schemas.auth import (
+    RegisterRequest, LoginRequest, TokenResponse, MeResponse,
+    CambiarPasswordRequest, RecuperarPasswordRequest, ConfirmarRecuperacionRequest,
+)
+from app.api.v1.deps import get_current_usuario
+from app.services.email_service import enviar_codigo_recuperacion
+
+router = APIRouter(prefix="/auth", tags=["Auth"])
+
+
+def _hash_token(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+async def _get_config(db: AsyncSession) -> ConfiguracionSistema:
+    result = await db.execute(select(ConfiguracionSistema).where(ConfiguracionSistema.id == 1))
+    config = result.scalar_one_or_none()
+    if not config:
+        config = ConfiguracionSistema(
+            trial_days=settings.TRIAL_DAYS,
+            trial_operations_per_day=settings.TRIAL_OPERATIONS_PER_DAY,
+            plan_price_cents=settings.PLAN_PRICE_CENTS,
+            plan_name=settings.PLAN_NAME,
+        )
+    return config
+
+
+async def _get_max_dispositivos(db: AsyncSession, negocio_id, config: ConfiguracionSistema) -> int:
+    """Retorna el límite de dispositivos para el negocio (usa override si existe)."""
+    result = await db.execute(
+        select(ConfiguracionNegocio).where(ConfiguracionNegocio.negocio_id == negocio_id)
+    )
+    conf_negocio = result.scalar_one_or_none()
+    if conf_negocio and conf_negocio.max_dispositivos is not None:
+        return conf_negocio.max_dispositivos
+    return config.max_dispositivos_por_negocio
+
+
+async def _registrar_sesion(
+    db: AsyncSession,
+    usuario: Usuario,
+    token: str,
+    config: ConfiguracionSistema,
+    request: Request | None = None,
+):
+    """
+    Registra la nueva sesión.
+    Permite hasta max_dispositivos sesiones simultáneas por negocio.
+    Si se supera el límite, expulsa la sesión más antigua.
+    """
+    max_disp = await _get_max_dispositivos(db, usuario.negocio_id, config)
+
+    # Sesiones activas del negocio, ordenadas de más antigua a más reciente
+    sesiones_result = await db.execute(
+        select(SesionUsuario)
+        .where(
+            SesionUsuario.negocio_id == usuario.negocio_id,
+            SesionUsuario.activo == True,
+        )
+        .order_by(SesionUsuario.created_at.asc())
+    )
+    sesiones_activas = sesiones_result.scalars().all()
+
+    # Si alcanzó el límite, expulsar las más antiguas para dejar espacio
+    if len(sesiones_activas) >= max_disp:
+        a_expulsar = sesiones_activas[:len(sesiones_activas) - max_disp + 1]
+        for sesion in a_expulsar:
+            sesion.activo = False
+
+    expires_at = datetime.utcnow() + timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
+    nueva_sesion = SesionUsuario(
+        usuario_id=usuario.id,
+        negocio_id=usuario.negocio_id,
+        token_hash=_hash_token(token),
+        activo=True,
+        dispositivo=request.headers.get("User-Agent", "desconocido")[:200] if request else None,
+        ip_address=request.client.host if request and request.client else None,
+        expires_at=expires_at,
+    )
+    db.add(nueva_sesion)
+
+
+@router.post("/register", response_model=TokenResponse, status_code=201)
+async def register(data: RegisterRequest, request: Request, db: AsyncSession = Depends(get_db)):
+    # Verificar email único
+    result = await db.execute(select(Usuario).where(Usuario.email == data.usuario.email))
+    if result.scalar_one_or_none():
+        raise HTTPException(status_code=400, detail="Email ya registrado")
+
+    config = await _get_config(db)
+
+    # Crear negocio
+    negocio = Negocio(nombre=data.negocio.nombre, celular=data.negocio.celular)
+    db.add(negocio)
+    await db.flush()
+
+    # Crear configuración propia del negocio (el admin la completa después)
+    conf_negocio = ConfiguracionNegocio(negocio_id=negocio.id)
+    db.add(conf_negocio)
+
+    # Crear usuario admin
+    usuario = Usuario(
+        negocio_id=negocio.id,
+        nombre=data.usuario.nombre,
+        email=data.usuario.email,
+        hashed_password=get_password_hash(data.usuario.password),
+        es_admin=True,
+    )
+    db.add(usuario)
+    await db.flush()
+
+    # Suscripción trial con valores de la BD
+    suscripcion = Suscripcion(
+        negocio_id=negocio.id,
+        estado=EstadoSuscripcion.TRIAL,
+        trial_inicio=date.today(),
+        trial_dias=config.trial_days,
+        trial_ops_por_dia=config.trial_operations_per_day,
+    )
+    db.add(suscripcion)
+
+    token = create_access_token({"sub": str(usuario.id)})
+    await _registrar_sesion(db, usuario, token, config, request)
+    await db.commit()
+
+    return TokenResponse(
+        access_token=token,
+        negocio_id=negocio.id,
+        usuario_id=usuario.id,
+        nombre_negocio=negocio.nombre,
+        es_admin=True,
+    )
+
+
+@router.post("/login", response_model=TokenResponse)
+async def login(data: LoginRequest, request: Request, db: AsyncSession = Depends(get_db)):
+    result = await db.execute(select(Usuario).where(Usuario.email == data.email, Usuario.activo == True))
+    usuario = result.scalar_one_or_none()
+
+    if not usuario or not verify_password(data.password, usuario.hashed_password):
+        raise HTTPException(status_code=401, detail="Credenciales incorrectas")
+
+    result2 = await db.execute(select(Negocio).where(Negocio.id == usuario.negocio_id))
+    negocio = result2.scalar_one()
+
+    # ── Bloqueo por suscripción vencida ──────────────────────────────────────
+    # No se borra ningún dato del negocio: solo se corta el acceso (login)
+    # hasta que se renueve el plan. El chequeo de vencimiento es defensivo
+    # (además del job diario en scheduler_service) por si el job todavía no
+    # corrió hoy — así el corte nunca depende únicamente del timing del job.
+    result_sus = await db.execute(select(Suscripcion).where(Suscripcion.negocio_id == usuario.negocio_id))
+    suscripcion = result_sus.scalar_one_or_none()
+    if suscripcion:
+        hoy = date.today()
+
+        if suscripcion.estado == EstadoSuscripcion.TRIAL:
+            dias_transcurridos = (hoy - suscripcion.trial_inicio).days
+            if dias_transcurridos >= suscripcion.trial_dias:
+                suscripcion.estado = EstadoSuscripcion.VENCIDA
+                await db.commit()
+
+        elif suscripcion.estado == EstadoSuscripcion.ACTIVA and suscripcion.fecha_vencimiento:
+            if hoy > suscripcion.fecha_vencimiento:
+                suscripcion.estado = EstadoSuscripcion.VENCIDA
+                await db.commit()
+
+        if suscripcion.estado in (EstadoSuscripcion.VENCIDA, EstadoSuscripcion.CANCELADA):
+            # No se puede ofrecer "renueva desde la app" porque justamente el
+            # login está bloqueado — el único camino real hoy es WhatsApp.
+            raise HTTPException(
+                status_code=402,
+                detail=(
+                    "Tu plan venció. Tus datos siguen guardados sin ningún cambio — "
+                    "escríbenos por WhatsApp al +51 975 682 160 para renovar y "
+                    "recuperar el acceso."
+                ),
+            )
+
+    config = await _get_config(db)
+    token = create_access_token({"sub": str(usuario.id)})
+    await _registrar_sesion(db, usuario, token, config, request)
+    await db.commit()
+
+    return TokenResponse(
+        access_token=token,
+        negocio_id=negocio.id,
+        usuario_id=usuario.id,
+        nombre_negocio=negocio.nombre,
+        es_admin=usuario.es_admin,
+    )
+
+
+@router.post("/logout", status_code=204)
+async def logout(
+    request: Request,
+    current_user: Usuario = Depends(get_current_usuario),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Cierra SOLO la sesión del dispositivo actual (el token que viene en la cabecera).
+    Los demás dispositivos del mismo usuario siguen conectados.
+    """
+    auth_header = request.headers.get("Authorization", "")
+    token = auth_header.removeprefix("Bearer ").strip()
+    if token:
+        token_hash = _hash_token(token)
+        sesion = await db.execute(
+            select(SesionUsuario).where(
+                SesionUsuario.token_hash == token_hash,
+                SesionUsuario.activo == True,
+            )
+        )
+        sesion_obj = sesion.scalar_one_or_none()
+        if sesion_obj:
+            sesion_obj.activo = False
+            await db.commit()
+
+
+@router.get("/sesiones", summary="Ver dispositivos conectados al negocio")
+async def mis_sesiones(
+    current_user: Usuario = Depends(get_current_usuario),
+    db: AsyncSession = Depends(get_db),
+):
+    """Lista todos los dispositivos conectados al negocio (visible para admin)."""
+    config = await _get_config(db)
+    max_disp = await _get_max_dispositivos(db, current_user.negocio_id, config)
+
+    result = await db.execute(
+        select(SesionUsuario).where(
+            SesionUsuario.negocio_id == current_user.negocio_id,
+            SesionUsuario.activo == True,
+        ).order_by(SesionUsuario.created_at.desc())
+    )
+    sesiones = result.scalars().all()
+    return {
+        "max_dispositivos": max_disp,
+        "dispositivos_activos": len(sesiones),
+        "sesiones": [
+            {
+                "id": str(s.id),
+                "usuario_id": str(s.usuario_id),
+                "dispositivo": s.dispositivo,
+                "ip_address": s.ip_address,
+                "created_at": s.created_at,
+                "expires_at": s.expires_at,
+                "last_used_at": s.last_used_at,
+            }
+            for s in sesiones
+        ],
+    }
+
+
+@router.patch("/cambiar-password", status_code=204)
+async def cambiar_password(
+    data: CambiarPasswordRequest,
+    current_user: Usuario = Depends(get_current_usuario),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Cambia la contraseña del usuario y cierra TODAS las sesiones del negocio.
+    Cualquier dispositivo conectado deberá volver a iniciar sesión.
+    """
+    if not verify_password(data.password_actual, current_user.hashed_password):
+        raise HTTPException(status_code=400, detail="La contraseña actual es incorrecta")
+
+    if len(data.password_nuevo) < 6:
+        raise HTTPException(status_code=400, detail="La nueva contraseña debe tener al menos 6 caracteres")
+
+    # Actualizar contraseña
+    current_user.hashed_password = get_password_hash(data.password_nuevo)
+
+    # Cerrar TODAS las sesiones del negocio (todos los dispositivos)
+    sesiones = await db.execute(
+        select(SesionUsuario).where(
+            SesionUsuario.negocio_id == current_user.negocio_id,
+            SesionUsuario.activo == True,
+        )
+    )
+    for sesion in sesiones.scalars().all():
+        sesion.activo = False
+
+    await db.commit()
+
+
+@router.post("/recuperar-password", status_code=200)
+async def recuperar_password(
+    data: RecuperarPasswordRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Paso 1: El admin solicita recuperación con su email.
+
+    SIEMPRE responde con el mismo mensaje genérico para no revelar
+    si el email existe o si el usuario es admin.
+    Esto evita enumeración de usuarios.
+    """
+    MSG_GENERICO = {"message": "Si el correo corresponde a un administrador activo, recibirás un código en tu bandeja."}
+
+    # Buscar usuario por email
+    result = await db.execute(
+        select(Usuario).where(Usuario.email == data.email)
+    )
+    usuario = result.scalar_one_or_none()
+
+    # Validaciones silenciosas (no revelamos el motivo)
+    if not usuario:
+        return MSG_GENERICO
+    if not usuario.es_admin:
+        return MSG_GENERICO
+    if not usuario.activo:
+        return MSG_GENERICO
+
+    # Generar código de 6 dígitos
+    codigo = "".join(random.choices(string.digits, k=6))
+    codigo_hash = hashlib.sha256(codigo.encode()).hexdigest()
+
+    expires_at = datetime.now(timezone.utc) + timedelta(minutes=15)
+
+    token = TokenRecuperacion(
+        usuario_id=usuario.id,
+        negocio_id=usuario.negocio_id,
+        codigo_hash=codigo_hash,
+        expires_at=expires_at,
+    )
+    db.add(token)
+    await db.commit()
+
+    # Enviar email con código (no bloqueante — usa thread pool)
+    try:
+        await enviar_codigo_recuperacion(
+            to_email=usuario.email,
+            nombre=usuario.nombre,
+            codigo=codigo,
+        )
+    except Exception:
+        # Nunca fallar la request por error SMTP
+        import logging
+        logging.getLogger("auth").exception("Error enviando email de recuperación")
+
+    return MSG_GENERICO
+
+
+@router.post("/confirmar-recuperacion", status_code=200)
+async def confirmar_recuperacion(
+    data: ConfirmarRecuperacionRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Paso 2: El admin ingresa el código de 6 dígitos + nueva contraseña.
+
+    Validaciones:
+    - El email debe existir y ser admin activo
+    - El código debe ser el más reciente no-usado y no-vencido para ese usuario
+    - La nueva contraseña debe tener al menos 6 caracteres
+    - Al confirmar: contraseña actualizada + token marcado como usado + TODAS las sesiones cerradas
+    """
+    ERROR_INVALIDO = HTTPException(status_code=400, detail="Código inválido o expirado")
+
+    if len(data.password_nuevo) < 6:
+        raise HTTPException(status_code=400, detail="La contraseña debe tener al menos 6 caracteres")
+
+    # Buscar usuario
+    result = await db.execute(
+        select(Usuario).where(Usuario.email == data.email)
+    )
+    usuario = result.scalar_one_or_none()
+
+    if not usuario or not usuario.es_admin or not usuario.activo:
+        raise ERROR_INVALIDO
+
+    # Buscar el token más reciente no-usado no-vencido de este usuario
+    codigo_hash = hashlib.sha256(data.codigo.encode()).hexdigest()
+    ahora = datetime.now(timezone.utc)
+
+    result_token = await db.execute(
+        select(TokenRecuperacion)
+        .where(
+            TokenRecuperacion.usuario_id == usuario.id,
+            TokenRecuperacion.codigo_hash == codigo_hash,
+            TokenRecuperacion.usado == False,
+            TokenRecuperacion.expires_at > ahora,
+        )
+        .order_by(TokenRecuperacion.created_at.desc())
+        .limit(1)
+    )
+    token_rec = result_token.scalar_one_or_none()
+
+    if not token_rec:
+        raise ERROR_INVALIDO
+
+    nuevo_hash = get_password_hash(data.password_nuevo)
+
+    # UPDATE explícito — más confiable en SQLAlchemy async que modificar el objeto
+    await db.execute(
+        update(Usuario)
+        .where(Usuario.id == usuario.id)
+        .values(hashed_password=nuevo_hash)
+    )
+
+    # Marcar token como usado
+    await db.execute(
+        update(TokenRecuperacion)
+        .where(TokenRecuperacion.id == token_rec.id)
+        .values(usado=True)
+    )
+
+    # Cerrar TODAS las sesiones activas del usuario
+    await db.execute(
+        update(SesionUsuario)
+        .where(
+            SesionUsuario.usuario_id == usuario.id,
+            SesionUsuario.activo == True,
+        )
+        .values(activo=False)
+    )
+
+    await db.commit()
+    return {"message": "Contraseña actualizada correctamente. Inicia sesión con tu nueva contraseña."}
+
+
+@router.get("/me", response_model=MeResponse)
+async def me(current_user: Usuario = Depends(get_current_usuario), db: AsyncSession = Depends(get_db)):
+    result = await db.execute(select(Negocio).where(Negocio.id == current_user.negocio_id))
+    negocio = result.scalar_one()
+    return MeResponse(
+        usuario_id=current_user.id,
+        negocio_id=current_user.negocio_id,
+        nombre=current_user.nombre,
+        email=current_user.email,
+        nombre_negocio=negocio.nombre,
+        es_admin=current_user.es_admin,
+    )

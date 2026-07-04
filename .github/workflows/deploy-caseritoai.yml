@@ -1,0 +1,93 @@
+name: Deploy CaseritoAI a AWS Lambda
+
+# Solo la rama main dispara despliegue a producción — cualquier otra rama o
+# pull request corre (si acaso) tests, nunca este workflow.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "backend/**"
+      - ".github/workflows/deploy-caseritoai.yml"
+  workflow_dispatch: {}  # permite re-disparar manualmente desde la pestaña Actions
+
+env:
+  AWS_REGION: ${{ secrets.AWS_REGION }}
+  ECR_REPOSITORY: caseritoai-api
+  LAMBDA_FUNCTION: caseritoai-api
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configurar credenciales AWS
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ secrets.AWS_REGION }}
+
+      - name: Login a Amazon ECR
+        id: ecr-login
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build y push de la imagen (backend/Dockerfile.lambda)
+        id: build
+        working-directory: backend
+        env:
+          ECR_REGISTRY: ${{ steps.ecr-login.outputs.registry }}
+        run: |
+          IMAGE_URI="$ECR_REGISTRY/$ECR_REPOSITORY:${{ github.sha }}"
+          docker build -f Dockerfile.lambda -t "$IMAGE_URI" -t "$ECR_REGISTRY/$ECR_REPOSITORY:latest" .
+          docker push "$IMAGE_URI"
+          docker push "$ECR_REGISTRY/$ECR_REPOSITORY:latest"
+          echo "image_uri=$IMAGE_URI" >> "$GITHUB_OUTPUT"
+
+      - name: Migraciones Alembic contra Neon
+        working-directory: backend
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          docker run --rm \
+            -e DATABASE_URL="$DATABASE_URL" \
+            --entrypoint python \
+            "${{ steps.build.outputs.image_uri }}" \
+            -m alembic upgrade head
+
+      - name: Seed de ConfiguracionSistema (idempotente)
+        working-directory: backend
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          CULQI_PUBLIC_KEY: ${{ secrets.CULQI_PUBLIC_KEY }}
+          CULQI_SECRET_KEY: ${{ secrets.CULQI_SECRET_KEY }}
+        run: |
+          docker run --rm \
+            -e DATABASE_URL="$DATABASE_URL" \
+            -e CULQI_PUBLIC_KEY="$CULQI_PUBLIC_KEY" \
+            -e CULQI_SECRET_KEY="$CULQI_SECRET_KEY" \
+            --entrypoint python \
+            "${{ steps.build.outputs.image_uri }}" \
+            -c "import asyncio; from app.main import _seed_configuracion; asyncio.run(_seed_configuracion())"
+
+      - name: Actualizar código de la función Lambda
+        run: |
+          aws lambda update-function-code \
+            --function-name "$LAMBDA_FUNCTION" \
+            --image-uri "${{ steps.build.outputs.image_uri }}" \
+            --publish
+
+      - name: Esperar a que el update termine
+        run: |
+          aws lambda wait function-updated \
+            --function-name "$LAMBDA_FUNCTION"
+
+      - name: URL de la función (para verificar)
+        run: |
+          aws lambda get-function-url-config \
+            --function-name "$LAMBDA_FUNCTION" \
+            --query 'FunctionUrl' --output text

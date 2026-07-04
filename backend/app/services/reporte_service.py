@@ -1,0 +1,642 @@
+"""
+Servicio de reportes ejecutivos — estilo contable corporativo.
+PDF: reportlab | Excel: openpyxl
+"""
+import io
+from datetime import date, timedelta, datetime
+from uuid import UUID
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select, func, and_, desc
+
+from app.models.cliente import Cliente, MovimientoCliente, EstadoCliente, TipoMovimiento
+from app.models.proveedor import Proveedor, MovimientoProveedor, TipoMovimientoProveedor
+from app.models.negocio import Negocio
+
+# ── Paleta corporativa ─────────────────────────────────────────────────────────
+AZUL_CORP   = "#1E3A5F"   # azul marino oscuro — cabeceras
+AZUL_MED    = "#2563EB"   # azul medio — subtítulos
+GRIS_CLARO  = "#F8FAFC"   # fondo filas alternas
+VERDE       = "#059669"   # valores positivos / ingresos
+ROJO        = "#DC2626"   # deudas / valores negativos
+GRIS_BORDE  = "#CBD5E1"   # bordes de tabla
+GRIS_TEXTO  = "#475569"   # texto secundario
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# REPORTE INDIVIDUAL POR CLIENTE
+# ══════════════════════════════════════════════════════════════════════════════
+
+async def generar_pdf_cliente(cliente_id: UUID, negocio_id: UUID, db: AsyncSession) -> bytes:
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.units import cm
+    from reportlab.platypus import (
+        SimpleDocTemplate, Table, TableStyle, Paragraph,
+        Spacer, HRFlowable, KeepTogether,
+    )
+    from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+    from reportlab.lib.enums import TA_LEFT, TA_RIGHT, TA_CENTER
+    from reportlab.lib import colors
+
+    result = await db.execute(
+        select(Cliente, Negocio)
+        .join(Negocio, Negocio.id == Cliente.negocio_id)
+        .where(Cliente.id == cliente_id, Cliente.negocio_id == negocio_id)
+    )
+    row = result.first()
+    if not row:
+        raise ValueError("Cliente no encontrado")
+    cliente, negocio = row
+
+    result2 = await db.execute(
+        select(MovimientoCliente)
+        .where(
+            MovimientoCliente.cliente_id == cliente_id,
+            MovimientoCliente.eliminado == False,
+        )
+        .order_by(MovimientoCliente.created_at.desc())
+        .limit(200)
+    )
+    movimientos = result2.scalars().all()
+
+    buffer = io.BytesIO()
+    doc = SimpleDocTemplate(
+        buffer, pagesize=A4,
+        leftMargin=2*cm, rightMargin=2*cm,
+        topMargin=2*cm, bottomMargin=2*cm,
+    )
+
+    # Estilos
+    def estilo(name, **kw):
+        return ParagraphStyle(name, **kw)
+
+    st_empresa   = estilo("empresa",   fontName="Helvetica-Bold", fontSize=16, textColor=colors.HexColor(AZUL_CORP))
+    st_subtitulo = estilo("subtitulo", fontName="Helvetica",      fontSize=9,  textColor=colors.HexColor(GRIS_TEXTO))
+    st_titulo    = estilo("titulo",    fontName="Helvetica-Bold", fontSize=13, textColor=colors.HexColor(AZUL_MED), spaceAfter=4)
+    st_normal    = estilo("normal",    fontName="Helvetica",      fontSize=9,  textColor=colors.HexColor(GRIS_TEXTO))
+    st_bold      = estilo("bold",      fontName="Helvetica-Bold", fontSize=9,  textColor=colors.HexColor(AZUL_CORP))
+
+    elements = []
+
+    # ── Encabezado ─────────────────────────────────────────────────────────────
+    hoy = date.today()
+    header_data = [[
+        Paragraph(negocio.nombre.upper(), st_empresa),
+        Paragraph(f"Generado: {hoy.strftime('%d/%m/%Y')}<br/>Sistema: CaseritoAI", st_subtitulo),
+    ]]
+    header_table = Table(header_data, colWidths=[11*cm, 5*cm])
+    header_table.setStyle(TableStyle([
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("ALIGN", (1, 0), (1, 0), "RIGHT"),
+        ("LINEBELOW", (0, 0), (-1, 0), 1.5, colors.HexColor(AZUL_CORP)),
+        ("BOTTOMPADDING", (0, 0), (-1, 0), 8),
+    ]))
+    elements.append(header_table)
+    elements.append(Spacer(1, 12))
+
+    # ── Título del documento ───────────────────────────────────────────────────
+    elements.append(Paragraph("ESTADO DE CUENTA DEL CLIENTE", st_titulo))
+    elements.append(HRFlowable(width="100%", thickness=0.5, color=colors.HexColor(GRIS_BORDE)))
+    elements.append(Spacer(1, 8))
+
+    # ── Datos del cliente ──────────────────────────────────────────────────────
+    saldo = float(cliente.saldo)
+    color_saldo = ROJO if saldo > 0 else VERDE
+    info_data = [
+        ["Cliente:", cliente.nombre,      "Código:",  cliente.codigo],
+        ["Celular:", cliente.celular,      "Estado:",  cliente.estado.value],
+        ["Saldo actual:",
+         Paragraph(f'<font color="{color_saldo}"><b>S/{saldo:.2f}</b></font>', st_bold),
+         "Movimientos:", str(len(movimientos))],
+    ]
+    info_table = Table(info_data, colWidths=[3*cm, 6*cm, 3*cm, 4*cm])
+    info_table.setStyle(TableStyle([
+        ("FONTNAME", (0, 0), (0, -1), "Helvetica-Bold"),
+        ("FONTNAME", (2, 0), (2, -1), "Helvetica-Bold"),
+        ("FONTSIZE", (0, 0), (-1, -1), 9),
+        ("TEXTCOLOR", (0, 0), (0, -1), colors.HexColor(GRIS_TEXTO)),
+        ("TEXTCOLOR", (2, 0), (2, -1), colors.HexColor(GRIS_TEXTO)),
+        ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor(GRIS_CLARO)),
+        ("ROWBACKGROUNDS", (0, 0), (-1, -1), [colors.HexColor(GRIS_CLARO), colors.white]),
+        ("GRID", (0, 0), (-1, -1), 0.3, colors.HexColor(GRIS_BORDE)),
+        ("TOPPADDING", (0, 0), (-1, -1), 5),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+        ("LEFTPADDING", (0, 0), (-1, -1), 8),
+    ]))
+    elements.append(info_table)
+    elements.append(Spacer(1, 16))
+
+    # ── Historial de movimientos ───────────────────────────────────────────────
+    elements.append(Paragraph("HISTORIAL DE MOVIMIENTOS", st_titulo))
+    elements.append(HRFlowable(width="100%", thickness=0.5, color=colors.HexColor(GRIS_BORDE)))
+    elements.append(Spacer(1, 6))
+
+    mov_data = [["N°", "Fecha", "Hora", "Tipo", "Descripción", "Monto", "Saldo acum."]]
+    for i, m in enumerate(movimientos, 1):
+        es_fiado = m.tipo == TipoMovimiento.FIADO
+        monto_str = f"+S/{float(m.monto):.2f}" if es_fiado else f"-S/{float(m.monto):.2f}"
+        mov_data.append([
+            str(i),
+            m.created_at.strftime("%d/%m/%Y"),
+            m.created_at.strftime("%H:%M"),
+            "FIADO" if es_fiado else "PAGO",
+            (m.descripcion or "—")[:35],
+            monto_str,
+            f"S/{float(m.saldo_resultante):.2f}",
+        ])
+
+    if len(mov_data) == 1:
+        mov_data.append(["", "", "", "Sin movimientos registrados", "", "", ""])
+
+    mov_table = Table(mov_data, colWidths=[0.8*cm, 2.2*cm, 1.5*cm, 1.5*cm, 6*cm, 2*cm, 2.5*cm])
+    mov_table.setStyle(TableStyle([
+        # Cabecera
+        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor(AZUL_CORP)),
+        ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+        ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+        ("FONTSIZE", (0, 0), (-1, 0), 8),
+        ("ALIGN", (0, 0), (-1, 0), "CENTER"),
+        # Filas
+        ("FONTSIZE", (0, 1), (-1, -1), 8),
+        ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor(GRIS_CLARO)]),
+        ("GRID", (0, 0), (-1, -1), 0.3, colors.HexColor(GRIS_BORDE)),
+        ("ALIGN", (0, 1), (0, -1), "CENTER"),
+        ("ALIGN", (5, 1), (6, -1), "RIGHT"),
+        ("TOPPADDING", (0, 0), (-1, -1), 4),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+        ("LEFTPADDING", (0, 0), (-1, -1), 5),
+    ]))
+    elements.append(mov_table)
+    elements.append(Spacer(1, 16))
+
+    # ── Pie de página ──────────────────────────────────────────────────────────
+    elements.append(HRFlowable(width="100%", thickness=0.5, color=colors.HexColor(GRIS_BORDE)))
+    elements.append(Spacer(1, 4))
+    elements.append(Paragraph(
+        f"Documento generado por CaseritoAI el {datetime.now().strftime('%d/%m/%Y %H:%M')}. "
+        "Este reporte es de uso interno del negocio.",
+        st_subtitulo
+    ))
+
+    doc.build(elements)
+    return buffer.getvalue()
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# REPORTE GENERAL EJECUTIVO
+# ══════════════════════════════════════════════════════════════════════════════
+
+async def generar_reporte_general(
+    negocio_id: UUID,
+    periodo: str,
+    db: AsyncSession,
+    formato: str = "pdf",
+) -> bytes:
+    hoy = date.today()
+    if periodo == "hoy":
+        desde = hoy
+        periodo_label = f"Hoy — {hoy.strftime('%d/%m/%Y')}"
+    elif periodo == "semana":
+        desde = hoy - timedelta(days=7)
+        periodo_label = f"Últimos 7 días ({desde.strftime('%d/%m/%Y')} — {hoy.strftime('%d/%m/%Y')})"
+    else:
+        desde = hoy.replace(day=1)
+        periodo_label = f"Mes de {hoy.strftime('%B %Y').capitalize()} ({desde.strftime('%d/%m/%Y')} — {hoy.strftime('%d/%m/%Y')})"
+
+    # ── Datos del negocio ──────────────────────────────────────────────────────
+    r_neg = await db.execute(select(Negocio).where(Negocio.id == negocio_id))
+    negocio = r_neg.scalar_one_or_none()
+    nombre_negocio = negocio.nombre if negocio else "Mi Negocio"
+
+    # ── KPIs clientes ──────────────────────────────────────────────────────────
+    r = await db.execute(
+        select(func.count(), func.sum(Cliente.saldo))
+        .where(Cliente.negocio_id == negocio_id, Cliente.estado == EstadoCliente.ACTIVO)
+    )
+    total_clientes, monto_pendiente = r.first()
+    monto_pendiente = float(monto_pendiente or 0)
+
+    r2 = await db.execute(
+        select(func.count())
+        .where(Cliente.negocio_id == negocio_id, Cliente.estado == EstadoCliente.ACTIVO, Cliente.saldo > 0)
+    )
+    clientes_con_deuda = r2.scalar()
+
+    # ── Movimientos del periodo (excluye eliminados) ───────────────────────────
+    r3 = await db.execute(
+        select(func.sum(MovimientoCliente.monto))
+        .where(
+            MovimientoCliente.negocio_id == negocio_id,
+            MovimientoCliente.tipo == TipoMovimiento.FIADO,
+            MovimientoCliente.eliminado == False,
+            func.date(MovimientoCliente.created_at) >= desde,
+        )
+    )
+    fiados_periodo = float(r3.scalar() or 0)
+
+    r4 = await db.execute(
+        select(func.sum(MovimientoCliente.monto))
+        .where(
+            MovimientoCliente.negocio_id == negocio_id,
+            MovimientoCliente.tipo == TipoMovimiento.PAGO,
+            MovimientoCliente.eliminado == False,
+            func.date(MovimientoCliente.created_at) >= desde,
+        )
+    )
+    cobros_periodo = float(r4.scalar() or 0)
+
+    r5 = await db.execute(
+        select(func.count())
+        .where(
+            MovimientoCliente.negocio_id == negocio_id,
+            MovimientoCliente.eliminado == False,
+            func.date(MovimientoCliente.created_at) >= desde,
+        )
+    )
+    total_operaciones = r5.scalar()
+
+    # ── Top 10 deudores ────────────────────────────────────────────────────────
+    r6 = await db.execute(
+        select(Cliente.nombre, Cliente.celular, Cliente.saldo, Cliente.codigo)
+        .where(Cliente.negocio_id == negocio_id, Cliente.estado == EstadoCliente.ACTIVO, Cliente.saldo > 0)
+        .order_by(desc(Cliente.saldo))
+        .limit(10)
+    )
+    top_deudores = r6.all()
+
+    # ── Proveedores ────────────────────────────────────────────────────────────
+    r7 = await db.execute(
+        select(func.count(), func.sum(Proveedor.saldo))
+        .where(Proveedor.negocio_id == negocio_id, Proveedor.activo.is_not(False))
+    )
+    total_proveedores, deuda_proveedores = r7.first()
+    deuda_proveedores = float(deuda_proveedores or 0)
+
+    r8 = await db.execute(
+        select(Proveedor.nombre, Proveedor.saldo)
+        .where(Proveedor.negocio_id == negocio_id, Proveedor.activo.is_not(False), Proveedor.saldo > 0)
+        .order_by(desc(Proveedor.saldo))
+        .limit(5)
+    )
+    top_proveedores = r8.all()
+
+    # ── Compras del periodo ────────────────────────────────────────────────────
+    r9 = await db.execute(
+        select(func.sum(MovimientoProveedor.monto))
+        .where(
+            MovimientoProveedor.negocio_id == negocio_id,
+            MovimientoProveedor.tipo == TipoMovimientoProveedor.COMPRA,
+            func.date(MovimientoProveedor.created_at) >= desde,
+        )
+    )
+    compras_periodo = float(r9.scalar() or 0)
+
+    stats = {
+        "nombre_negocio": nombre_negocio,
+        "periodo_label": periodo_label,
+        "hoy": hoy,
+        "total_clientes": total_clientes or 0,
+        "clientes_con_deuda": clientes_con_deuda or 0,
+        "monto_pendiente": monto_pendiente,
+        "fiados_periodo": fiados_periodo,
+        "cobros_periodo": cobros_periodo,
+        "total_operaciones": total_operaciones or 0,
+        "top_deudores": top_deudores,
+        "total_proveedores": total_proveedores or 0,
+        "deuda_proveedores": deuda_proveedores,
+        "top_proveedores": top_proveedores,
+        "compras_periodo": compras_periodo,
+        "balance_periodo": cobros_periodo - fiados_periodo,
+    }
+
+    if formato == "excel":
+        return _excel_ejecutivo(stats)
+    return _pdf_ejecutivo(stats)
+
+
+def _pdf_ejecutivo(s: dict) -> bytes:
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.units import cm
+    from reportlab.platypus import (
+        SimpleDocTemplate, Table, TableStyle, Paragraph,
+        Spacer, HRFlowable,
+    )
+    from reportlab.lib.styles import ParagraphStyle
+    from reportlab.lib.enums import TA_RIGHT, TA_CENTER
+    from reportlab.lib import colors
+
+    def P(txt, **kw):
+        return ParagraphStyle("_", **kw)
+
+    def st(**kw):
+        return ParagraphStyle("x", **kw)
+
+    st_empresa   = st(fontName="Helvetica-Bold", fontSize=17, textColor=colors.HexColor(AZUL_CORP))
+    st_sub       = st(fontName="Helvetica",      fontSize=8,  textColor=colors.HexColor(GRIS_TEXTO))
+    st_seccion   = st(fontName="Helvetica-Bold", fontSize=10, textColor=colors.HexColor(AZUL_CORP), spaceBefore=8, spaceAfter=4)
+    st_normal    = st(fontName="Helvetica",      fontSize=9,  textColor=colors.HexColor(GRIS_TEXTO))
+    st_kpi_val   = st(fontName="Helvetica-Bold", fontSize=18, textColor=colors.HexColor(AZUL_MED), alignment=TA_CENTER)
+    st_kpi_lbl   = st(fontName="Helvetica",      fontSize=7,  textColor=colors.HexColor(GRIS_TEXTO), alignment=TA_CENTER)
+
+    C = colors.HexColor
+    buffer = io.BytesIO()
+    doc = SimpleDocTemplate(buffer, pagesize=A4, leftMargin=1.8*cm, rightMargin=1.8*cm, topMargin=2*cm, bottomMargin=2*cm)
+    el = []
+
+    # ── Encabezado ─────────────────────────────────────────────────────────────
+    hdr = Table([[
+        Paragraph(s["nombre_negocio"].upper(), st_empresa),
+        Paragraph(f"REPORTE EJECUTIVO<br/>{s['periodo_label']}<br/>Emitido: {s['hoy'].strftime('%d/%m/%Y')}", st_sub),
+    ]], colWidths=[11*cm, 5.2*cm])
+    hdr.setStyle(TableStyle([
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("ALIGN", (1, 0), (1, 0), "RIGHT"),
+        ("LINEBELOW", (0, 0), (-1, 0), 2, C(AZUL_CORP)),
+        ("BOTTOMPADDING", (0, 0), (-1, 0), 8),
+    ]))
+    el.append(hdr)
+    el.append(Spacer(1, 14))
+
+    # ── KPIs en tarjetas ───────────────────────────────────────────────────────
+    el.append(Paragraph("RESUMEN EJECUTIVO", st_seccion))
+
+    def kpi_cell(valor, label, color=AZUL_MED):
+        return [
+            Paragraph(str(valor), st(fontName="Helvetica-Bold", fontSize=16, textColor=C(color), alignment=TA_CENTER)),
+            Paragraph(label, st(fontName="Helvetica", fontSize=7, textColor=C(GRIS_TEXTO), alignment=TA_CENTER)),
+        ]
+
+    balance = s["balance_periodo"]
+    color_bal = VERDE if balance >= 0 else ROJO
+    bal_str = f"+S/{balance:.2f}" if balance >= 0 else f"-S/{abs(balance):.2f}"
+
+    kpi_data = [[
+        kpi_cell(s["total_clientes"], "Clientes activos"),
+        kpi_cell(s["clientes_con_deuda"], "Con deuda pendiente", ROJO),
+        kpi_cell(f"S/{s['monto_pendiente']:.2f}", "Total por cobrar", ROJO),
+        kpi_cell(f"S/{s['fiados_periodo']:.2f}", "Fiados del periodo", AZUL_MED),
+        kpi_cell(f"S/{s['cobros_periodo']:.2f}", "Cobros del periodo", VERDE),
+        kpi_cell(bal_str, "Balance del periodo", color_bal),
+    ]]
+
+    kpi_table = Table(kpi_data, colWidths=[2.7*cm]*6)
+    kpi_table.setStyle(TableStyle([
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("ALIGN", (0, 0), (-1, -1), "CENTER"),
+        ("BOX", (0, 0), (0, 0), 0.5, C(GRIS_BORDE)),
+        ("BOX", (1, 0), (1, 0), 0.5, C(GRIS_BORDE)),
+        ("BOX", (2, 0), (2, 0), 0.5, C(GRIS_BORDE)),
+        ("BOX", (3, 0), (3, 0), 0.5, C(GRIS_BORDE)),
+        ("BOX", (4, 0), (4, 0), 0.5, C(GRIS_BORDE)),
+        ("BOX", (5, 0), (5, 0), 0.5, C(GRIS_BORDE)),
+        ("BACKGROUND", (0, 0), (-1, -1), C(GRIS_CLARO)),
+        ("TOPPADDING", (0, 0), (-1, -1), 10),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 10),
+    ]))
+    el.append(kpi_table)
+    el.append(Spacer(1, 16))
+
+    # ── Top deudores ───────────────────────────────────────────────────────────
+    el.append(Paragraph("TOP CLIENTES CON MAYOR DEUDA", st_seccion))
+    el.append(HRFlowable(width="100%", thickness=0.4, color=C(GRIS_BORDE)))
+    el.append(Spacer(1, 4))
+
+    if s["top_deudores"]:
+        deu_data = [["#", "Nombre del cliente", "Celular", "Código", "Deuda pendiente"]]
+        for i, d in enumerate(s["top_deudores"], 1):
+            deu_data.append([
+                str(i),
+                d.nombre,
+                d.celular or "—",
+                d.codigo,
+                f"S/{float(d.saldo):.2f}",
+            ])
+        deu_table = Table(deu_data, colWidths=[0.8*cm, 6*cm, 3*cm, 2.5*cm, 3.5*cm])
+        deu_table.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), C(AZUL_CORP)),
+            ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+            ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+            ("FONTSIZE", (0, 0), (-1, 0), 8),
+            ("ALIGN", (0, 0), (-1, 0), "CENTER"),
+            ("FONTSIZE", (0, 1), (-1, -1), 8),
+            ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, C(GRIS_CLARO)]),
+            ("GRID", (0, 0), (-1, -1), 0.3, C(GRIS_BORDE)),
+            ("ALIGN", (0, 1), (0, -1), "CENTER"),
+            ("ALIGN", (4, 1), (4, -1), "RIGHT"),
+            ("TEXTCOLOR", (4, 1), (4, -1), C(ROJO)),
+            ("FONTNAME", (4, 1), (4, -1), "Helvetica-Bold"),
+            ("TOPPADDING", (0, 0), (-1, -1), 5),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+            ("LEFTPADDING", (0, 0), (-1, -1), 6),
+        ]))
+        el.append(deu_table)
+    else:
+        el.append(Paragraph("No hay clientes con deuda pendiente.", st_normal))
+
+    el.append(Spacer(1, 16))
+
+    # ── Proveedores ────────────────────────────────────────────────────────────
+    el.append(Paragraph("BALANCE DE PROVEEDORES", st_seccion))
+    el.append(HRFlowable(width="100%", thickness=0.4, color=C(GRIS_BORDE)))
+    el.append(Spacer(1, 4))
+
+    prov_kpi = Table([[
+        [Paragraph(str(s["total_proveedores"]), st(fontName="Helvetica-Bold", fontSize=14, textColor=C(AZUL_MED), alignment=TA_CENTER)),
+         Paragraph("Proveedores activos", st(fontName="Helvetica", fontSize=7, textColor=C(GRIS_TEXTO), alignment=TA_CENTER))],
+        [Paragraph(f"S/{s['deuda_proveedores']:.2f}", st(fontName="Helvetica-Bold", fontSize=14, textColor=C(ROJO), alignment=TA_CENTER)),
+         Paragraph("Total que debes a proveedores", st(fontName="Helvetica", fontSize=7, textColor=C(GRIS_TEXTO), alignment=TA_CENTER))],
+        [Paragraph(f"S/{s['compras_periodo']:.2f}", st(fontName="Helvetica-Bold", fontSize=14, textColor=C(AZUL_MED), alignment=TA_CENTER)),
+         Paragraph("Compras del periodo", st(fontName="Helvetica", fontSize=7, textColor=C(GRIS_TEXTO), alignment=TA_CENTER))],
+    ]], colWidths=[5.3*cm, 5.3*cm, 5.3*cm])
+    prov_kpi.setStyle(TableStyle([
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("ALIGN", (0, 0), (-1, -1), "CENTER"),
+        ("BACKGROUND", (0, 0), (-1, -1), C(GRIS_CLARO)),
+        ("BOX", (0, 0), (0, 0), 0.5, C(GRIS_BORDE)),
+        ("BOX", (1, 0), (1, 0), 0.5, C(GRIS_BORDE)),
+        ("BOX", (2, 0), (2, 0), 0.5, C(GRIS_BORDE)),
+        ("TOPPADDING", (0, 0), (-1, -1), 10),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 10),
+    ]))
+    el.append(prov_kpi)
+
+    if s["top_proveedores"]:
+        el.append(Spacer(1, 8))
+        prov_data = [["Proveedor", "Saldo pendiente"]]
+        for p in s["top_proveedores"]:
+            prov_data.append([p.nombre, f"S/{float(p.saldo):.2f}"])
+        prov_table = Table(prov_data, colWidths=[12*cm, 4*cm])
+        prov_table.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), C(AZUL_MED)),
+            ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+            ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+            ("FONTSIZE", (0, 0), (-1, -1), 8),
+            ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, C(GRIS_CLARO)]),
+            ("GRID", (0, 0), (-1, -1), 0.3, C(GRIS_BORDE)),
+            ("ALIGN", (1, 0), (1, -1), "RIGHT"),
+            ("TEXTCOLOR", (1, 1), (1, -1), C(ROJO)),
+            ("FONTNAME", (1, 1), (1, -1), "Helvetica-Bold"),
+            ("TOPPADDING", (0, 0), (-1, -1), 5),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+            ("LEFTPADDING", (0, 0), (-1, -1), 8),
+        ]))
+        el.append(prov_table)
+
+    el.append(Spacer(1, 20))
+
+    # ── Pie ────────────────────────────────────────────────────────────────────
+    el.append(HRFlowable(width="100%", thickness=0.5, color=C(AZUL_CORP)))
+    el.append(Spacer(1, 4))
+    el.append(Paragraph(
+        f"CaseritoAI — Sistema de gestión para bodegas y tiendas | "
+        f"Reporte generado el {datetime.now().strftime('%d/%m/%Y a las %H:%M')}",
+        st(fontName="Helvetica", fontSize=7, textColor=C(GRIS_TEXTO))
+    ))
+
+    doc.build(el)
+    return buffer.getvalue()
+
+
+def _excel_ejecutivo(s: dict) -> bytes:
+    import openpyxl
+    from openpyxl.styles import Font, PatternFill, Alignment, Border, Side, numbers
+    from openpyxl.utils import get_column_letter
+
+    wb = openpyxl.Workbook()
+
+    # ── Hoja 1: Resumen Ejecutivo ──────────────────────────────────────────────
+    ws = wb.active
+    ws.title = "Resumen Ejecutivo"
+
+    def fill(hex_color):
+        return PatternFill("solid", fgColor=hex_color.replace("#", ""))
+
+    def border():
+        side = Side(style="thin", color="CBD5E1")
+        return Border(left=side, right=side, top=side, bottom=side)
+
+    def hdr_font(size=11):
+        return Font(bold=True, color="FFFFFF", size=size, name="Calibri")
+
+    def body_font(bold=False, color="475569", size=10):
+        return Font(bold=bold, color=color.replace("#", ""), size=size, name="Calibri")
+
+    # Título
+    ws.merge_cells("A1:F1")
+    ws["A1"] = s["nombre_negocio"].upper()
+    ws["A1"].font = Font(bold=True, size=16, color="1E3A5F", name="Calibri")
+    ws["A1"].fill = fill("#F8FAFC")
+    ws["A1"].alignment = Alignment(horizontal="left", vertical="center")
+    ws.row_dimensions[1].height = 30
+
+    ws.merge_cells("A2:F2")
+    ws["A2"] = f"REPORTE EJECUTIVO | {s['periodo_label']}"
+    ws["A2"].font = Font(size=10, color="2563EB", name="Calibri")
+    ws["A2"].fill = fill("#F8FAFC")
+
+    ws.merge_cells("A3:F3")
+    ws["A3"] = f"Generado: {datetime.now().strftime('%d/%m/%Y %H:%M')}"
+    ws["A3"].font = Font(size=9, color="94A3B8", name="Calibri")
+
+    ws.row_dimensions[4].height = 8
+
+    # KPIs
+    kpis = [
+        ("Clientes activos",        s["total_clientes"],        "1E3A5F", False),
+        ("Clientes con deuda",      s["clientes_con_deuda"],    "DC2626", False),
+        ("Total por cobrar (S/)",   s["monto_pendiente"],       "DC2626", True),
+        ("Fiados del periodo (S/)", s["fiados_periodo"],        "2563EB", True),
+        ("Cobros del periodo (S/)", s["cobros_periodo"],        "059669", True),
+        ("Balance del periodo (S/)", s["balance_periodo"],      "059669" if s["balance_periodo"] >= 0 else "DC2626", True),
+    ]
+    ws["A5"] = "INDICADORES CLAVE DEL PERIODO"
+    ws["A5"].font = Font(bold=True, size=11, color="FFFFFF", name="Calibri")
+    ws["A5"].fill = fill("#1E3A5F")
+    ws.merge_cells("A5:F5")
+    ws["A5"].alignment = Alignment(horizontal="center", vertical="center")
+    ws.row_dimensions[5].height = 22
+
+    for col, (label, valor, color, es_monto) in enumerate(kpis, 1):
+        col_letter = get_column_letter(col)
+        ws[f"{col_letter}6"] = label
+        ws[f"{col_letter}6"].font = Font(size=8, color="475569", name="Calibri")
+        ws[f"{col_letter}6"].fill = fill("#F8FAFC")
+        ws[f"{col_letter}6"].alignment = Alignment(horizontal="center", wrap_text=True)
+        ws[f"{col_letter}6"].border = border()
+
+        val_cell = ws[f"{col_letter}7"]
+        val_cell.value = round(valor, 2) if es_monto else valor
+        val_cell.font = Font(bold=True, size=14, color=color, name="Calibri")
+        val_cell.fill = fill("#FFFFFF")
+        val_cell.alignment = Alignment(horizontal="center", vertical="center")
+        val_cell.border = border()
+        if es_monto:
+            val_cell.number_format = '#,##0.00'
+        ws.row_dimensions[7].height = 28
+
+    # Top deudores
+    ws.row_dimensions[9].height = 8
+    ws["A10"] = "TOP CLIENTES CON MAYOR DEUDA"
+    ws["A10"].font = Font(bold=True, size=11, color="FFFFFF", name="Calibri")
+    ws["A10"].fill = fill("#1E3A5F")
+    ws.merge_cells("A10:E10")
+    ws["A10"].alignment = Alignment(horizontal="center", vertical="center")
+    ws.row_dimensions[10].height = 22
+
+    headers = ["#", "Nombre", "Celular", "Código", "Deuda (S/)"]
+    for col, h in enumerate(headers, 1):
+        cell = ws.cell(row=11, column=col, value=h)
+        cell.font = Font(bold=True, size=9, color="FFFFFF", name="Calibri")
+        cell.fill = fill("#2563EB")
+        cell.alignment = Alignment(horizontal="center")
+        cell.border = border()
+
+    for i, d in enumerate(s["top_deudores"], 1):
+        row = 11 + i
+        data = [i, d.nombre, d.celular or "—", d.codigo, round(float(d.saldo), 2)]
+        for col, val in enumerate(data, 1):
+            cell = ws.cell(row=row, column=col, value=val)
+            cell.font = Font(size=9, name="Calibri", bold=(col == 5), color="DC2626" if col == 5 else "374151")
+            cell.fill = fill("#F8FAFC" if i % 2 == 0 else "#FFFFFF")
+            cell.border = border()
+            cell.alignment = Alignment(horizontal="right" if col in [1, 5] else "left")
+            if col == 5:
+                cell.number_format = '#,##0.00'
+
+    # Ajustar anchos
+    ws.column_dimensions["A"].width = 5
+    ws.column_dimensions["B"].width = 30
+    ws.column_dimensions["C"].width = 15
+    ws.column_dimensions["D"].width = 12
+    ws.column_dimensions["E"].width = 14
+    ws.column_dimensions["F"].width = 14
+
+    # ── Hoja 2: Proveedores ────────────────────────────────────────────────────
+    ws2 = wb.create_sheet("Proveedores")
+    ws2["A1"] = "BALANCE DE PROVEEDORES"
+    ws2["A1"].font = Font(bold=True, size=14, color="1E3A5F", name="Calibri")
+    ws2["A1"].fill = fill("#F8FAFC")
+    ws2.merge_cells("A1:C1")
+    ws2.row_dimensions[1].height = 25
+
+    prov_headers = ["Proveedor", "Deuda pendiente (S/)"]
+    for col, h in enumerate(prov_headers, 1):
+        cell = ws2.cell(row=3, column=col, value=h)
+        cell.font = Font(bold=True, color="FFFFFF", name="Calibri")
+        cell.fill = fill("#2563EB")
+        cell.border = border()
+        cell.alignment = Alignment(horizontal="center")
+
+    for i, p in enumerate(s["top_proveedores"], 1):
+        row = 3 + i
+        ws2.cell(row=row, column=1, value=p.nombre).border = border()
+        saldo_cell = ws2.cell(row=row, column=2, value=round(float(p.saldo), 2))
+        saldo_cell.font = Font(bold=True, color="DC2626", name="Calibri")
+        saldo_cell.number_format = '#,##0.00'
+        saldo_cell.border = border()
+
+    ws2.column_dimensions["A"].width = 35
+    ws2.column_dimensions["B"].width = 22
+
+    buffer = io.BytesIO()
+    wb.save(buffer)
+    return buffer.getvalue()

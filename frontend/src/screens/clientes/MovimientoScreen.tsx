@@ -1,0 +1,624 @@
+/**
+ * Pantalla de registro de movimiento (Fiado / Pago / Compra).
+ * Flujo: Hablar → IA extrae TODOS los items → Lista editable → Confirmar todos → Guardar
+ */
+import React, { useState, useEffect, useRef } from 'react';
+import {
+  View, Text, StyleSheet, ScrollView, TouchableOpacity,
+  TextInput, ActivityIndicator, Alert, Image, Modal,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
+import Toast from 'react-native-toast-message';
+
+import { clientesApi, proveedoresApi, inventarioApi } from '../../services/api';
+import { useAuthStore } from '../../store/authStore';
+import { BotonVoz } from '../../components/common/BotonVoz';
+import { Button } from '../../components/common/Button';
+import { Card } from '../../components/common/Card';
+import { emparejarProducto, ProductoBase } from '../../utils/matchProducto';
+import { Colors, Typography, Spacing, Radius, moderateScale } from '../../theme';
+
+type Tipo = 'FIADO' | 'PAGO' | 'COMPRA';
+
+interface ItemEditable {
+  descripcion: string;
+  monto: string;       // string para poder editar en TextInput
+  confianza: string;
+  activo: boolean;     // si está marcado para guardar
+  // Vínculo opcional a un producto real del inventario (solo aplica a FIADO
+  // de cliente): si está vinculado, el fiado descuenta stock automáticamente.
+  productoId: string | null;
+  productoNombre: string | null;
+  stockDisponible: number;
+  cantidadProducto: string;   // cantidad del producto vinculado (editable), default '1'
+}
+
+export default function MovimientoScreen() {
+  const { id, tipo: tipoParam, entidad = 'cliente' } = useLocalSearchParams<{
+    id: string; tipo: Tipo; entidad?: string;
+  }>();
+  const router = useRouter();
+
+  const [items, setItems] = useState<ItemEditable[]>([]);
+  const [transcripcion, setTranscripcion] = useState('');
+  const [cargandoVoz, setCargandoVoz] = useState(false);
+  const [guardando, setGuardando] = useState(false);
+  const [modoManual, setModoManual] = useState(false);
+
+  const esProveedor = entidad === 'proveedor';
+  // Solo un FIADO a un cliente consume stock — un PAGO o una COMPRA a proveedor no.
+  const esFiadoCliente = tipoParam === 'FIADO' && !esProveedor;
+  const tipoLabel = tipoParam === 'FIADO' ? 'Fiado' : tipoParam === 'PAGO' ? 'Pago recibido' : 'Compra';
+  const colorTipo = tipoParam === 'PAGO' ? Colors.secondary : tipoParam === 'FIADO' ? Colors.danger : Colors.warning;
+
+  // Catálogo de inventario para vincular productos a los fiados (opcional,
+  // nunca bloquea el registro si no hay match o no está en inventario).
+  const [catalogo, setCatalogo] = useState<ProductoBase[]>([]);
+  const catalogoRef = useRef<ProductoBase[]>([]);
+  const [buscandoIdx, setBuscandoIdx] = useState<number | null>(null);
+  const [busquedaProducto, setBusquedaProducto] = useState('');
+
+  useEffect(() => {
+    if (!esFiadoCliente) return;
+    inventarioApi.listarProductos().then(r => {
+      catalogoRef.current = r.data;
+      setCatalogo(r.data);
+    }).catch(() => {});
+  }, [esFiadoCliente]);
+
+  // QR de cobro (Yape/Plin) — para mostrar al cliente cuando viene a pagar
+  const { personalizacion } = useAuthStore();
+  const [qrVisible, setQrVisible] = useState(false);
+  const [qrTipo, setQrTipo] = useState<'yape' | 'plin'>('yape');
+
+  const procesarAudio = async (audioBase64: string) => {
+    if (!audioBase64) return;
+    setCargandoVoz(true);
+    setItems([]);          // limpiar items anteriores de inmediato
+    try {
+      const api = esProveedor ? proveedoresApi : clientesApi;
+      const res = await api.interpretarVoz({ audio_base64: audioBase64 });
+      const data = res.data;
+
+      setTranscripcion(data.transcripcion || '');
+      const nuevosItems: ItemEditable[] = (data.items || []).map((item: any) => {
+        const base: ItemEditable = {
+          descripcion: item.descripcion || '',
+          monto: item.monto > 0 ? String(item.monto) : '',
+          confianza: item.confianza || 'baja',
+          activo: true,
+          productoId: null,
+          productoNombre: null,
+          stockDisponible: 0,
+          cantidadProducto: '1',
+        };
+        // Intenta vincular automáticamente contra el inventario (solo fiados de cliente)
+        if (esFiadoCliente && base.descripcion) {
+          const match = emparejarProducto(base.descripcion, catalogoRef.current);
+          if (match) {
+            base.productoId = match.id;
+            base.productoNombre = match.nombre;
+            base.stockDisponible = match.stock_actual;
+          }
+        }
+        return base;
+      });
+
+      if (nuevosItems.length === 0) {
+        Toast.show({ type: 'info', text1: 'No entendí el audio', text2: 'Intenta de nuevo hablando claro' });
+      } else {
+        setItems(nuevosItems);
+      }
+    } catch (e: any) {
+      const msg = e.response?.data?.detail || 'Error al interpretar audio';
+      Toast.show({ type: 'error', text1: msg });
+    } finally {
+      setCargandoVoz(false);
+    }
+  };
+
+  const actualizarItem = (index: number, campo: 'descripcion' | 'monto' | 'cantidadProducto', valor: string) => {
+    setItems(prev => prev.map((item, i) => i === index ? { ...item, [campo]: valor } : item));
+  };
+
+  const vincularProducto = (index: number, producto: ProductoBase) => {
+    setItems(prev => prev.map((item, i) => i === index ? {
+      ...item,
+      productoId: producto.id,
+      productoNombre: producto.nombre,
+      stockDisponible: producto.stock_actual,
+      cantidadProducto: item.cantidadProducto || '1',
+    } : item));
+    setBuscandoIdx(null);
+    setBusquedaProducto('');
+  };
+
+  const desvincularProducto = (index: number) => {
+    setItems(prev => prev.map((item, i) => i === index ? {
+      ...item, productoId: null, productoNombre: null, stockDisponible: 0,
+    } : item));
+  };
+
+  const toggleItem = (index: number) => {
+    setItems(prev => prev.map((item, i) => i === index ? { ...item, activo: !item.activo } : item));
+  };
+
+  const eliminarItem = (index: number) => {
+    setItems(prev => prev.filter((_, i) => i !== index));
+  };
+
+  const agregarItem = () => {
+    setItems(prev => [...prev, {
+      descripcion: '', monto: '', confianza: 'alta', activo: true,
+      productoId: null, productoNombre: null, stockDisponible: 0, cantidadProducto: '1',
+    }]);
+  };
+
+  const confirmarTodos = async () => {
+    const activos = items.filter(i => i.activo);
+    if (activos.length === 0) {
+      Toast.show({ type: 'error', text1: 'Selecciona al menos un item' });
+      return;
+    }
+
+    const invalidos = activos.filter(i => !i.monto || parseFloat(i.monto) <= 0);
+    if (invalidos.length > 0) {
+      Toast.show({ type: 'error', text1: 'Todos los items deben tener un monto mayor a 0' });
+      return;
+    }
+
+    const totalSoles = activos.reduce((sum, i) => sum + parseFloat(i.monto), 0);
+
+    Alert.alert(
+      `Confirmar ${activos.length} ${tipoLabel.toLowerCase()}${activos.length > 1 ? 's' : ''}`,
+      `Total: S/${totalSoles.toFixed(2)}\n\n${activos.map(i => `• ${i.descripcion || tipoLabel}: S/${parseFloat(i.monto).toFixed(2)}`).join('\n')}`,
+      [
+        { text: 'Cancelar', style: 'cancel' },
+        {
+          text: 'Confirmar todos',
+          onPress: guardarTodos,
+        },
+      ]
+    );
+  };
+
+  const guardarTodos = async () => {
+    const activos = items.filter(i => i.activo && parseFloat(i.monto) > 0);
+    setGuardando(true);
+    let guardados = 0;
+    let errores = 0;
+
+    try {
+      const api = esProveedor ? proveedoresApi : clientesApi;
+      for (const item of activos) {
+        try {
+          const cantidad = item.productoId ? (parseFloat(item.cantidadProducto) || 1) : undefined;
+          await api.registrarMovimiento(id, {
+            tipo: tipoParam,
+            monto: parseFloat(item.monto),
+            descripcion: item.descripcion || undefined,
+            transcripcion_voz: transcripcion || undefined,
+            ...(item.productoId ? { producto_id: item.productoId, cantidad } : {}),
+          });
+          guardados++;
+        } catch (e: any) {
+          errores++;
+          if (e.response?.status === 402 || e.response?.status === 429) {
+            // Límite de suscripción — parar
+            Toast.show({ type: 'error', text1: e.response?.data?.detail || 'Límite alcanzado' });
+            break;
+          }
+        }
+      }
+    } finally {
+      setGuardando(false);
+    }
+
+    if (guardados > 0) {
+      Toast.show({
+        type: errores > 0 ? 'info' : 'success',
+        text1: errores > 0
+          ? `${guardados} guardados, ${errores} con error`
+          : `✅ ${guardados} ${guardados === 1 ? 'item guardado' : 'items guardados'}`,
+      });
+      router.back();
+    }
+  };
+
+  const totalActivo = items
+    .filter(i => i.activo && i.monto && parseFloat(i.monto) > 0)
+    .reduce((sum, i) => sum + parseFloat(i.monto), 0);
+
+  const hayItems = items.length > 0;
+  // Solo tiene sentido mostrar el QR de cobro cuando un CLIENTE viene a pagar
+  // (el negocio recibe plata). En pago a proveedor sería al revés, no aplica.
+  const puedeCobrarQR = tipoParam === 'PAGO' && !esProveedor &&
+    (!!personalizacion.yape_qr_base64 || !!personalizacion.plin_qr_base64);
+
+  return (
+    <SafeAreaView style={styles.safe} edges={['top']}>
+      {/* Modal QR de cobro (Yape / Plin) */}
+      <Modal visible={qrVisible} transparent animationType="fade" onRequestClose={() => setQrVisible(false)}>
+        <View style={styles.qrOverlay}>
+          <View style={styles.qrCard}>
+            <Text style={styles.qrTitle}>Cobrar por {qrTipo === 'yape' ? 'Yape' : 'Plin'}</Text>
+            <Image
+              source={{ uri: `data:image/png;base64,${qrTipo === 'yape' ? personalizacion.yape_qr_base64 : personalizacion.plin_qr_base64}` }}
+              style={styles.qrImage}
+              resizeMode="contain"
+            />
+            <Text style={styles.qrHint}>Muestra este QR al cliente para que escanee y pague</Text>
+            <TouchableOpacity style={styles.qrCerrarBtn} onPress={() => setQrVisible(false)}>
+              <Text style={styles.qrCerrarText}>Cerrar</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
+      <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+
+        {/* Header */}
+        <View style={styles.header}>
+          <TouchableOpacity onPress={() => router.back()}>
+            <Ionicons name="arrow-back" size={moderateScale(22)} color={Colors.textPrimary} />
+          </TouchableOpacity>
+          <View style={[styles.tipoBadge, { backgroundColor: colorTipo + '20', borderColor: colorTipo }]}>
+            <Text style={[styles.tipoLabel, { color: colorTipo }]}>{tipoLabel}</Text>
+          </View>
+          {hayItems && (
+            <TouchableOpacity onPress={() => { setItems([]); setTranscripcion(''); }} style={styles.resetBtn}>
+              <Ionicons name="refresh" size={moderateScale(18)} color={Colors.gray400} />
+            </TouchableOpacity>
+          )}
+        </View>
+
+        {/* Botón de cobro QR — solo pago recibido de cliente */}
+        {puedeCobrarQR && (
+          <View style={styles.qrBtnRow}>
+            {!!personalizacion.yape_qr_base64 && (
+              <TouchableOpacity style={[styles.qrBtn, { borderColor: '#7C3AED' }]} onPress={() => { setQrTipo('yape'); setQrVisible(true); }}>
+                <Ionicons name="qr-code-outline" size={moderateScale(16)} color="#7C3AED" />
+                <Text style={[styles.qrBtnText, { color: '#7C3AED' }]}>Mostrar QR Yape</Text>
+              </TouchableOpacity>
+            )}
+            {!!personalizacion.plin_qr_base64 && (
+              <TouchableOpacity style={[styles.qrBtn, { borderColor: '#0EA5E9' }]} onPress={() => { setQrTipo('plin'); setQrVisible(true); }}>
+                <Ionicons name="qr-code-outline" size={moderateScale(16)} color="#0EA5E9" />
+                <Text style={[styles.qrBtnText, { color: '#0EA5E9' }]}>Mostrar QR Plin</Text>
+              </TouchableOpacity>
+            )}
+          </View>
+        )}
+
+        {/* Botón de voz — siempre visible */}
+        {!hayItems && !modoManual && (
+          <View style={styles.vozSection}>
+            <Text style={styles.instruccionTitle}>
+              {tipoParam === 'FIADO' ? '¿Qué le vas a fiar?' :
+               tipoParam === 'PAGO' ? '¿Cuánto pagó?' : '¿Qué compraste?'}
+            </Text>
+            <Text style={styles.instruccionHint}>
+              Habla de corrido: "arroz 2 kilos 5 soles, azúcar 1 kilo 3 soles..."
+            </Text>
+            {cargandoVoz ? (
+              <View style={styles.procesando}>
+                <ActivityIndicator color={Colors.primary} size="large" />
+                <Text style={styles.procesandoText}>Interpretando con IA...</Text>
+              </View>
+            ) : (
+              <BotonVoz onAudioReady={procesarAudio} />
+            )}
+            <TouchableOpacity onPress={() => setModoManual(true)} style={styles.manualLink}>
+              <Ionicons name="create-outline" size={moderateScale(14)} color={Colors.primary} />
+              <Text style={styles.manualLinkText}>Ingresar manualmente</Text>
+            </TouchableOpacity>
+          </View>
+        )}
+
+        {/* Modo manual inicial */}
+        {modoManual && !hayItems && (
+          <Card style={styles.manualCard}>
+            <Text style={styles.sectionTitle}>Ingreso manual</Text>
+            <TouchableOpacity onPress={agregarItem} style={styles.addBtn}>
+              <Ionicons name="add-circle" size={moderateScale(20)} color={Colors.primary} />
+              <Text style={styles.addBtnText}>Agregar item</Text>
+            </TouchableOpacity>
+          </Card>
+        )}
+
+        {/* Lista de items interpretados */}
+        {hayItems && (
+          <>
+            {/* Transcripción */}
+            {transcripcion ? (
+              <View style={styles.transcripcionBox}>
+                <Ionicons name="mic" size={moderateScale(13)} color={Colors.gray400} />
+                <Text style={styles.transcripcionText}>"{transcripcion}"</Text>
+              </View>
+            ) : null}
+
+            {/* Items editables */}
+            <Text style={styles.sectionTitle}>
+              {items.length} {items.length === 1 ? 'item detectado' : 'items detectados'}
+            </Text>
+
+            {items.map((item, index) => (
+              <View key={index} style={[styles.itemCard, !item.activo && styles.itemInactivo]}>
+                {/* Checkbox + eliminar */}
+                <View style={styles.itemHeader}>
+                  <TouchableOpacity onPress={() => toggleItem(index)} style={styles.checkbox}>
+                    <Ionicons
+                      name={item.activo ? 'checkbox' : 'square-outline'}
+                      size={moderateScale(22)}
+                      color={item.activo ? Colors.primary : Colors.gray400}
+                    />
+                  </TouchableOpacity>
+                  {item.confianza === 'baja' && (
+                    <View style={styles.alertaBaja}>
+                      <Ionicons name="warning-outline" size={moderateScale(12)} color={Colors.warning} />
+                      <Text style={styles.alertaBajaText}>Verificar</Text>
+                    </View>
+                  )}
+                  <TouchableOpacity onPress={() => eliminarItem(index)} style={styles.deleteBtn}>
+                    <Ionicons name="close-circle" size={moderateScale(18)} color={Colors.gray300} />
+                  </TouchableOpacity>
+                </View>
+
+                {/* Campos editables */}
+                <View style={styles.itemFields}>
+                  <TextInput
+                    style={[styles.inputDesc, !item.activo && styles.inputInactivo]}
+                    value={item.descripcion}
+                    onChangeText={v => actualizarItem(index, 'descripcion', v)}
+                    placeholder="Descripción del producto"
+                    placeholderTextColor={Colors.gray400}
+                    editable={item.activo}
+                  />
+                  <View style={styles.montoRow}>
+                    <Text style={styles.montoPrefix}>S/</Text>
+                    <TextInput
+                      style={[styles.inputMonto, !item.activo && styles.inputInactivo,
+                        item.confianza === 'baja' && styles.inputMontoAlerta]}
+                      value={item.monto}
+                      onChangeText={v => actualizarItem(index, 'monto', v)}
+                      placeholder="0.00"
+                      placeholderTextColor={Colors.gray400}
+                      keyboardType="decimal-pad"
+                      editable={item.activo}
+                    />
+                  </View>
+
+                  {/* Vínculo a producto de inventario (solo fiados a cliente) */}
+                  {esFiadoCliente && item.activo && (
+                    <View style={styles.vinculoBox}>
+                      {item.productoId ? (
+                        <View style={styles.vinculoChip}>
+                          <Ionicons name="cube" size={moderateScale(14)} color={Colors.primary} />
+                          <Text style={styles.vinculoChipText} numberOfLines={1}>
+                            {item.productoNombre} · stock: {item.stockDisponible}
+                          </Text>
+                          <TextInput
+                            style={styles.vinculoCantidad}
+                            value={item.cantidadProducto}
+                            onChangeText={v => actualizarItem(index, 'cantidadProducto', v)}
+                            keyboardType="decimal-pad"
+                            placeholder="1"
+                          />
+                          <TouchableOpacity onPress={() => desvincularProducto(index)}>
+                            <Ionicons name="close-circle" size={moderateScale(16)} color={Colors.gray400} />
+                          </TouchableOpacity>
+                        </View>
+                      ) : buscandoIdx === index ? (
+                        <View>
+                          <TextInput
+                            style={styles.vinculoBuscar}
+                            value={busquedaProducto}
+                            onChangeText={setBusquedaProducto}
+                            placeholder="Buscar producto en inventario..."
+                            placeholderTextColor={Colors.gray400}
+                            autoFocus
+                          />
+                          {busquedaProducto.trim().length > 0 && (
+                            <View style={styles.vinculoResultados}>
+                              {catalogo
+                                .filter(p => p.nombre.toLowerCase().includes(busquedaProducto.trim().toLowerCase()))
+                                .slice(0, 5)
+                                .map(p => (
+                                  <TouchableOpacity key={p.id} style={styles.vinculoResultItem} onPress={() => vincularProducto(index, p)}>
+                                    <Text style={styles.vinculoResultText}>{p.nombre}</Text>
+                                    <Text style={styles.vinculoResultSub}>Stock: {p.stock_actual}</Text>
+                                  </TouchableOpacity>
+                                ))}
+                            </View>
+                          )}
+                          <TouchableOpacity onPress={() => { setBuscandoIdx(null); setBusquedaProducto(''); }}>
+                            <Text style={styles.vinculoCancelar}>Cancelar</Text>
+                          </TouchableOpacity>
+                        </View>
+                      ) : (
+                        <TouchableOpacity onPress={() => { setBuscandoIdx(index); setBusquedaProducto(''); }} style={styles.vinculoLink}>
+                          <Ionicons name="link-outline" size={moderateScale(13)} color={Colors.primary} />
+                          <Text style={styles.vinculoLinkText}>Vincular a un producto del inventario (opcional)</Text>
+                        </TouchableOpacity>
+                      )}
+                    </View>
+                  )}
+                </View>
+              </View>
+            ))}
+
+            {/* Botones de acción sobre la lista */}
+            <View style={styles.listaAcciones}>
+              <TouchableOpacity onPress={agregarItem} style={styles.addItemBtn}>
+                <Ionicons name="add" size={moderateScale(18)} color={Colors.primary} />
+                <Text style={styles.addItemText}>Agregar otro</Text>
+              </TouchableOpacity>
+              <TouchableOpacity onPress={() => { setItems([]); setTranscripcion(''); }} style={styles.regrabarBtn}>
+                <Ionicons name="mic" size={moderateScale(18)} color={Colors.textSecondary} />
+                <Text style={styles.regrabarText}>Volver a grabar</Text>
+              </TouchableOpacity>
+            </View>
+
+            {/* Total y botón confirmar */}
+            <View style={styles.totalSection}>
+              <View style={styles.totalRow}>
+                <Text style={styles.totalLabel}>
+                  Total ({items.filter(i => i.activo).length} items)
+                </Text>
+                <Text style={[styles.totalMonto, { color: colorTipo }]}>
+                  S/{totalActivo.toFixed(2)}
+                </Text>
+              </View>
+              <Button
+                title={guardando ? 'Guardando...' : `Confirmar ${items.filter(i => i.activo).length > 1 ? 'todos' : ''}`}
+                onPress={confirmarTodos}
+                loading={guardando}
+                disabled={items.filter(i => i.activo).length === 0}
+              />
+            </View>
+          </>
+        )}
+
+        {/* Items agregados manualmente (modo manual activo) */}
+        {modoManual && hayItems && (
+          <TouchableOpacity onPress={agregarItem} style={styles.addItemBtn}>
+            <Ionicons name="add" size={moderateScale(18)} color={Colors.primary} />
+            <Text style={styles.addItemText}>Agregar otro item</Text>
+          </TouchableOpacity>
+        )}
+
+      </ScrollView>
+
+      {/* Micrófono flotante para regravar cuando ya hay items */}
+      {hayItems && !guardando && (
+        <View style={styles.fabContainer}>
+          {cargandoVoz ? (
+            <ActivityIndicator color={Colors.white} />
+          ) : (
+            <BotonVoz onAudioReady={procesarAudio} />
+          )}
+        </View>
+      )}
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  safe: { flex: 1, backgroundColor: Colors.background },
+  scroll: { flexGrow: 1, padding: Spacing.base, paddingBottom: moderateScale(120) },
+  header: { flexDirection: 'row', alignItems: 'center', gap: Spacing.md, marginBottom: Spacing.xl },
+  tipoBadge: { paddingHorizontal: Spacing.md, paddingVertical: Spacing.xs, borderRadius: Radius.full, borderWidth: 1.5 },
+  tipoLabel: { fontSize: Typography.sm, fontWeight: Typography.bold },
+  resetBtn: { marginLeft: 'auto', padding: Spacing.xs },
+  // QR de cobro
+  qrBtnRow: { flexDirection: 'row', gap: Spacing.sm, marginBottom: Spacing.lg },
+  qrBtn: {
+    flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: Spacing.xs,
+    borderWidth: 1.5, borderRadius: Radius.lg, paddingVertical: Spacing.sm, backgroundColor: Colors.white,
+  },
+  qrBtnText: { fontSize: Typography.sm, fontWeight: Typography.semibold },
+  qrOverlay: {
+    flex: 1, backgroundColor: 'rgba(0,0,0,0.7)',
+    alignItems: 'center', justifyContent: 'center', padding: Spacing.xl,
+  },
+  qrCard: {
+    backgroundColor: Colors.white, borderRadius: Radius.xl,
+    padding: Spacing.xl, alignItems: 'center', gap: Spacing.md,
+    width: '100%', maxWidth: moderateScale(340),
+  },
+  qrTitle: { fontSize: Typography.xl, fontWeight: Typography.bold, color: Colors.textPrimary },
+  qrImage: { width: moderateScale(220), height: moderateScale(220) },
+  qrHint: { fontSize: Typography.sm, color: Colors.textSecondary, textAlign: 'center' },
+  qrCerrarBtn: {
+    backgroundColor: Colors.secondary, borderRadius: Radius.xl,
+    paddingHorizontal: Spacing.xl, paddingVertical: Spacing.md, marginTop: Spacing.sm,
+  },
+  qrCerrarText: { fontSize: Typography.base, fontWeight: Typography.bold, color: Colors.white },
+  vozSection: { alignItems: 'center', paddingTop: Spacing['2xl'], gap: Spacing.lg },
+  instruccionTitle: { fontSize: Typography.xl, fontWeight: Typography.bold, color: Colors.textPrimary, textAlign: 'center' },
+  instruccionHint: { fontSize: Typography.sm, color: Colors.textSecondary, textAlign: 'center', paddingHorizontal: Spacing.xl },
+  procesando: { alignItems: 'center', gap: Spacing.md, paddingVertical: Spacing.xl },
+  procesandoText: { fontSize: Typography.sm, color: Colors.textSecondary },
+  manualLink: { flexDirection: 'row', alignItems: 'center', gap: Spacing.xs, marginTop: Spacing.sm },
+  manualLinkText: { fontSize: Typography.sm, color: Colors.primary, fontWeight: Typography.medium },
+  manualCard: { marginTop: Spacing.base },
+  transcripcionBox: {
+    flexDirection: 'row', gap: Spacing.xs, alignItems: 'flex-start',
+    backgroundColor: Colors.gray100, borderRadius: Radius.md,
+    padding: Spacing.sm, marginBottom: Spacing.base,
+  },
+  transcripcionText: { fontSize: Typography.xs, color: Colors.textSecondary, flex: 1, fontStyle: 'italic' },
+  sectionTitle: { fontSize: Typography.base, fontWeight: Typography.semibold, color: Colors.textPrimary, marginBottom: Spacing.sm },
+  itemCard: {
+    backgroundColor: Colors.white, borderRadius: Radius.lg,
+    borderWidth: 1, borderColor: Colors.border,
+    padding: Spacing.md, marginBottom: Spacing.sm,
+  },
+  itemInactivo: { opacity: 0.45 },
+  itemHeader: { flexDirection: 'row', alignItems: 'center', marginBottom: Spacing.sm, gap: Spacing.xs },
+  checkbox: { marginRight: Spacing.xs },
+  alertaBaja: { flexDirection: 'row', alignItems: 'center', gap: 2, backgroundColor: Colors.warningLight, paddingHorizontal: Spacing.xs, paddingVertical: 2, borderRadius: Radius.sm },
+  alertaBajaText: { fontSize: Typography.xs, color: Colors.warning, fontWeight: Typography.semibold },
+  deleteBtn: { marginLeft: 'auto' },
+  itemFields: { gap: Spacing.sm },
+  inputDesc: {
+    fontSize: Typography.base, color: Colors.textPrimary,
+    borderWidth: 1, borderColor: Colors.border, borderRadius: Radius.md,
+    paddingHorizontal: Spacing.md, paddingVertical: Spacing.sm,
+  },
+  inputInactivo: { color: Colors.gray400 },
+  montoRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.xs },
+  montoPrefix: { fontSize: Typography.xl, fontWeight: Typography.bold, color: Colors.textSecondary },
+  inputMonto: {
+    flex: 1, fontSize: Typography['2xl'], fontWeight: Typography.extrabold, color: Colors.textPrimary,
+    borderBottomWidth: 2, borderColor: Colors.primary,
+    paddingVertical: Spacing.xs, textAlign: 'center',
+  },
+  inputMontoAlerta: { borderColor: Colors.warning },
+  // Vínculo a producto de inventario
+  vinculoBox: { marginTop: Spacing.xs },
+  vinculoLink: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingVertical: Spacing.xs },
+  vinculoLinkText: { fontSize: Typography.xs, color: Colors.primary, fontWeight: Typography.medium },
+  vinculoChip: {
+    flexDirection: 'row', alignItems: 'center', gap: Spacing.xs,
+    backgroundColor: Colors.primaryLight, borderRadius: Radius.md,
+    paddingHorizontal: Spacing.sm, paddingVertical: Spacing.xs,
+  },
+  vinculoChipText: { flex: 1, fontSize: Typography.xs, color: Colors.primary, fontWeight: Typography.medium },
+  vinculoCantidad: {
+    width: moderateScale(44), textAlign: 'center', fontSize: Typography.xs,
+    backgroundColor: Colors.white, borderRadius: Radius.sm, borderWidth: 1,
+    borderColor: Colors.primary, paddingVertical: 2, color: Colors.textPrimary,
+  },
+  vinculoBuscar: {
+    backgroundColor: Colors.white, borderWidth: 1, borderColor: Colors.border,
+    borderRadius: Radius.md, paddingHorizontal: Spacing.sm, paddingVertical: Spacing.xs,
+    fontSize: Typography.sm, color: Colors.textPrimary,
+  },
+  vinculoResultados: {
+    backgroundColor: Colors.white, borderWidth: 1, borderColor: Colors.border,
+    borderRadius: Radius.md, marginTop: 2, overflow: 'hidden',
+  },
+  vinculoResultItem: {
+    flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
+    paddingHorizontal: Spacing.sm, paddingVertical: Spacing.xs,
+    borderBottomWidth: 1, borderBottomColor: Colors.gray100,
+  },
+  vinculoResultText: { fontSize: Typography.xs, color: Colors.textPrimary, flex: 1 },
+  vinculoResultSub: { fontSize: Typography.xs, color: Colors.textSecondary },
+  vinculoCancelar: { fontSize: Typography.xs, color: Colors.textSecondary, marginTop: 4 },
+  listaAcciones: { flexDirection: 'row', gap: Spacing.sm, marginTop: Spacing.xs, marginBottom: Spacing.base },
+  addItemBtn: { flexDirection: 'row', alignItems: 'center', gap: Spacing.xs, padding: Spacing.sm },
+  addItemText: { fontSize: Typography.sm, color: Colors.primary, fontWeight: Typography.medium },
+  regrabarBtn: { flexDirection: 'row', alignItems: 'center', gap: Spacing.xs, padding: Spacing.sm },
+  regrabarText: { fontSize: Typography.sm, color: Colors.textSecondary },
+  addBtn: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm, paddingVertical: Spacing.md },
+  addBtnText: { fontSize: Typography.base, color: Colors.primary, fontWeight: Typography.semibold },
+  totalSection: { gap: Spacing.md, marginTop: Spacing.base },
+  totalRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: Spacing.xs },
+  totalLabel: { fontSize: Typography.base, color: Colors.textSecondary, fontWeight: Typography.medium },
+  totalMonto: { fontSize: Typography['3xl'], fontWeight: Typography.extrabold },
+  fabContainer: { position: 'absolute', bottom: Spacing['2xl'], alignSelf: 'center' },
+});

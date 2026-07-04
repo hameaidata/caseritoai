@@ -1,0 +1,113 @@
+from pydantic import BaseModel, Field
+from uuid import UUID
+from datetime import datetime
+from typing import Optional
+from app.models.proveedor import TipoMovimientoProveedor
+
+
+class ProveedorCreate(BaseModel):
+    nombre: str
+    celular: Optional[str] = None
+    ruc: Optional[str] = None
+    notas: Optional[str] = None
+
+
+class ProveedorUpdate(BaseModel):
+    nombre: Optional[str] = None
+    celular: Optional[str] = None
+    ruc: Optional[str] = None
+    activo: Optional[bool] = None
+    notas: Optional[str] = None
+
+
+class ProveedorResponse(BaseModel):
+    id: UUID
+    codigo: str
+    nombre: str
+    celular: Optional[str]
+    ruc: Optional[str]
+    activo: bool
+    saldo: float
+    created_at: datetime
+
+    class Config:
+        from_attributes = True
+
+
+# ── Detalle de compra (línea de producto) ────────────────────────────────────
+
+class DetalleCompraCreate(BaseModel):
+    producto_id: UUID
+    cantidad_compra: float = Field(gt=0)
+    costo_unitario_compra: float = Field(ge=0)
+
+
+class DetalleCompraResponse(BaseModel):
+    id: UUID
+    producto_id: UUID
+    descripcion: str
+    unidad_compra: str
+    cantidad_compra: float
+    factor_conversion: float
+    cantidad_stock: float
+    costo_unitario_compra: float
+    costo_unitario_stock: float
+    subtotal: float
+
+    class Config:
+        from_attributes = True
+
+
+# ── Movimiento de proveedor ───────────────────────────────────────────────────
+
+class MovimientoProveedorCreate(BaseModel):
+    tipo: TipoMovimientoProveedor
+    monto: float = Field(gt=0)
+    descripcion: Optional[str] = None
+    transcripcion_voz: Optional[str] = None
+
+    # IGV (opcional, para SUNAT)
+    tiene_igv: bool = False
+    subtotal_sin_igv: Optional[float] = None
+    monto_igv: Optional[float] = None
+    numero_comprobante: Optional[str] = None
+
+    # Líneas de producto (opcional, solo para COMPRA)
+    detalles: list[DetalleCompraCreate] = []
+
+
+class MovimientoProveedorResponse(BaseModel):
+    id: UUID
+    tipo: TipoMovimientoProveedor
+    descripcion: Optional[str]
+    monto: float
+    saldo_anterior: float
+    saldo_resultante: float
+    eliminado: bool = False
+    tiene_igv: bool = False
+    subtotal_sin_igv: Optional[float]
+    monto_igv: Optional[float]
+    numero_comprobante: Optional[str]
+    detalles: list[DetalleCompraResponse] = []
+    created_at: datetime
+
+    class Config:
+        from_attributes = True
+
+
+# ── Voz ───────────────────────────────────────────────────────────────────────
+
+class VozRequest(BaseModel):
+    texto: Optional[str] = None
+    audio_base64: Optional[str] = None
+
+
+class ItemVoz(BaseModel):
+    descripcion: str
+    monto: float
+    confianza: str
+
+
+class VozInterpretado(BaseModel):
+    items: list[ItemVoz]
+    transcripcion: str
