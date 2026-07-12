@@ -32,7 +32,7 @@
         "android.permission.WRITE_CONTACTS"
       ],
       "minSdkVersion": 23,
-      "targetSdkVersion": 34,
+      "targetSdkVersion": 35,
       "blockedPermissions": [
         "android.permission.WRITE_EXTERNAL_STORAGE",
         "android.permission.READ_MEDIA_VIDEO",
