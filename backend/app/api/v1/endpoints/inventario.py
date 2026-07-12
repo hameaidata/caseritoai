@@ -294,4 +294,66 @@ async def ajustar_stock(
 
     tipo = TipoKardex.AJUSTE_POSITIVO if data.cantidad > 0 else TipoKardex.AJUSTE_NEGATIVO
 
-    kardex = Mov
+    kardex = MovimientoKardex(
+        negocio_id=current_user.negocio_id,
+        producto_id=p.id,
+        usuario_id=current_user.id,
+        tipo=tipo,
+        cantidad=abs(data.cantidad),
+        costo_unitario=float(p.costo_promedio),
+        saldo_resultante=nuevo_stock,
+        descripcion=data.descripcion or "Ajuste manual",
+        referencia_tipo="AJUSTE",
+    )
+    db.add(kardex)
+    p.stock_actual = nuevo_stock
+    await db.commit()
+    await db.refresh(p)
+    return _producto_to_response(p)
+
+
+@router.get("/productos/{producto_id}/kardex", response_model=list[KardexResponse])
+async def kardex_producto(
+    producto_id: UUID,
+    current_user: Usuario = Depends(get_current_usuario),
+    db: AsyncSession = Depends(get_db),
+):
+    result = await db.execute(
+        select(MovimientoKardex)
+        .where(
+            MovimientoKardex.producto_id == producto_id,
+            MovimientoKardex.negocio_id == current_user.negocio_id,
+        )
+        .order_by(MovimientoKardex.created_at.desc())
+        .limit(200)
+    )
+    return result.scalars().all()
+
+
+# ── Alertas ───────────────────────────────────────────────────────────────────
+
+@router.get("/alertas", response_model=AlertaResponse)
+async def alertas(
+    current_user: Usuario = Depends(get_current_usuario),
+    db: AsyncSession = Depends(get_db),
+):
+    result = await db.execute(
+        select(Producto).where(
+            Producto.negocio_id == current_user.negocio_id,
+            Producto.activo == True,
+        )
+    )
+    todos = result.scalars().all()
+    hoy = date.today()
+    bajo_stock = []
+    por_vencer = []
+    for p in todos:
+        r = _producto_to_response(p)
+        if r.alerta_stock:
+            bajo_stock.append(r)
+        if r.alerta_vencimiento:
+            por_vencer.append(r)
+    return AlertaResponse(
+        productos_bajo_stock=bajo_stock,
+        productos_por_vencer=por_vencer,
+    )
