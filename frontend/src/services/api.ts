@@ -2,11 +2,11 @@ import axios from 'axios';
 import * as SecureStore from 'expo-secure-store';
 import { errorLogger } from './errorLogger';
 
-// Usa la URL del túnel de Cloudflare (configurada en eas.json como EXPO_PUBLIC_API_URL)
-// En dev local también puede apuntar al túnel; así el APK funciona igual en ambos modos
+// Usa la URL del tunel de Cloudflare (configurada en eas.json como EXPO_PUBLIC_API_URL)
+// En dev local tambien puede apuntar al tunel; asi el APK funciona igual en ambos modos
 const BASE_URL =
   process.env.EXPO_PUBLIC_API_URL ||
-  'http://192.168.18.25:8000'; // IP local del laptop — cambiar si cambia la red
+  'http://192.168.18.25:8000'; // IP local del laptop - cambiar si cambia la red
 
 export const api = axios.create({
   baseURL: `${BASE_URL}/api/v1`,
@@ -29,20 +29,20 @@ api.interceptors.response.use(
   (res) => res,
   async (error) => {
     if (error.response?.status === 401) {
-      // Log ANTES de limpiar sesión — así queda en la pantalla de Soporte
-      // qué endpoint exacto devolvió 401 (útil para diagnosticar sin acceso
-      // a logs del servidor: ¿fue /auth/me al abrir la app? ¿un endpoint
-      // cualquiera con token vencido?). errorLogger no importa nada de acá,
-      // así que sí puede ir como import normal (sin ciclo).
+      // Log ANTES de limpiar sesion - asi queda en la pantalla de Soporte
+      // que endpoint exacto devolvio 401 (util para diagnosticar sin acceso
+      // a logs del servidor: fue /auth/me al abrir la app? un endpoint
+      // cualquiera con token vencido?). errorLogger no importa nada de aca,
+      // asi que si puede ir como import normal (sin ciclo).
       errorLogger.log(error, `API/401:${error.config?.method?.toUpperCase()} ${error.config?.url}`);
       await SecureStore.deleteItemAsync('access_token');
       // Importante: borrar SecureStore NO alcanza. El estado en memoria de
-      // useAuthStore (Zustand) no se entera solo de este cambio — sin esto,
-      // la app seguía "pensando" que había sesión activa y se quedaba en
+      // useAuthStore (Zustand) no se entera solo de este cambio - sin esto,
+      // la app seguia "pensando" que habia sesion activa y se quedaba en
       // pantallas rotas (datos que no cargan, errores repetidos) hasta que
-      // el usuario borraba caché/reinstalaba, forzando una relectura de
-      // SecureStore ya vacío. Import diferido (no al tope del archivo) para
-      // evitar el ciclo de imports: authStore.ts también importa este
+      // el usuario borraba cache/reinstalaba, forzando una relectura de
+      // SecureStore ya vacio. Import diferido (no al tope del archivo) para
+      // evitar el ciclo de imports: authStore.ts tambien importa este
       // archivo (api.ts) para authApi/negocioApi.
       const { useAuthStore } = require('../store/authStore');
       useAuthStore.getState().cerrarSesionLocal();
@@ -51,7 +51,7 @@ api.interceptors.response.use(
   }
 );
 
-// ── Auth ──────────────────────────────────────────────────────────────────────
+// -- Auth --------------------------------------------------------------------
 export const authApi = {
   register: (data: { negocio: { nombre: string; celular: string }; usuario: { nombre: string; email: string; password: string } }) =>
     api.post('/auth/register', data),
@@ -68,7 +68,7 @@ export const authApi = {
     api.post('/auth/confirmar-recuperacion', { email, codigo, password_nuevo }),
 };
 
-// ── Suscripción ───────────────────────────────────────────────────────────────
+// -- Suscripcion ---------------------------------------------------------------
 export const suscripcionApi = {
   estado: () => api.get('/suscripcion/estado'),
   limite: () => api.get('/suscripcion/limite'),
@@ -79,7 +79,7 @@ export const suscripcionApi = {
   adminStats: () => api.get('/suscripcion/admin/stats'),
 };
 
-// ── Clientes ──────────────────────────────────────────────────────────────────
+// -- Clientes ------------------------------------------------------------------
 export const clientesApi = {
   listar: (q?: string, favoritos?: boolean) =>
     api.get('/clientes', { params: { q, favoritos } }),
@@ -99,7 +99,7 @@ export const clientesApi = {
     api.delete(`/clientes/${clienteId}/movimientos/${movimientoId}`),
 };
 
-// ── Proveedores ────────────────────────────────────────────────────────────────
+// -- Proveedores -----------------------------------------------------------------
 export const proveedoresApi = {
   listar: (q?: string) => api.get('/proveedores', { params: { q } }),
   crear: (data: { nombre: string; celular?: string; ruc?: string }) =>
@@ -116,7 +116,7 @@ export const proveedoresApi = {
     api.delete(`/proveedores/${proveedorId}/movimientos/${movimientoId}`),
 };
 
-// ── Admin ─────────────────────────────────────────────────────────────────────
+// -- Admin -----------------------------------------------------------------------
 export const adminApi = {
   usuarios: () => api.get('/admin/usuarios'),
   crearUsuario: (data: { nombre: string; email: string; password: string; es_admin?: boolean }) =>
@@ -128,7 +128,7 @@ export const adminApi = {
   cerrarSesion: (sesionId: string) => api.delete(`/admin/sesiones/${sesionId}`),
 };
 
-// ── Sistema (solo es_superadmin — dueño de la plataforma) ──────────────────────
+// -- Sistema (solo es_superadmin, dueno de la plataforma) ------------------------
 export const sistemaApi = {
   obtener: () => api.get('/admin/sistema'),
   actualizar: (data: {
@@ -145,7 +145,7 @@ export const sistemaApi = {
   }) => api.patch('/admin/sistema', data),
 };
 
-// ── Negocio / Personalización ──────────────────────────────────────────────────
+// -- Negocio / Personalizacion ----------------------------------------------------
 export const negocioApi = {
   personalizacion: () => api.get('/negocio/personalizacion'),
   actualizarPersonalizacion: (data: {
@@ -160,15 +160,15 @@ export const negocioApi = {
     api.patch('/negocio/configuracion', data),
 };
 
-// ── Reportes ───────────────────────────────────────────────────────────────────
+// -- Reportes ----------------------------------------------------------------------
 export const reportesApi = {
   general: (periodo: 'hoy' | 'semana' | 'mes', formato: 'pdf' | 'excel') =>
     api.get('/reportes/general', { params: { periodo, formato }, responseType: 'blob' }),
 };
 
-// ── Inventario ────────────────────────────────────────────────────────────────
+// -- Inventario ----------------------------------------------------------------
 export const inventarioApi = {
-  // Categorías
+  // Categorias
   listarCategorias: () => api.get('/inventario/categorias'),
   crearCategoria: (data: { nombre: string; color?: string; icono?: string }) =>
     api.post('/inventario/categorias', data),
@@ -190,7 +190,20 @@ export const inventarioApi = {
   alertas: () => api.get('/inventario/alertas'),
 };
 
-// ── Ventas ────────────────────────────────────────────────────────────────────
+// -- Ventas ----------------------------------------------------------------------
 export const ventasApi = {
   listar: (clienteId?: string) =>
-    api.get('/ventas', { params: { cliente_id: clienteId } })
+    api.get('/ventas', { params: { cliente_id: clienteId } }),
+  crear: (data: {
+    tipo_pago: string;
+    metodo_pago?: string;
+    cliente_id?: string;
+    igv?: number;
+    notas?: string;
+    detalles: { producto_id?: string; descripcion: string; cantidad: number; precio_unitario: number; descuento?: number }[];
+  }) => api.post('/ventas', data),
+  obtener: (id: string) => api.get(`/ventas/${id}`),
+  anular: (id: string) => api.delete(`/ventas/${id}`),
+  interpretarVoz: (data: { texto?: string; audio_base64?: string }) =>
+    api.post('/ventas/voz/interpretar', data),
+};

@@ -19,12 +19,12 @@ if (handler) {
 }
 
 function AuthGuard() {
-  const { token, loading } = useAuthStore();
+  const { token, loadingInicial } = useAuthStore();
   const segments = useSegments();
   const router = useRouter();
 
   useEffect(() => {
-    if (loading) return;
+    if (loadingInicial) return;
 
     // Rutas públicas: accesibles sin token
     const publicRoutes = ['login', 'register', 'recuperar-password'];
@@ -35,13 +35,13 @@ function AuthGuard() {
     } else if (!token && !inPublicRoute) {
       router.replace('/login');
     }
-  }, [token, loading, segments]);
+  }, [token, loadingInicial, segments]);
 
   return null;
 }
 
 export default function RootLayout() {
-  const { loadToken, loading } = useAuthStore();
+  const { loadToken, loadingInicial } = useAuthStore();
 
   useEffect(() => {
     loadToken();
@@ -68,9 +68,15 @@ export default function RootLayout() {
           <Stack.Screen name="sistema" />
         </Stack>
 
-        {/* Se muestra encima mientras se valida la sesión guardada — evita
-            el hueco en blanco que había antes de decidir a dónde navegar. */}
-        {loading && (
+        {/* Se muestra encima SOLO mientras se valida la sesion guardada al
+            abrir la app (loadingInicial) - evita el hueco en blanco que
+            habia antes de decidir a donde navegar. Deliberadamente NO usa
+            el `loading` del boton de Ingresar/Registrar: antes compartian
+            el mismo booleano, asi que presionar "Ingresar" tapaba el
+            formulario entero con esta pantalla completa mientras el
+            backend respondia (peor aun si Neon estaba "dormido" - parecia
+            que la app se habia colgado). */}
+        {loadingInicial && (
           <View style={StyleSheet.absoluteFill}>
             <LoadingScreen />
           </View>

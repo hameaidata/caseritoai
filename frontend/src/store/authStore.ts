@@ -8,7 +8,7 @@ export interface Personalizacion {
   color_primario: string | null;
   color_secundario: string | null;
   logo_base64: string | null;
-  // QR de cobro rápido para ventas (configurado por el admin)
+  // QR de cobro rapido para ventas (configurado por el admin)
   yape_qr_base64: string | null;
   plin_qr_base64: string | null;
 }
@@ -23,11 +23,22 @@ interface AuthState {
     nombre_negocio: string;
     es_admin: boolean;
     // Distinto de es_admin: es_admin es "administrador de SU negocio".
-    // es_superadmin es exclusivo del dueño de la plataforma (Hamer) — solo
-    // así se muestra la pantalla de configuración del sistema.
+    // es_superadmin es exclusivo del dueno de la plataforma (Hamer) - solo
+    // asi se muestra la pantalla de configuracion del sistema.
     es_superadmin: boolean;
   } | null;
   personalizacion: Personalizacion;
+  // Solo para la validacion de sesion al ABRIR la app (loadToken) - controla
+  // la pantalla de carga a pantalla completa en _layout.tsx y el gate de
+  // navegacion de AuthGuard. Deliberadamente separado de `loading` de abajo:
+  // antes ambos usaban el mismo booleano, asi que al presionar "Ingresar" en
+  // LoginScreen, la pantalla de carga A PANTALLA COMPLETA de _layout.tsx
+  // tapaba el formulario entero - si el backend tardaba en despertar (Neon
+  // dormido), parecia que la app se habia "colgado" en vez de solo mostrar
+  // el boton girando.
+  loadingInicial: boolean;
+  // Spinner del boton de Ingresar/Registrar - NO afecta la pantalla de carga
+  // ni la navegacion.
   loading: boolean;
   login: (email: string, password: string) => Promise<void>;
   register: (negocio: { nombre: string; celular: string }, usuario: { nombre: string; email: string; password: string }) => Promise<void>;
@@ -35,14 +46,14 @@ interface AuthState {
   loadToken: () => Promise<void>;
   recargarPersonalizacion: () => Promise<void>;
   // Limpia SOLO el estado en memoria (Zustand), sin llamar al backend ni
-  // tocar SecureStore — lo usa el interceptor de api.ts cuando cualquier
+  // tocar SecureStore - lo usa el interceptor de api.ts cuando cualquier
   // request responde 401, para que la app se entere en el momento de que
-  // la sesión ya no es válida y navegue a login. Antes, el interceptor
-  // borraba el token de SecureStore pero el estado en memoria seguía
-  // creyendo que había sesión activa — la app quedaba "viva" pero rota
+  // la sesion ya no es valida y navegue a login. Antes, el interceptor
+  // borraba el token de SecureStore pero el estado en memoria seguia
+  // creyendo que habia sesion activa - la app quedaba "viva" pero rota
   // (pantallas en blanco / errores repetidos) hasta que el usuario
-  // borraba caché o reinstalaba, que era la única forma de forzar una
-  // relectura de SecureStore (ya vacío) y recién ahí volver al login.
+  // borraba cache o reinstalaba, que era la unica forma de forzar una
+  // relectura de SecureStore (ya vacio) y recien ahi volver al login.
   cerrarSesionLocal: () => void;
 }
 
@@ -61,8 +72,8 @@ async function _cargarPersonalizacion(): Promise<Personalizacion> {
       color_primario: res.data.color_primario || null,
       color_secundario: res.data.color_secundario || null,
       logo_base64: res.data.logo_base64 || null,
-      // Antes no se copiaban estos dos campos aunque el backend sí los manda:
-      // el QR de cobro nunca se mostraba en ningún módulo (ventas ni fiados).
+      // Antes no se copiaban estos dos campos aunque el backend si los manda:
+      // el QR de cobro nunca se mostraba en ningun modulo (ventas ni fiados).
       yape_qr_base64: res.data.yape_qr_base64 || null,
       plin_qr_base64: res.data.plin_qr_base64 || null,
     };
@@ -71,14 +82,29 @@ async function _cargarPersonalizacion(): Promise<Personalizacion> {
   }
 }
 
+// Salvavidas ante el caso (documentado en el ecosistema de axios + React
+// Native) donde el timeout configurado en la instancia de axios (api.ts,
+// 15000ms) no siempre se dispara en Android si la conexion queda a medias
+// (no rechaza, tampoco responde) - sin esto, una peticion asi deja la
+// promesa colgada para siempre y con ella el spinner de "Ingresar".
+// Con esto, aunque axios se quede callado, esta carrera igual rechaza a los
+// `ms` milisegundos y el catch de arriba puede mostrar un error y soltar
+// el boton.
+function conLimiteDeTiempo<T>(promesa: Promise<T>, ms: number, mensaje: string): Promise<T> {
+  return Promise.race([
+    promesa,
+    new Promise<T>((_, reject) => setTimeout(() => reject(new Error(mensaje)), ms)),
+  ]);
+}
+
 type SesionCargada = { usuario: AuthState['usuario']; personalizacion: Personalizacion };
 
 async function _intentarCargarSesion(): Promise<SesionCargada> {
-  // En paralelo, no en secuencia — antes cada apertura de la app esperaba
-  // primero /auth/me y RECIÉN DESPUÉS pedía la personalización, sumando los
+  // En paralelo, no en secuencia - antes cada apertura de la app esperaba
+  // primero /auth/me y RECIEN DESPUES pedia la personalizacion, sumando los
   // dos tiempos de respuesta. Con el backend en Lambda + Neon (que se
-  // duerme cuando no hay uso — ver README_DEPLOY.md), un solo "cold start"
-  // ya se siente lento; dos en fila lo hacía peor.
+  // duerme cuando no hay uso - ver README_DEPLOY.md), un solo "cold start"
+  // ya se siente lento; dos en fila lo hacia peor.
   const [res, personalizacion] = await Promise.all([
     authApi.me(),
     _cargarPersonalizacion(),
@@ -101,44 +127,47 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   token: null,
   usuario: null,
   personalizacion: PERSONALIZACION_DEFAULT,
-  loading: true,
+  loadingInicial: true,
+  loading: false,
 
   loadToken: async () => {
-    set({ loading: true });
+    set({ loadingInicial: true });
     const token = await SecureStore.getItemAsync('access_token');
     if (!token) {
-      set({ token: null, usuario: null, personalizacion: PERSONALIZACION_DEFAULT, loading: false });
+      set({ token: null, usuario: null, personalizacion: PERSONALIZACION_DEFAULT, loadingInicial: false });
       return;
     }
 
     // Hasta 2 intentos antes de rendirse. Importante: un timeout o error de
-    // red (ej. "cold start" de Lambda/Neon tras un rato sin uso — se
-    // duermen para no cobrar de más, ver README_DEPLOY.md) NO es lo mismo
-    // que un token inválido. Antes, cualquier error acá borraba la sesión y
-    // mandaba al usuario de vuelta al login — aunque su token siguiera
-    // siendo válido y el problema fuera solo que el backend tardó en
-    // despertar. Ahora solo se cierra sesión ante un 401 real.
+    // red (ej. "cold start" de Lambda/Neon tras un rato sin uso - se
+    // duermen para no cobrar de mas, ver README_DEPLOY.md) NO es lo mismo
+    // que un token invalido. Antes, cualquier error aca borraba la sesion y
+    // mandaba al usuario de vuelta al login - aunque su token siguiera
+    // siendo valido y el problema fuera solo que el backend tardo en
+    // despertar. Ahora solo se cierra sesion ante un 401 real.
     for (let intento = 1; intento <= 2; intento++) {
       try {
-        const { usuario, personalizacion } = await _intentarCargarSesion();
-        set({ token, usuario, personalizacion, loading: false });
+        const { usuario, personalizacion } = await conLimiteDeTiempo(
+          _intentarCargarSesion(), 20000, 'Tiempo de espera agotado validando la sesion'
+        );
+        set({ token, usuario, personalizacion, loadingInicial: false });
         conectarRealtime(token);
         return;
       } catch (error: any) {
         if (error?.response?.status === 401) {
           errorLogger.log(error, 'Auth/loadToken:401-token-invalido');
           await SecureStore.deleteItemAsync('access_token');
-          set({ token: null, usuario: null, personalizacion: PERSONALIZACION_DEFAULT, loading: false });
+          set({ token: null, usuario: null, personalizacion: PERSONALIZACION_DEFAULT, loadingInicial: false });
           return;
         }
         if (intento === 2) {
-          // Seguimos sin poder validar contra el backend (red caída, o
-          // Lambda/Neon tardando demasiado). No borramos el token — sigue
-          // siendo válido hasta que el backend diga lo contrario — pero
-          // soltamos el loading para no dejar al usuario atascado
+          // Seguimos sin poder validar contra el backend (red caida, o
+          // Lambda/Neon tardando demasiado). No borramos el token - sigue
+          // siendo valido hasta que el backend diga lo contrario - pero
+          // soltamos loadingInicial para no dejar al usuario atascado
           // mirando la pantalla de carga para siempre.
           errorLogger.log(error, 'Auth/loadToken:reintentos-agotados');
-          set({ token, loading: false });
+          set({ token, loadingInicial: false });
         }
       }
     }
@@ -147,10 +176,12 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   login: async (email, password) => {
     set({ loading: true });
     try {
-      const res = await authApi.login(email, password);
+      const res = await conLimiteDeTiempo(
+        authApi.login(email, password), 20000, 'El servidor esta tardando en responder. Intenta de nuevo en unos segundos.'
+      );
       const { access_token, nombre_negocio, negocio_id, usuario_id, es_admin } = res.data;
       await SecureStore.setItemAsync('access_token', access_token);
-      const me = await authApi.me();
+      const me = await conLimiteDeTiempo(authApi.me(), 20000, 'El servidor esta tardando en responder. Intenta de nuevo en unos segundos.');
       const personalizacion = await _cargarPersonalizacion();
       set({
         token: access_token,
@@ -177,7 +208,9 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   register: async (negocio, usuario) => {
     set({ loading: true });
     try {
-      const res = await authApi.register({ negocio, usuario });
+      const res = await conLimiteDeTiempo(
+        authApi.register({ negocio, usuario }), 20000, 'El servidor esta tardando en responder. Intenta de nuevo en unos segundos.'
+      );
       const { access_token, nombre_negocio, negocio_id, usuario_id, es_admin } = res.data;
       await SecureStore.setItemAsync('access_token', access_token);
       set({
@@ -189,7 +222,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
           negocio_id,
           nombre_negocio,
           es_admin,
-          // Un negocio recién registrado nunca es dueño de la plataforma.
+          // Un negocio recien registrado nunca es dueno de la plataforma.
           es_superadmin: false,
         },
         personalizacion: PERSONALIZACION_DEFAULT,
@@ -204,11 +237,20 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   logout: async () => {
-    // Cierra la sesión en el servidor (invalida este token en la DB)
+    // Cierra la sesion en el servidor (invalida este token en la DB)
     try { await authApi.logout(); } catch { /* si falla, igual limpiamos localmente */ }
     await SecureStore.deleteItemAsync('access_token');
     desconectarRealtime();
     set({ token: null, usuario: null, personalizacion: PERSONALIZACION_DEFAULT });
   },
 
-  cerrarSesionLocal: 
+  cerrarSesionLocal: () => {
+    desconectarRealtime();
+    set({ token: null, usuario: null, personalizacion: PERSONALIZACION_DEFAULT, loading: false });
+  },
+
+  recargarPersonalizacion: async () => {
+    const personalizacion = await _cargarPersonalizacion();
+    set({ personalizacion });
+  },
+}));
