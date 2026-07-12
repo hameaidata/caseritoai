@@ -86,6 +86,28 @@ export default function SuscripcionScreen() {
     );
   };
 
+  // Llamada real al backend — compartida entre el botón normal de
+  // "solicitar por correo" (cuando Culqi no está configurado) y el aviso
+  // de fallo de plataforma (cuando Culqi SÍ está configurado pero el
+  // WebView no llegó a mostrarlo). Ambos casos terminan en lo mismo: avisar
+  // al desarrollador por correo para coordinar el pago manualmente.
+  const _enviarSolicitudContacto = async () => {
+    if (!planSeleccionado) return;
+    setPagando(true);
+    try {
+      const res = await suscripcionApi.solicitarContacto(planSeleccionado.dispositivos);
+      Toast.show({ type: 'success', text1: 'Solicitud enviada', text2: res.data.mensaje });
+    } catch (e: any) {
+      Toast.show({
+        type: 'error',
+        text1: 'No se pudo enviar la solicitud',
+        text2: e.response?.data?.detail || 'Intenta de nuevo en unos minutos',
+      });
+    } finally {
+      setPagando(false);
+    }
+  };
+
   const handleSolicitarContacto = () => {
     if (!planSeleccionado) return;
     Alert.alert(
@@ -93,24 +115,25 @@ export default function SuscripcionScreen() {
       `Le avisaremos al equipo de CaseritoAI que quieres activar ${planSeleccionado.nombre} (${planSeleccionado.dispositivos} dispositivo(s), S/${planSeleccionado.precio_soles.toFixed(2)}/mes). Te contactaremos para coordinar el pago.`,
       [
         { text: 'Cancelar', style: 'cancel' },
-        {
-          text: 'Enviar solicitud',
-          onPress: async () => {
-            setPagando(true);
-            try {
-              const res = await suscripcionApi.solicitarContacto(planSeleccionado.dispositivos);
-              Toast.show({ type: 'success', text1: 'Solicitud enviada', text2: res.data.mensaje });
-            } catch (e: any) {
-              Toast.show({
-                type: 'error',
-                text1: 'No se pudo enviar la solicitud',
-                text2: e.response?.data?.detail || 'Intenta de nuevo en unos minutos',
-              });
-            } finally {
-              setPagando(false);
-            }
-          },
-        },
+        { text: 'Enviar solicitud', onPress: _enviarSolicitudContacto },
+      ]
+    );
+  };
+
+  // Se dispara cuando Culqi SÍ está configurado pero la plataforma de pago
+  // nunca llegó a mostrarse (sin internet, WebView colgado, dominio de
+  // Culqi bloqueado, etc. — ver CulqiCheckout.tsx). En vez de solo mostrar
+  // un error y dejar al negocio sin poder pagar, se le ofrece el mismo
+  // camino de contacto por correo que se usa mientras Culqi está pausado.
+  const handleFalloPlataforma = (mensaje: string) => {
+    setCheckoutVisible(false);
+    if (!planSeleccionado) return;
+    Alert.alert(
+      'No se pudo mostrar la plataforma de pago',
+      `${mensaje}\n\n¿Quieres que te contactemos por correo para coordinar el pago de ${planSeleccionado.nombre} manualmente?`,
+      [
+        { text: 'Cancelar', style: 'cancel' },
+        { text: 'Contactar por correo', onPress: _enviarSolicitudContacto },
       ]
     );
   };
@@ -326,6 +349,7 @@ export default function SuscripcionScreen() {
           onToken={handleToken}
           onCancel={() => setCheckoutVisible(false)}
           onError={handleErrorCheckout}
+          onFalloPlataforma={handleFalloPlataforma}
         />
       )}
     </SafeAreaView>
