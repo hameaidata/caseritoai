@@ -112,6 +112,23 @@ export const adminApi = {
   cerrarSesion: (sesionId: string) => api.delete(`/admin/sesiones/${sesionId}`),
 };
 
+// ── Sistema (solo es_superadmin — dueño de la plataforma) ──────────────────────
+export const sistemaApi = {
+  obtener: () => api.get('/admin/sistema'),
+  actualizar: (data: {
+    culqi_public_key?: string;
+    culqi_secret_key?: string;
+    openai_api_key?: string;
+    trial_days?: number;
+    trial_operations_per_day?: number;
+    max_dispositivos_por_negocio?: number;
+    plan_1_dispositivo_cents?: number;
+    plan_3_dispositivos_cents?: number;
+    plan_5_dispositivos_cents?: number;
+    plan_10_dispositivos_cents?: number;
+  }) => api.patch('/admin/sistema', data),
+};
+
 // ── Negocio / Personalización ──────────────────────────────────────────────────
 export const negocioApi = {
   personalizacion: () => api.get('/negocio/personalizacion'),

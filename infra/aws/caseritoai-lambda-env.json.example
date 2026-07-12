@@ -1,0 +1,14 @@
+{
+  "Variables": {
+    "DEBUG": "false",
+    "DATABASE_URL": "postgresql+asyncpg://caseritoai:PASSWORD@ep-xxx-pooler.us-east-1.aws.neon.tech/caseritoai?ssl=require",
+    "REDIS_URL": "rediss://default:PASSWORD@xxx.upstash.io:6379",
+    "SECRET_KEY": "genera_con_secrets.token_urlsafe(32)",
+    "ENABLE_INTERNAL_SCHEDULER": "false",
+    "CRON_SECRET": "genera_con_secrets.token_urlsafe(32)",
+    "OPENAI_API_KEY": "sk-...",
+    "CULQI_PUBLIC_KEY": "pk_live_...",
+    "CULQI_SECRET_KEY": "sk_live_...",
+    "RESEND_API_KEY": "re_..."
+  }
+}

@@ -90,7 +90,7 @@ export const solicitarPermisoContactos = async (): Promise<boolean> => {
 
 export const solicitarPermisoNotificaciones = async (): Promise<boolean> => {
   const { status: actual } = await Notifications.getPermissionsAsync();
-  if (actual.status === 'granted') return true;
+  if (actual === 'granted') return true;
 
   const { status } = await Notifications.requestPermissionsAsync();
   return status === 'granted';

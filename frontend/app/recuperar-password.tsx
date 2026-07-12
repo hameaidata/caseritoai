@@ -150,7 +150,7 @@ export default function RecuperarPasswordScreen() {
             <TextInput
               style={styles.input}
               placeholder="admin@tucorreo.com"
-              placeholderTextColor={Colors.textPrimarySecondary}
+              placeholderTextColor={Colors.textSecondary}
               value={email}
               onChangeText={setEmail}
               keyboardType="email-address"
@@ -207,7 +207,7 @@ export default function RecuperarPasswordScreen() {
               <TextInput
                 style={[styles.input, { flex: 1, marginBottom: 0 }]}
                 placeholder="Mínimo 6 caracteres"
-                placeholderTextColor={Colors.textPrimarySecondary}
+                placeholderTextColor={Colors.textSecondary}
                 value={passwordNuevo}
                 onChangeText={setPasswordNuevo}
                 secureTextEntry={!mostrarPass}
@@ -220,7 +220,7 @@ export default function RecuperarPasswordScreen() {
                 <Ionicons
                   name={mostrarPass ? 'eye-off-outline' : 'eye-outline'}
                   size={20}
-                  color={Colors.textPrimarySecondary}
+                  color={Colors.textSecondary}
                 />
               </TouchableOpacity>
             </View>
@@ -229,7 +229,7 @@ export default function RecuperarPasswordScreen() {
             <TextInput
               style={styles.input}
               placeholder="Repite la nueva contraseña"
-              placeholderTextColor={Colors.textPrimarySecondary}
+              placeholderTextColor={Colors.textSecondary}
               value={confirmar}
               onChangeText={setConfirmar}
               secureTextEntry={!mostrarPass}
@@ -307,7 +307,7 @@ const styles = StyleSheet.create({
   },
   subtitle: {
     fontSize: 14,
-    color: Colors.textPrimarySecondary,
+    color: Colors.textSecondary,
     textAlign: 'center',
     lineHeight: 20,
     paddingHorizontal: 12,

@@ -17,6 +17,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { Audio } from 'expo-av';
+import { readAsStringAsync, EncodingType } from 'expo-file-system';
 import Toast from 'react-native-toast-message';
 
 import { inventarioApi, ventasApi } from '../../services/api';
@@ -602,7 +603,6 @@ export default function NuevaVentaScreen() {
 
 async function uriToBase64(uri: string): Promise<string> {
   // En Expo, usamos FileSystem para leer como base64
-  const { readAsStringAsync, EncodingType } = await import('expo-file-system') as any;
   return readAsStringAsync(uri, { encoding: EncodingType.Base64 });
 }
 

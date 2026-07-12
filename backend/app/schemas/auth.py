@@ -30,6 +30,7 @@ class TokenResponse(BaseModel):
     usuario_id: UUID
     nombre_negocio: str
     es_admin: bool
+    es_superadmin: bool = False
 
 
 class CambiarPasswordRequest(BaseModel):
@@ -44,6 +45,7 @@ class MeResponse(BaseModel):
     email: str
     nombre_negocio: str
     es_admin: bool
+    es_superadmin: bool = False
 
     class Config:
         from_attributes = True

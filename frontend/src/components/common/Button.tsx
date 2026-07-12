@@ -1,5 +1,5 @@
 import React from 'react';
-import { TouchableOpacity, Text, ActivityIndicator, StyleSheet, ViewStyle, TextStyle } from 'react-native';
+import { TouchableOpacity, Text, ActivityIndicator, StyleSheet, ViewStyle, TextStyle, StyleProp } from 'react-native';
 import { Colors, Typography, Spacing, Radius, moderateScale } from '../../theme';
 
 interface ButtonProps {
@@ -22,20 +22,20 @@ export const Button: React.FC<ButtonProps> = ({
 }) => {
   const isDisabled = disabled || loading;
 
-  const containerStyle: ViewStyle[] = [
+  const containerStyle: StyleProp<ViewStyle> = [
     styles.base,
     styles[variant],
     styles[`size_${size}`],
     fullWidth && styles.fullWidth,
     isDisabled && styles.disabled,
-    style as ViewStyle,
+    style,
   ];
 
-  const labelStyle: TextStyle[] = [
+  const labelStyle: StyleProp<TextStyle> = [
     styles.label,
     styles[`label_${variant}`],
     styles[`labelSize_${size}`],
-    textStyle as TextStyle,
+    textStyle,
   ];
 
   return (

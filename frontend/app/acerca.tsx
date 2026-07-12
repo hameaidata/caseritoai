@@ -6,6 +6,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { Colors, Typography, Spacing, Radius, moderateScale, Shadow } from '../src/theme';
+import { useAuthStore } from '../src/store/authStore';
 
 const VERSION = '1.0.0';
 const SOPORTE_WS = '51975682160';
@@ -76,6 +77,7 @@ const Seccion = memo(({ titulo, icono, color, onPress }: {
 
 export default function AcercaScreen() {
   const router = useRouter();
+  const usuario = useAuthStore((s) => s.usuario);
 
   const abrirPolitica = (titulo: string, texto: string) => {
     Alert.alert(titulo, texto, [{ text: 'Cerrar' }]);
@@ -156,6 +158,21 @@ export default function AcercaScreen() {
             onPress={() => router.push('/soporte')}
           />
         </View>
+
+        {/* Solo visible para el dueño de la plataforma, nunca para un admin de negocio cliente */}
+        {usuario?.es_superadmin && (
+          <>
+            <Text style={styles.grupoTitulo}>Plataforma</Text>
+            <View style={styles.grupo}>
+              <Seccion
+                titulo="Configuración del sistema"
+                icono="settings-outline"
+                color={Colors.textSecondary}
+                onPress={() => router.push('/sistema')}
+              />
+            </View>
+          </>
+        )}
 
         {/* Legal */}
         <Text style={styles.grupoTitulo}>Legal</Text>

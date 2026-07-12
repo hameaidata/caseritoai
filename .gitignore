@@ -2,6 +2,10 @@
 backend/.env
 frontend/.env
 infra/prod/.env.prod
+infra/aws/caseritoai-lambda-env.json
+infra/aws/caseritoai-cloudfront-distribution.json
+infra/aws/caseritoai-cloudfront-distribution-fix.json
+frontend/google-service-account.json
 *.pem
 *.key
 

@@ -1,6 +1,7 @@
 {
   "cli": {
-    "version": ">= 10.0.0"
+    "version": ">= 10.0.0",
+    "appVersionSource": "remote"
   },
   "build": {
     "preview": {
@@ -10,13 +11,27 @@
         "buildType": "apk",
         "env": {
           "NODE_ENV": "production",
-          "EXPO_PUBLIC_API_URL": "https://curing-blurry-unroasted.ngrok-free.dev"
+          "EXPO_PUBLIC_API_URL": "https://caseritoai.hameraidata.com"
         }
       }
     },
     "production": {
+      "autoIncrement": true,
       "android": {
         "buildType": "app-bundle"
+      },
+      "env": {
+        "NODE_ENV": "production",
+        "EXPO_PUBLIC_API_URL": "https://caseritoai.hameraidata.com"
+      }
+    }
+  },
+  "submit": {
+    "production": {
+      "android": {
+        "serviceAccountKeyPath": "./google-service-account.json",
+        "track": "internal",
+        "releaseStatus": "completed"
       }
     }
   }

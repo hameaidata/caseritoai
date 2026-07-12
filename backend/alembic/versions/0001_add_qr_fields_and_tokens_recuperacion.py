@@ -1,7 +1,7 @@
 """add qr fields and tokens recuperacion
 
 Revision ID: 0001
-Revises:
+Revises: 0000
 Create Date: 2026-06-30
 
 Cambios:
@@ -15,7 +15,7 @@ from sqlalchemy import inspect
 
 # revision identifiers
 revision = '0001'
-down_revision = None
+down_revision = '0000'
 branch_labels = None
 depends_on = None
 

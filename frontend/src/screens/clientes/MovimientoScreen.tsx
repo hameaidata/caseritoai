@@ -196,7 +196,12 @@ export default function MovimientoScreen() {
         try {
           const cantidad = item.productoId ? (parseFloat(item.cantidadProducto) || 1) : undefined;
           await api.registrarMovimiento(id, {
-            tipo: tipoParam,
+            // "api" se elige en runtime (cliente vs proveedor) según
+            // esProveedor, así que TS no puede probar que tipoParam
+            // coincide con el subconjunto que cada API acepta — la
+            // navegación hacia esta pantalla ya garantiza la combinación
+            // correcta (ver rutas clientes/*/movimiento vs proveedores/*/movimiento).
+            tipo: tipoParam as any,
             monto: parseFloat(item.monto),
             descripcion: item.descripcion || undefined,
             transcripcion_voz: transcripcion || undefined,

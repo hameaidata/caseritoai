@@ -9,6 +9,9 @@ Endpoints:
   DELETE /admin/usuarios/{uid}   → desactivar usuario
   GET  /admin/sesiones           → dispositivos conectados al negocio
   DELETE /admin/sesiones/{sid}   → cerrar sesión específica (expulsar dispositivo)
+
+  GET  /admin/sistema             → config global de la plataforma (solo es_superadmin)
+  PATCH /admin/sistema            → editar claves de Culqi/OpenAI y precios (solo es_superadmin)
 """
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -19,7 +22,7 @@ from typing import Optional
 
 from app.db.base import get_db
 from app.models.usuario import Usuario
-from app.models.configuracion import SesionUsuario
+from app.models.configuracion import SesionUsuario, ConfiguracionSistema
 from app.core.security import get_password_hash, verify_password
 from app.api.v1.deps import get_current_usuario
 
@@ -29,6 +32,16 @@ router = APIRouter(prefix="/admin", tags=["Admin"])
 def _solo_admin(current_user: Usuario):
     if not current_user.es_admin:
         raise HTTPException(status_code=403, detail="Solo administradores pueden realizar esta acción")
+
+
+def _solo_superadmin(current_user: Usuario):
+    # A propósito, distinto de _solo_admin: es_admin es "administrador de SU
+    # negocio" (cualquier dueño de bodega cliente puede serlo). Esto protege
+    # datos de TODA la plataforma (claves de Culqi, fallback de OpenAI,
+    # precios de planes) — nunca debe quedar accesible para un cliente,
+    # aunque sea admin de su propio negocio.
+    if not current_user.es_superadmin:
+        raise HTTPException(status_code=403, detail="No autorizado")
 
 
 # ── Schemas ────────────────────────────────────────────────────────────────────
@@ -50,6 +63,36 @@ class UsuarioResponse(BaseModel):
     email: str
     es_admin: bool
     activo: bool
+
+
+class ConfiguracionSistemaResponse(BaseModel):
+    culqi_public_key: str
+    culqi_secret_key: str
+    openai_api_key: str
+    trial_days: int
+    trial_operations_per_day: int
+    max_dispositivos_por_negocio: int
+    plan_1_dispositivo_cents: int
+    plan_3_dispositivos_cents: int
+    plan_5_dispositivos_cents: int
+    plan_10_dispositivos_cents: int
+
+    class Config:
+        from_attributes = True
+
+
+class ConfiguracionSistemaUpdate(BaseModel):
+    # Todos opcionales — PATCH parcial, solo se tocan los campos que vengan.
+    culqi_public_key: Optional[str] = None
+    culqi_secret_key: Optional[str] = None
+    openai_api_key: Optional[str] = None
+    trial_days: Optional[int] = None
+    trial_operations_per_day: Optional[int] = None
+    max_dispositivos_por_negocio: Optional[int] = None
+    plan_1_dispositivo_cents: Optional[int] = None
+    plan_3_dispositivos_cents: Optional[int] = None
+    plan_5_dispositivos_cents: Optional[int] = None
+    plan_10_dispositivos_cents: Optional[int] = None
 
     class Config:
         from_attributes = True
@@ -274,3 +317,52 @@ async def cerrar_sesion(
 
     sesion.activo = False
     await db.commit()
+
+
+async def _get_o_crear_config_sistema(db: AsyncSession) -> ConfiguracionSistema:
+    result = await db.execute(select(ConfiguracionSistema).where(ConfiguracionSistema.id == 1))
+    config = result.scalar_one_or_none()
+    if not config:
+        config = ConfiguracionSistema(id=1)
+        db.add(config)
+        await db.flush()
+    return config
+
+
+@router.get("/sistema", response_model=ConfiguracionSistemaResponse)
+async def obtener_configuracion_sistema(
+    current_user: Usuario = Depends(get_current_usuario),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Config global de la plataforma: claves de Culqi, fallback de OpenAI,
+    trial y precios de planes. Solo para el dueño de CaseritoAI
+    (es_superadmin) — nunca para un admin de negocio cliente.
+    """
+    _solo_superadmin(current_user)
+    config = await _get_o_crear_config_sistema(db)
+    return config
+
+
+@router.patch("/sistema", response_model=ConfiguracionSistemaResponse)
+async def actualizar_configuracion_sistema(
+    data: ConfiguracionSistemaUpdate,
+    current_user: Usuario = Depends(get_current_usuario),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Actualiza solo los campos enviados (PATCH parcial) — todo queda en la
+    base de datos, sin tocar variables de entorno ni redeploy.
+    """
+    _solo_superadmin(current_user)
+    config = await _get_o_crear_config_sistema(db)
+
+    datos = data.model_dump(exclude_unset=True)
+    for campo, valor in datos.items():
+        if isinstance(valor, str):
+            valor = valor.strip()
+        setattr(config, campo, valor)
+
+    await db.commit()
+    await db.refresh(config)
+    return config

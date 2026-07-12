@@ -20,6 +20,10 @@ interface AuthState {
     negocio_id: string;
     nombre_negocio: string;
     es_admin: boolean;
+    // Distinto de es_admin: es_admin es "administrador de SU negocio".
+    // es_superadmin es exclusivo del dueño de la plataforma (Hamer) — solo
+    // así se muestra la pantalla de configuración del sistema.
+    es_superadmin: boolean;
   } | null;
   personalizacion: Personalizacion;
   loading: boolean;
@@ -55,6 +59,32 @@ async function _cargarPersonalizacion(): Promise<Personalizacion> {
   }
 }
 
+type SesionCargada = { usuario: AuthState['usuario']; personalizacion: Personalizacion };
+
+async function _intentarCargarSesion(): Promise<SesionCargada> {
+  // En paralelo, no en secuencia — antes cada apertura de la app esperaba
+  // primero /auth/me y RECIÉN DESPUÉS pedía la personalización, sumando los
+  // dos tiempos de respuesta. Con el backend en Lambda + Neon (que se
+  // duerme cuando no hay uso — ver README_DEPLOY.md), un solo "cold start"
+  // ya se siente lento; dos en fila lo hacía peor.
+  const [res, personalizacion] = await Promise.all([
+    authApi.me(),
+    _cargarPersonalizacion(),
+  ]);
+  return {
+    usuario: {
+      id: res.data.usuario_id,
+      nombre: res.data.nombre,
+      email: res.data.email,
+      negocio_id: res.data.negocio_id,
+      nombre_negocio: res.data.nombre_negocio,
+      es_admin: res.data.es_admin,
+      es_superadmin: res.data.es_superadmin,
+    },
+    personalizacion,
+  };
+}
+
 export const useAuthStore = create<AuthState>((set, get) => ({
   token: null,
   usuario: null,
@@ -64,29 +94,38 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   loadToken: async () => {
     set({ loading: true });
     const token = await SecureStore.getItemAsync('access_token');
-    if (token) {
-      try {
-        const res = await authApi.me();
-        const personalizacion = await _cargarPersonalizacion();
-        set({
-          token,
-          usuario: {
-            id: res.data.usuario_id,
-            nombre: res.data.nombre,
-            email: res.data.email,
-            negocio_id: res.data.negocio_id,
-            nombre_negocio: res.data.nombre_negocio,
-            es_admin: res.data.es_admin,
-          },
-          personalizacion,
-          loading: false,
-        });
-      } catch {
-        await SecureStore.deleteItemAsync('access_token');
-        set({ token: null, usuario: null, personalizacion: PERSONALIZACION_DEFAULT, loading: false });
-      }
-    } else {
+    if (!token) {
       set({ token: null, usuario: null, personalizacion: PERSONALIZACION_DEFAULT, loading: false });
+      return;
+    }
+
+    // Hasta 2 intentos antes de rendirse. Importante: un timeout o error de
+    // red (ej. "cold start" de Lambda/Neon tras un rato sin uso — se
+    // duermen para no cobrar de más, ver README_DEPLOY.md) NO es lo mismo
+    // que un token inválido. Antes, cualquier error acá borraba la sesión y
+    // mandaba al usuario de vuelta al login — aunque su token siguiera
+    // siendo válido y el problema fuera solo que el backend tardó en
+    // despertar. Ahora solo se cierra sesión ante un 401 real.
+    for (let intento = 1; intento <= 2; intento++) {
+      try {
+        const { usuario, personalizacion } = await _intentarCargarSesion();
+        set({ token, usuario, personalizacion, loading: false });
+        return;
+      } catch (error: any) {
+        if (error?.response?.status === 401) {
+          await SecureStore.deleteItemAsync('access_token');
+          set({ token: null, usuario: null, personalizacion: PERSONALIZACION_DEFAULT, loading: false });
+          return;
+        }
+        if (intento === 2) {
+          // Seguimos sin poder validar contra el backend (red caída, o
+          // Lambda/Neon tardando demasiado). No borramos el token — sigue
+          // siendo válido hasta que el backend diga lo contrario — pero
+          // soltamos el loading para no dejar al usuario atascado
+          // mirando la pantalla de carga para siempre.
+          set({ token, loading: false });
+        }
+      }
     }
   },
 
@@ -107,6 +146,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
           negocio_id,
           nombre_negocio,
           es_admin,
+          es_superadmin: me.data.es_superadmin,
         },
         personalizacion,
         loading: false,
@@ -132,6 +172,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
           negocio_id,
           nombre_negocio,
           es_admin,
+          // Un negocio recién registrado nunca es dueño de la plataforma.
+          es_superadmin: false,
         },
         personalizacion: PERSONALIZACION_DEFAULT,
         loading: false,

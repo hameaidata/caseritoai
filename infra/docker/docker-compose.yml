@@ -1,43 +1,21 @@
 version: "3.9"
 
+# Ya no se levantan contenedores locales de Postgres ni Redis — el backend
+# se conecta directo a Neon (Postgres) y Upstash (Redis), igual que en
+# producción. Usa una rama/base separada de DESARROLLO en Neon y Upstash
+# (nunca la de producción) — ver DATABASE_URL/REDIS_URL en backend/.env.
+
 services:
-  db:
-    image: postgres:16-alpine
-    environment:
-      POSTGRES_USER: caseritoai
-      POSTGRES_PASSWORD: password
-      POSTGRES_DB: caseritoai
-    volumes:
-      - postgres_data:/var/lib/postgresql/data
-    ports:
-      - "5432:5432"
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U caseritoai"]
-      interval: 5s
-      timeout: 5s
-      retries: 10
-      start_period: 10s   # tiempo de gracia para init de PostgreSQL en primera ejecución
-
-  redis:
-    image: redis:7-alpine
-    ports:
-      - "6379:6379"
-
   api:
     build:
       context: ../../backend
       dockerfile: Dockerfile
     ports:
       - "8000:8000"
-    # Todas las variables vienen del .env (que ya usa nombres de servicio Docker: db, redis).
-    # No duplicamos aquí para evitar conflictos.
+    # DATABASE_URL y REDIS_URL vienen del .env, apuntando a tu Neon/Upstash
+    # de DESARROLLO (branch separado de main, no el de producción).
     env_file:
       - ../../backend/.env
-    depends_on:
-      db:
-        condition: service_healthy
-      redis:
-        condition: service_started
     volumes:
       - ../../backend:/app
     command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
@@ -50,6 +28,3 @@ services:
     command: http api:8000 --url=curing-blurry-unroasted.ngrok-free.dev
     depends_on:
       - api
-
-volumes:
-  postgres_data:

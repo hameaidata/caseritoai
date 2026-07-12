@@ -7,11 +7,12 @@ import Toast from 'react-native-toast-message';
 import { useAuthStore } from '../src/store/authStore';
 import { errorLogger } from '../src/services/errorLogger';
 import { LoadingScreen } from '../src/components/common/LoadingScreen';
+import { BannerActualizacion } from '../src/components/common/BannerActualizacion';
 
 // Capturar errores JS no manejados globalmente
-const handler = global.ErrorUtils?.getGlobalHandler?.();
+const handler = (global as any).ErrorUtils?.getGlobalHandler?.();
 if (handler) {
-  global.ErrorUtils.setGlobalHandler((error: Error, isFatal?: boolean) => {
+  (global as any).ErrorUtils.setGlobalHandler((error: Error, isFatal?: boolean) => {
     errorLogger.log(error, isFatal ? 'ERROR_FATAL' : 'ERROR_JS');
     handler(error, isFatal);
   });
@@ -64,6 +65,7 @@ export default function RootLayout() {
           <Stack.Screen name="proveedores/[id]/movimiento" />
           <Stack.Screen name="soporte" />
           <Stack.Screen name="acerca" />
+          <Stack.Screen name="sistema" />
         </Stack>
 
         {/* Se muestra encima mientras se valida la sesión guardada — evita
@@ -74,6 +76,7 @@ export default function RootLayout() {
           </View>
         )}
 
+        <BannerActualizacion />
         <Toast />
       </SafeAreaProvider>
     </GestureHandlerRootView>

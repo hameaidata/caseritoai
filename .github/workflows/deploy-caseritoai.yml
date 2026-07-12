@@ -43,7 +43,10 @@ jobs:
           ECR_REGISTRY: ${{ steps.ecr-login.outputs.registry }}
         run: |
           IMAGE_URI="$ECR_REGISTRY/$ECR_REPOSITORY:${{ github.sha }}"
-          docker build -f Dockerfile.lambda -t "$IMAGE_URI" -t "$ECR_REGISTRY/$ECR_REPOSITORY:latest" .
+          # --provenance=false --sbom=false: sin esto, buildx genera un
+          # manifiesto formato OCI con metadata de procedencia/SBOM que
+          # Lambda rechaza ("image manifest ... not supported").
+          docker build --provenance=false --sbom=false -f Dockerfile.lambda -t "$IMAGE_URI" -t "$ECR_REGISTRY/$ECR_REPOSITORY:latest" .
           docker push "$IMAGE_URI"
           docker push "$ECR_REGISTRY/$ECR_REPOSITORY:latest"
           echo "image_uri=$IMAGE_URI" >> "$GITHUB_OUTPUT"

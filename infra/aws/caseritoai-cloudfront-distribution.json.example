@@ -1,0 +1,50 @@
+{
+  "CallerReference": "caseritoai-api-custom-domain-REEMPLAZAR_CON_FECHA_UNICA",
+  "Comment": "caseritoai.hameraidata.com -> Lambda Function URL (caseritoai-api)",
+  "Enabled": true,
+  "Origins": {
+    "Quantity": 1,
+    "Items": [
+      {
+        "Id": "caseritoai-lambda-origin",
+        "DomainName": "REEMPLAZAR_CON_DOMINIO_DE_FUNCTION_URL_SIN_https_NI_SLASH_FINAL",
+        "CustomOriginConfig": {
+          "HTTPPort": 80,
+          "HTTPSPort": 443,
+          "OriginProtocolPolicy": "https-only",
+          "OriginSslProtocols": {
+            "Quantity": 1,
+            "Items": ["TLSv1.2"]
+          },
+          "OriginReadTimeout": 30,
+          "OriginKeepaliveTimeout": 5
+        }
+      }
+    ]
+  },
+  "DefaultCacheBehavior": {
+    "TargetOriginId": "caseritoai-lambda-origin",
+    "ViewerProtocolPolicy": "redirect-to-https",
+    "AllowedMethods": {
+      "Quantity": 7,
+      "Items": ["GET", "HEAD", "OPTIONS", "PUT", "PATCH", "POST", "DELETE"],
+      "CachedMethods": {
+        "Quantity": 2,
+        "Items": ["GET", "HEAD"]
+      }
+    },
+    "CachePolicyId": "4135ea2d-6df8-44a3-9df3-4b5a84be39ad",
+    "OriginRequestPolicyId": "b689b0a8-53d0-40ab-baf2-68738e2966ac",
+    "Compress": true
+  },
+  "Aliases": {
+    "Quantity": 1,
+    "Items": ["caseritoai.hameraidata.com"]
+  },
+  "ViewerCertificate": {
+    "ACMCertificateArn": "REEMPLAZAR_CON_ARN_DEL_CERTIFICADO_ACM",
+    "SSLSupportMethod": "sni-only",
+    "MinimumProtocolVersion": "TLSv1.2_2021"
+  },
+  "PriceClass": "PriceClass_100"
+}

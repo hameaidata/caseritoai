@@ -1,0 +1,81 @@
+name: CaseritoAI Frontend — build nativo y submit a Play Store
+
+# Solo main dispara esto, y solo cuando cambia algo que EAS Update (OTA)
+# no puede cubrir: versión/versionCode, permisos, plugins nativos o
+# dependencias (que podrían traer código nativo nuevo). Para cambios de
+# solo JS/estilos/textos, ver deploy-frontend-ota.yml — no hace falta un
+# build nuevo para eso.
+#
+# Sube automáticamente al track "Internal testing" de Google Play
+# (configurado en frontend/eas.json, submit.production.android.track) —
+# la promoción de Internal testing a producción se hace a mano desde la
+# consola de Play, nunca automática.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "frontend/app.json"
+      - "frontend/eas.json"
+      - "frontend/package.json"
+      - "frontend/package-lock.json"
+      - "frontend/android/**"
+      - ".github/workflows/deploy-frontend-build.yml"
+  workflow_dispatch: {}
+
+jobs:
+  quality-gate:
+    # Nada nativo se sube a Play Store si el código no compila de tipos.
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Instalar dependencias
+        working-directory: frontend
+        run: npm ci
+
+      - name: Chequeo de tipos (TypeScript)
+        working-directory: frontend
+        run: npx tsc --noEmit
+
+  build-and-submit:
+    needs: quality-gate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Setup EAS
+        uses: expo/expo-github-action@v8
+        with:
+          eas-version: latest
+          token: ${{ secrets.EXPO_TOKEN }}
+
+      - name: Instalar dependencias
+        working-directory: frontend
+        run: npm ci
+
+      - name: Escribir credencial de Google Play (temporal, solo para este job)
+        working-directory: frontend
+        run: echo '${{ secrets.GOOGLE_SERVICE_ACCOUNT_KEY }}' > google-service-account.json
+
+      - name: Build (.aab) + submit automático a Internal testing
+        working-directory: frontend
+        run: eas build --platform android --profile production --non-interactive --auto-submit
+
+      - name: Limpiar credencial del runner
+        if: always()
+        working-directory: frontend
+        run: rm -f google-service-account.json

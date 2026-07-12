@@ -203,6 +203,7 @@ async def login(data: LoginRequest, request: Request, db: AsyncSession = Depends
         usuario_id=usuario.id,
         nombre_negocio=negocio.nombre,
         es_admin=usuario.es_admin,
+        es_superadmin=usuario.es_superadmin,
     )
 
 
@@ -445,4 +446,5 @@ async def me(current_user: Usuario = Depends(get_current_usuario), db: AsyncSess
         email=current_user.email,
         nombre_negocio=negocio.nombre,
         es_admin=current_user.es_admin,
+        es_superadmin=current_user.es_superadmin,
     )
