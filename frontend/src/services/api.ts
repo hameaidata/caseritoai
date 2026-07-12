@@ -1,5 +1,6 @@
 import axios from 'axios';
 import * as SecureStore from 'expo-secure-store';
+import { errorLogger } from './errorLogger';
 
 // Usa la URL del túnel de Cloudflare (configurada en eas.json como EXPO_PUBLIC_API_URL)
 // En dev local también puede apuntar al túnel; así el APK funciona igual en ambos modos
@@ -28,6 +29,12 @@ api.interceptors.response.use(
   (res) => res,
   async (error) => {
     if (error.response?.status === 401) {
+      // Log ANTES de limpiar sesión — así queda en la pantalla de Soporte
+      // qué endpoint exacto devolvió 401 (útil para diagnosticar sin acceso
+      // a logs del servidor: ¿fue /auth/me al abrir la app? ¿un endpoint
+      // cualquiera con token vencido?). errorLogger no importa nada de acá,
+      // así que sí puede ir como import normal (sin ciclo).
+      errorLogger.log(error, `API/401:${error.config?.method?.toUpperCase()} ${error.config?.url}`);
       await SecureStore.deleteItemAsync('access_token');
       // Importante: borrar SecureStore NO alcanza. El estado en memoria de
       // useAuthStore (Zustand) no se entera solo de este cambio — sin esto,
@@ -186,17 +193,4 @@ export const inventarioApi = {
 // ── Ventas ────────────────────────────────────────────────────────────────────
 export const ventasApi = {
   listar: (clienteId?: string) =>
-    api.get('/ventas', { params: { cliente_id: clienteId } }),
-  crear: (data: {
-    tipo_pago: string;
-    metodo_pago?: string;
-    cliente_id?: string;
-    igv?: number;
-    notas?: string;
-    detalles: { producto_id?: string; descripcion: string; cantidad: number; precio_unitario: number; descuento?: number }[];
-  }) => api.post('/ventas', data),
-  obtener: (id: string) => api.get(`/ventas/${id}`),
-  anular: (id: string) => api.delete(`/ventas/${id}`),
-  interpretarVoz: (data: { texto?: string; audio_base64?: string }) =>
-    api.post('/ventas/voz/interpretar', data),
-};
+    api.get('/ventas', { params: { cliente_id: clienteId } })

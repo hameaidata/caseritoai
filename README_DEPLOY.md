@@ -833,10 +833,15 @@ cualquier fallo real al actualizarla sí te avisa.
 
 ### 14.6. Apuntar el frontend al WebSocket
 
+EAS no permite valores vacíos en `env` (`eas build` falla con "is not
+allowed to be empty" si lo dejas como `""`) — por eso `EXPO_PUBLIC_WS_URL`
+NO está en `eas.json` todavía. Agrégalo recién acá, con el valor real:
+
 ```powershell
-# En frontend/eas.json ya existe el placeholder EXPO_PUBLIC_WS_URL (vacío)
-# en build.preview.env y build.production.env — reemplaza el valor vacío
-# por $env:WS_URL (wss://...) en AMBOS.
+# En frontend/eas.json, dentro de build.preview.env Y build.production.env,
+# agrega la línea (junto a EXPO_PUBLIC_API_URL):
+#   "EXPO_PUBLIC_WS_URL": "wss://xxxxx.execute-api.us-east-1.amazonaws.com/production"
+# usando el valor real de $env:WS_URL del paso 14.3.
 ```
 
 Para la rama de OTA (`deploy-frontend-ota.yml`, que no lee `eas.json`):
@@ -872,9 +877,4 @@ Elimina en este orden — cada comando ya está arriba, en su sección
 correspondiente:
 
 14 (si la armaste: 14.3 → 14.4 → 14.2 → 14.1 — revierte primero lo que
-depende de lo demás) → 13 (si la armaste: borra el registro CNAME de tu
-DNS a mano, luego `13.2` → `13.1`) → 9 (borra los secrets manualmente
-desde GitHub, no hay CLI) → 8 → 5 → 6 → 4 → 3 → 1
-
-Neon y Upstash se cancelan aparte, desde sus propios paneles — no son
-recursos de AWS.
+de

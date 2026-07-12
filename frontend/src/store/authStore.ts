@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import * as SecureStore from 'expo-secure-store';
 import { authApi, negocioApi } from '../services/api';
 import { conectarRealtime, desconectarRealtime } from '../services/realtime';
+import { errorLogger } from '../services/errorLogger';
 
 export interface Personalizacion {
   color_primario: string | null;
@@ -125,6 +126,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         return;
       } catch (error: any) {
         if (error?.response?.status === 401) {
+          errorLogger.log(error, 'Auth/loadToken:401-token-invalido');
           await SecureStore.deleteItemAsync('access_token');
           set({ token: null, usuario: null, personalizacion: PERSONALIZACION_DEFAULT, loading: false });
           return;
@@ -135,6 +137,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
           // siendo válido hasta que el backend diga lo contrario — pero
           // soltamos el loading para no dejar al usuario atascado
           // mirando la pantalla de carga para siempre.
+          errorLogger.log(error, 'Auth/loadToken:reintentos-agotados');
           set({ token, loading: false });
         }
       }
@@ -165,6 +168,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       });
       conectarRealtime(access_token);
     } catch (e) {
+      errorLogger.log(e, 'Auth/login');
       set({ loading: false });
       throw e;
     }
@@ -193,6 +197,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       });
       conectarRealtime(access_token);
     } catch (e) {
+      errorLogger.log(e, 'Auth/register');
       set({ loading: false });
       throw e;
     }
@@ -206,13 +211,4 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     set({ token: null, usuario: null, personalizacion: PERSONALIZACION_DEFAULT });
   },
 
-  cerrarSesionLocal: () => {
-    desconectarRealtime();
-    set({ token: null, usuario: null, personalizacion: PERSONALIZACION_DEFAULT, loading: false });
-  },
-
-  recargarPersonalizacion: async () => {
-    const personalizacion = await _cargarPersonalizacion();
-    set({ personalizacion });
-  },
-}));
+  cerrarSesionLocal: 
