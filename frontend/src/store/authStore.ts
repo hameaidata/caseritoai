@@ -132,7 +132,26 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
   loadToken: async () => {
     set({ loadingInicial: true });
-    const token = await SecureStore.getItemAsync('access_token');
+
+    // CRITICO: esta lectura NO puede quedar sin proteger. En Android, el
+    // almacenamiento cifrado que usa SecureStore (Keystore) a veces lanza
+    // una excepcion al reabrir la app desde segundo plano (el sistema pudo
+    // haber invalidado la clave de cifrado mientras el proceso estaba
+    // pausado/matado). Sin este try/catch, esa excepcion se escapaba de
+    // loadToken() ANTES de llegar a poner loadingInicial en false - la app
+    // se quedaba en la pantalla de carga para siempre, sin ningun error
+    // visible en ningun lado (ni Soporte, ni el backend, porque ni
+    // siquiera llegaba a hacer una peticion). Esto explica el bug de
+    // "se queda cargando al reabrir la app tras solo minimizarla".
+    let token: string | null = null;
+    try {
+      token = await SecureStore.getItemAsync('access_token');
+    } catch (error: any) {
+      errorLogger.log(error, 'Auth/loadToken:SecureStore-fallo');
+      set({ token: null, usuario: null, personalizacion: PERSONALIZACION_DEFAULT, loadingInicial: false });
+      return;
+    }
+
     if (!token) {
       set({ token: null, usuario: null, personalizacion: PERSONALIZACION_DEFAULT, loadingInicial: false });
       return;

@@ -877,9 +877,4 @@ Elimina en este orden — cada comando ya está arriba, en su sección
 correspondiente:
 
 14 (si la armaste: 14.3 → 14.4 → 14.2 → 14.1 — revierte primero lo que
-depende de lo demás) → 13 (si la armaste: borra el registro CNAME de tu
-DNS a mano, luego `13.2` → `13.1`) → 9 (borra los secrets manualmente
-desde GitHub, no hay CLI) → 8 → 5 → 6 → 4 → 3 → 1
-
-Neon y Upstash se cancelan aparte, desde sus propios paneles — no son
-recursos de AWS.
+de
