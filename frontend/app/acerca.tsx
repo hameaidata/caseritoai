@@ -10,7 +10,7 @@ import { useAuthStore } from '../src/store/authStore';
 
 const VERSION = '1.0.0';
 const SOPORTE_WS = '51975682160';
-const EMAIL_SOPORTE = 'soporte@hameraidata.com';
+const EMAIL_SOPORTE = 'info@hameraidata.com';
 const SITIO_WEB = 'https://hameraidata.com/';
 const LINKEDIN = 'https://www.linkedin.com/company/hamer-ai-data';
 

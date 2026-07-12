@@ -16,6 +16,7 @@ from app.schemas.proveedor import (
 from app.api.v1.deps import get_current_usuario
 from app.middleware.suscripcion import verificar_limite_operacion, registrar_operacion
 from app.services.voz_service import procesar_voz
+from app.services.realtime_service import notificar_negocio
 
 router = APIRouter(prefix="/proveedores", tags=["Proveedores"])
 
@@ -82,6 +83,7 @@ async def crear_proveedor(
     db.add(proveedor)
     await db.commit()
     await db.refresh(proveedor)
+    await notificar_negocio(current_user.negocio_id, "proveedor_creado")
     return proveedor
 
 
@@ -359,6 +361,7 @@ async def registrar_movimiento(
     await db.commit()
     await db.refresh(movimiento)
     await registrar_operacion(current_user.negocio_id, db)
+    await notificar_negocio(current_user.negocio_id, "movimiento_proveedor_creado", {"proveedor_id": str(proveedor_id)})
 
     return _movimiento_to_response(movimiento, detalles_resp)
 

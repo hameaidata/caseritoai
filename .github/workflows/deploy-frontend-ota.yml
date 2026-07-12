@@ -68,7 +68,13 @@ jobs:
         # el fallback de frontend/src/services/api.ts (IP local del
         # desarrollador) se cuela en producción. Si cambias la URL de la
         # API, actualízala aquí Y en eas.json (build.production.env).
+        # EXPO_PUBLIC_WS_URL: vacío hasta terminar la infra de WebSocket
+        # (API Gateway WebSocket API — ver README_DEPLOY.md sección 14).
+        # Una vez creada, configúrala en GitHub → Settings → Secrets and
+        # variables → Actions → pestaña "Variables" → EXPO_PUBLIC_WS_URL,
+        # sin tocar este archivo.
         env:
           NODE_ENV: production
           EXPO_PUBLIC_API_URL: https://caseritoai.hameraidata.com
+          EXPO_PUBLIC_WS_URL: ${{ vars.EXPO_PUBLIC_WS_URL }}
         run: eas update --branch production --message "CI ${{ github.sha }}" --non-interactive

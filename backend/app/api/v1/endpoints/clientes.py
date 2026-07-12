@@ -18,6 +18,7 @@ from app.api.v1.deps import get_current_usuario
 from app.middleware.suscripcion import verificar_limite_operacion, registrar_operacion
 from app.services.voz_service import procesar_voz
 from app.services.reporte_service import generar_pdf_cliente
+from app.services.realtime_service import notificar_negocio
 
 router = APIRouter(prefix="/clientes", tags=["Clientes"])
 
@@ -58,6 +59,7 @@ async def crear_cliente(
     db.add(cliente)
     await db.commit()
     await db.refresh(cliente)
+    await notificar_negocio(current_user.negocio_id, "cliente_creado")
     return cliente
 
 
@@ -289,6 +291,8 @@ async def registrar_movimiento(
 
     # Registrar operación para control de límites
     await registrar_operacion(current_user.negocio_id, db)
+
+    await notificar_negocio(current_user.negocio_id, "movimiento_cliente_creado", {"cliente_id": str(cliente_id)})
 
     return movimiento
 

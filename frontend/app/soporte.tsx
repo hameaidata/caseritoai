@@ -40,7 +40,7 @@ export default function SoporteScreen() {
       Linking.openURL(url);
     } else {
       // Fallback: abrir email
-      const emailUrl = `mailto:soporte@hameraidata.com?subject=Soporte CaseritoAI&body=${encodeURIComponent(texto)}`;
+      const emailUrl = `mailto:info@hameraidata.com?subject=Soporte CaseritoAI&body=${encodeURIComponent(texto)}`;
       Linking.openURL(emailUrl);
     }
   };

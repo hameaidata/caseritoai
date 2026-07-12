@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import * as SecureStore from 'expo-secure-store';
 import { authApi, negocioApi } from '../services/api';
+import { conectarRealtime, desconectarRealtime } from '../services/realtime';
 
 export interface Personalizacion {
   color_primario: string | null;
@@ -32,6 +33,16 @@ interface AuthState {
   logout: () => Promise<void>;
   loadToken: () => Promise<void>;
   recargarPersonalizacion: () => Promise<void>;
+  // Limpia SOLO el estado en memoria (Zustand), sin llamar al backend ni
+  // tocar SecureStore — lo usa el interceptor de api.ts cuando cualquier
+  // request responde 401, para que la app se entere en el momento de que
+  // la sesión ya no es válida y navegue a login. Antes, el interceptor
+  // borraba el token de SecureStore pero el estado en memoria seguía
+  // creyendo que había sesión activa — la app quedaba "viva" pero rota
+  // (pantallas en blanco / errores repetidos) hasta que el usuario
+  // borraba caché o reinstalaba, que era la única forma de forzar una
+  // relectura de SecureStore (ya vacío) y recién ahí volver al login.
+  cerrarSesionLocal: () => void;
 }
 
 const PERSONALIZACION_DEFAULT: Personalizacion = {
@@ -110,6 +121,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       try {
         const { usuario, personalizacion } = await _intentarCargarSesion();
         set({ token, usuario, personalizacion, loading: false });
+        conectarRealtime(token);
         return;
       } catch (error: any) {
         if (error?.response?.status === 401) {
@@ -151,6 +163,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         personalizacion,
         loading: false,
       });
+      conectarRealtime(access_token);
     } catch (e) {
       set({ loading: false });
       throw e;
@@ -178,6 +191,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         personalizacion: PERSONALIZACION_DEFAULT,
         loading: false,
       });
+      conectarRealtime(access_token);
     } catch (e) {
       set({ loading: false });
       throw e;
@@ -188,7 +202,13 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     // Cierra la sesión en el servidor (invalida este token en la DB)
     try { await authApi.logout(); } catch { /* si falla, igual limpiamos localmente */ }
     await SecureStore.deleteItemAsync('access_token');
+    desconectarRealtime();
     set({ token: null, usuario: null, personalizacion: PERSONALIZACION_DEFAULT });
+  },
+
+  cerrarSesionLocal: () => {
+    desconectarRealtime();
+    set({ token: null, usuario: null, personalizacion: PERSONALIZACION_DEFAULT, loading: false });
   },
 
   recargarPersonalizacion: async () => {

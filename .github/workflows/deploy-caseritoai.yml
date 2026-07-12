@@ -94,3 +94,26 @@ jobs:
           aws lambda get-function-url-config \
             --function-name "$LAMBDA_FUNCTION" \
             --query 'FunctionUrl' --output text
+
+      # Misma imagen que caseritoai-api, comando distinto (ya configurado en
+      # la función vía --image-config al crearla, ver README_DEPLOY.md
+      # sección 14.2) — update-function-code no lo toca.
+      # continue-on-error: true a propósito — mientras no completes la
+      # sección 14 (WebSocket) esta función caseritoai-ws NO EXISTE, y sin
+      # esto el deploy de caseritoai-api (lo que sí importa hoy) quedaría
+      # en rojo por un paso de una función que a propósito no has creado
+      # todavía. Una vez que armes la sección 14, quita esta línea para que
+      # sí te avise si algo falla acá.
+      - name: Actualizar código de la función Lambda de WebSocket
+        continue-on-error: true
+        run: |
+          aws lambda update-function-code \
+            --function-name caseritoai-ws \
+            --image-uri "${{ steps.build.outputs.image_uri }}" \
+            --publish
+
+      - name: Esperar a que el update de WebSocket termine
+        continue-on-error: true
+        run: |
+          aws lambda wait function-updated \
+            --function-name caseritoai-ws

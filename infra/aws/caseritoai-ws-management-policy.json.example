@@ -1,0 +1,26 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "CaseritoAIWsConexionesQuery",
+      "Effect": "Allow",
+      "Action": "dynamodb:Query",
+      "Resource": [
+        "arn:aws:dynamodb:REEMPLAZAR_REGION:REEMPLAZAR_CUENTA:table/caseritoai-ws-connections",
+        "arn:aws:dynamodb:REEMPLAZAR_REGION:REEMPLAZAR_CUENTA:table/caseritoai-ws-connections/index/negocio_id-index"
+      ]
+    },
+    {
+      "Sid": "CaseritoAIWsConexionesLimpiezaGone",
+      "Effect": "Allow",
+      "Action": "dynamodb:DeleteItem",
+      "Resource": "arn:aws:dynamodb:REEMPLAZAR_REGION:REEMPLAZAR_CUENTA:table/caseritoai-ws-connections"
+    },
+    {
+      "Sid": "CaseritoAIWsManageConnections",
+      "Effect": "Allow",
+      "Action": "execute-api:ManageConnections",
+      "Resource": "arn:aws:execute-api:REEMPLAZAR_REGION:REEMPLAZAR_CUENTA:REEMPLAZAR_API_ID/*/POST/@connections/*"
+    }
+  ]
+}

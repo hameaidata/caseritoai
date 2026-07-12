@@ -29,7 +29,16 @@ api.interceptors.response.use(
   async (error) => {
     if (error.response?.status === 401) {
       await SecureStore.deleteItemAsync('access_token');
-      // El store de auth detectará token nulo y redirigirá al login
+      // Importante: borrar SecureStore NO alcanza. El estado en memoria de
+      // useAuthStore (Zustand) no se entera solo de este cambio — sin esto,
+      // la app seguía "pensando" que había sesión activa y se quedaba en
+      // pantallas rotas (datos que no cargan, errores repetidos) hasta que
+      // el usuario borraba caché/reinstalaba, forzando una relectura de
+      // SecureStore ya vacío. Import diferido (no al tope del archivo) para
+      // evitar el ciclo de imports: authStore.ts también importa este
+      // archivo (api.ts) para authApi/negocioApi.
+      const { useAuthStore } = require('../store/authStore');
+      useAuthStore.getState().cerrarSesionLocal();
     }
     return Promise.reject(error);
   }

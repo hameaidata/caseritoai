@@ -35,6 +35,19 @@ class Settings(BaseSettings):
     AWS_REGION: str = "us-east-1"
     AWS_S3_BUCKET: str = "caseritoai-reports"
 
+    # WebSocket (tiempo real) — ver app/websocket_handler.py y
+    # app/services/realtime_service.py. Tabla de conexiones activas en
+    # DynamoDB (no Postgres: son datos efímeros de alta escritura, no
+    # relacionales, y el Lambda de $connect/$disconnect no necesita cargar
+    # todo el pool de conexiones de Neon solo para esto).
+    AWS_DYNAMODB_TABLE_CONEXIONES: str = "caseritoai-ws-connections"
+    # Endpoint HTTPS de gestión de la API de WebSocket (para post_to_connection).
+    # Vacío por defecto: si no se configura, notificar_negocio() no hace nada
+    # en vez de fallar — así el resto de la app funciona igual aunque el
+    # WebSocket todavía no esté desplegado. Formato:
+    # https://{api-id}.execute-api.{region}.amazonaws.com/{stage}
+    WS_MANAGEMENT_ENDPOINT: str = ""
+
     # OpenAI
     OPENAI_API_KEY: str = ""
 

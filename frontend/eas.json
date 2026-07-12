@@ -11,7 +11,8 @@
         "buildType": "apk",
         "env": {
           "NODE_ENV": "production",
-          "EXPO_PUBLIC_API_URL": "https://caseritoai.hameraidata.com"
+          "EXPO_PUBLIC_API_URL": "https://caseritoai.hameraidata.com",
+          "EXPO_PUBLIC_WS_URL": ""
         }
       }
     },
@@ -22,7 +23,8 @@
       },
       "env": {
         "NODE_ENV": "production",
-        "EXPO_PUBLIC_API_URL": "https://caseritoai.hameraidata.com"
+        "EXPO_PUBLIC_API_URL": "https://caseritoai.hameraidata.com",
+        "EXPO_PUBLIC_WS_URL": ""
       }
     }
   },

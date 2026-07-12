@@ -13,6 +13,7 @@ from app.models.cliente import Cliente, MovimientoCliente, TipoMovimiento
 from app.schemas.venta import VentaCreate, VentaResponse, DetalleVentaResponse
 from app.api.v1.deps import get_current_usuario
 from app.middleware.suscripcion import verificar_limite_operacion, registrar_operacion
+from app.services.realtime_service import notificar_negocio
 
 router = APIRouter(prefix="/ventas", tags=["Ventas"])
 
@@ -229,6 +230,7 @@ async def crear_venta(
     await db.commit()
     await db.refresh(venta)
     await registrar_operacion(current_user.negocio_id, db)
+    await notificar_negocio(current_user.negocio_id, "venta_creada")
 
     # Armar respuesta
     det_result = await db.execute(select(DetalleVenta).where(DetalleVenta.venta_id == venta.id))

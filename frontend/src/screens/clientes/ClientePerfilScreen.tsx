@@ -15,6 +15,7 @@ import Toast from 'react-native-toast-message';
 import { clientesApi } from '../../services/api';
 import { errorLogger } from '../../services/errorLogger';
 import { useAuthStore } from '../../store/authStore';
+import { useRealtimeStore } from '../../store/realtimeStore';
 import { Card } from '../../components/common/Card';
 import { Colors, Typography, Spacing, Radius, moderateScale, Shadow } from '../../theme';
 
@@ -36,6 +37,17 @@ export default function ClientePerfilScreen() {
   const [guardando, setGuardando] = useState(false);
 
   useEffect(() => { cargar(); }, [id]);
+
+  // Tiempo real: si desde otro dispositivo se registra un movimiento de
+  // ESTE cliente (fiado/pago por voz u otro medio), el saldo y la lista de
+  // movimientos se refrescan solos, sin pull-to-refresh.
+  const ultimoEvento = useRealtimeStore((s) => s.ultimoEvento);
+  useEffect(() => {
+    if (!ultimoEvento) return;
+    if (ultimoEvento.tipo === 'movimiento_cliente_creado' && ultimoEvento.data?.cliente_id === id) {
+      cargar();
+    }
+  }, [ultimoEvento, id]);
 
   const cargar = async () => {
     try {

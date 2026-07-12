@@ -366,6 +366,9 @@ aws lambda update-function-code --function-name caseritoai-api --image-uri "$($e
 | GitHub Actions | por minuto de CI | Gratis (2,000 min/mes privado) | Igual |
 | CloudFront (dominio propio) | por GB transferido + solicitudes | $0 | 1TB/mes gratis los primeros 12 meses de la cuenta AWS, luego centavos por GB a este volumen de piloto |
 | ACM (certificado) | — | $0 | Siempre gratis con CloudFront |
+| DynamoDB (conexiones WS) | on-demand, por lectura/escritura | $0 | Incluido en el free tier permanente (25GB + 200M solicitudes/mes) a este volumen |
+| API Gateway WebSocket | por mensaje + minuto de conexión | $0 | Primeros 1M mensajes/mes gratis siempre; sin tráfico, $0 |
+| Lambda `caseritoai-ws` | por invocación (solo connect/disconnect) | $0 | Comparte el mismo free tier de 1M invocaciones/mes que `caseritoai-api` |
 
 El único costo real y constante es OpenAI (pago por uso de Whisper/GPT),
 independiente de esta infraestructura.
@@ -585,20 +588,293 @@ nuevo `EXPO_PUBLIC_API_URL` como actualización OTA (previa autorización en
 
 ---
 
+## 14. Tiempo real (WebSocket) — clientes, movimientos y ventas sin refresh manual
+
+Resuelve el pedido de que un fiado, un pago o una venta registrada en un
+dispositivo aparezca solo (sin pull-to-refresh) en cualquier otro
+dispositivo logueado al mismo negocio. Piezas nuevas, ya en el repo pero
+sin desplegar todavía:
+
+- `backend/app/websocket_handler.py` — handler de `$connect`/`$disconnect`
+  para una **segunda función Lambda** (`caseritoai-ws`), misma imagen de
+  Docker que `caseritoai-api`, solo cambia el comando configurado.
+- `backend/app/services/realtime_service.py` — lo llama la función Lambda
+  **principal** (`caseritoai-api`) cada vez que se crea un cliente,
+  proveedor, movimiento o venta; empuja el evento a todos los dispositivos
+  conectados de ese negocio.
+- Tabla DynamoDB `caseritoai-ws-connections` — conexiones activas
+  (`connection_id` → `negocio_id`), compartida por ambas funciones.
+- `frontend/src/services/realtime.ts` + `frontend/src/store/realtimeStore.ts`
+  — cliente WebSocket que se conecta al loguearse y reconecta solo si se
+  cae; las pantallas de clientes ya escuchan sus eventos.
+
+Si no completas esta sección, la app sigue funcionando exactamente igual
+que hoy (las pantallas cargan datos al abrirse, sin el empujón en tiempo
+real) — `notificar_negocio()` es un no-op mientras `WS_MANAGEMENT_ENDPOINT`
+esté vacío.
+
+### 14.1. Tabla DynamoDB de conexiones
+
+**Crear:**
+
+```powershell
+aws dynamodb create-table --table-name caseritoai-ws-connections `
+  --attribute-definitions AttributeName=connection_id,AttributeType=S AttributeName=negocio_id,AttributeType=S `
+  --key-schema AttributeName=connection_id,KeyType=HASH `
+  --global-secondary-indexes "IndexName=negocio_id-index,KeySchema=[{AttributeName=negocio_id,KeyType=HASH}],Projection={ProjectionType=ALL}" `
+  --billing-mode PAY_PER_REQUEST `
+  --tags Key=Project,Value=caseritoai
+
+aws dynamodb wait table-exists --table-name caseritoai-ws-connections
+```
+
+`PAY_PER_REQUEST` (on-demand): sin capacidad reservada que pagar en reposo
+— coherente con el resto de esta infraestructura (Lambda + Function URL),
+que también factura por uso real y no por capacidad encendida.
+
+**Eliminar:**
+
+```powershell
+aws dynamodb delete-table --table-name caseritoai-ws-connections
+```
+
+---
+
+### 14.2. Segunda función Lambda (`caseritoai-ws`), misma imagen
+
+Usa la MISMA imagen de `caseritoai-api` (la que ya construye
+`deploy-caseritoai.yml`) — solo se le indica un comando distinto para que
+ejecute `app.websocket_handler.handler` en vez del Mangum/FastAPI normal.
+No hace falta un Dockerfile ni un pipeline de build aparte.
+
+**Rol de ejecución** (reutiliza el mismo trust policy del paso 3 — el
+principal que asume el rol, `lambda.amazonaws.com`, es idéntico):
+
+```powershell
+aws iam create-role --role-name caseritoai-ws-lambda-execution-role --assume-role-policy-document file://infra/aws/caseritoai-lambda-trust-policy.json --tags Key=Project,Value=caseritoai
+
+aws iam attach-role-policy --role-name caseritoai-ws-lambda-execution-role --policy-arn arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+```
+
+Permiso extra para leer/escribir SOLO la tabla de conexiones (nada más de
+tu cuenta):
+
+```powershell
+Copy-Item infra/aws/caseritoai-ws-lambda-policy.json.example infra/aws/caseritoai-ws-lambda-policy.json
+```
+
+Edita `infra/aws/caseritoai-ws-lambda-policy.json` y reemplaza
+`REEMPLAZAR_REGION`/`REEMPLAZAR_CUENTA` con tu región (ej. `us-east-1`) y
+tu `Account` (el mismo que ya usas — sale de `aws sts get-caller-identity`).
+Este archivo queda en `.gitignore` (tiene tu Account ID).
+
+```powershell
+aws iam put-role-policy --role-name caseritoai-ws-lambda-execution-role --policy-name caseritoai-ws-conexiones-policy --policy-document file://infra/aws/caseritoai-ws-lambda-policy.json
+```
+
+**Crear la función**, con el comando (`--image-config`) apuntando al
+handler de WebSocket en vez del que usa `caseritoai-api` por defecto:
+
+```powershell
+aws lambda create-function --function-name caseritoai-ws --package-type Image `
+  --code ImageUri="$($env:AWS_ACCOUNT_ID).dkr.ecr.$($env:AWS_REGION).amazonaws.com/caseritoai-api:latest" `
+  --role "arn:aws:iam::$($env:AWS_ACCOUNT_ID):role/caseritoai-ws-lambda-execution-role" `
+  --image-config '{"Command":["app.websocket_handler.handler"]}' `
+  --timeout 10 --memory-size 256 --architectures x86_64 --tags Project=caseritoai
+
+aws lambda wait function-active --function-name caseritoai-ws
+```
+
+Memoria/timeout más chicos que `caseritoai-api` (10s/256MB en vez de
+30s/512MB): este handler solo escribe/borra una fila de DynamoDB, no
+interpreta audio ni llama a OpenAI.
+
+**Eliminar** (política, rol, y función — en ese orden):
+
+```powershell
+aws iam delete-role-policy --role-name caseritoai-ws-lambda-execution-role --policy-name caseritoai-ws-conexiones-policy
+aws iam detach-role-policy --role-name caseritoai-ws-lambda-execution-role --policy-arn arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+aws iam delete-role --role-name caseritoai-ws-lambda-execution-role
+aws lambda delete-function --function-name caseritoai-ws
+```
+
+---
+
+### 14.3. API Gateway WebSocket API
+
+```powershell
+$wsApi = aws apigatewayv2 create-api --name caseritoai-ws-api --protocol-type WEBSOCKET --route-selection-expression '$request.body.action' --tags Project=caseritoai | ConvertFrom-Json
+$env:WS_API_ID = $wsApi.ApiId
+echo $env:WS_API_ID
+```
+
+**Integración** hacia la función `caseritoai-ws` (una sola integración,
+las tres rutas la comparten):
+
+```powershell
+$integ = aws apigatewayv2 create-integration --api-id $env:WS_API_ID --integration-type AWS_PROXY --integration-uri "arn:aws:apigateway:$($env:AWS_REGION):lambda:path/2015-03-31/functions/arn:aws:lambda:$($env:AWS_REGION):$($env:AWS_ACCOUNT_ID):function:caseritoai-ws/invocations" --content-handling-strategy CONVERT_TO_TEXT | ConvertFrom-Json
+$env:WS_INTEGRATION_ID = $integ.IntegrationId
+```
+
+**Rutas** (`$connect`, `$disconnect`, `$default` — los tres nombres son
+literales especiales de API Gateway, no placeholders a reemplazar):
+
+```powershell
+aws apigatewayv2 create-route --api-id $env:WS_API_ID --route-key '$connect' --target "integrations/$env:WS_INTEGRATION_ID"
+aws apigatewayv2 create-route --api-id $env:WS_API_ID --route-key '$disconnect' --target "integrations/$env:WS_INTEGRATION_ID"
+aws apigatewayv2 create-route --api-id $env:WS_API_ID --route-key '$default' --target "integrations/$env:WS_INTEGRATION_ID"
+```
+
+**Permiso** para que API Gateway invoque la función `caseritoai-ws`:
+
+```powershell
+aws lambda add-permission --function-name caseritoai-ws --statement-id caseritoai-ws-apigateway-invoke --action lambda:InvokeFunction --principal apigateway.amazonaws.com --source-arn "arn:aws:execute-api:$($env:AWS_REGION):$($env:AWS_ACCOUNT_ID):$($env:WS_API_ID)/*"
+```
+
+**Deploy + stage** (`production`, con auto-deploy — así cambios futuros de
+rutas no requieren un `create-deployment` manual):
+
+```powershell
+aws apigatewayv2 create-stage --api-id $env:WS_API_ID --stage-name production --auto-deploy
+
+$env:WS_URL = "wss://$($env:WS_API_ID).execute-api.$($env:AWS_REGION).amazonaws.com/production"
+$env:WS_MANAGEMENT_ENDPOINT = "https://$($env:WS_API_ID).execute-api.$($env:AWS_REGION).amazonaws.com/production"
+echo "WS_URL (frontend): $env:WS_URL"
+echo "WS_MANAGEMENT_ENDPOINT (backend): $env:WS_MANAGEMENT_ENDPOINT"
+```
+
+Anota ambos valores — el primero (`wss://`) es lo que consume el
+frontend; el segundo (`https://`, mismo host, mismo path, protocolo
+distinto) es lo que necesita `boto3` en `realtime_service.py` para llamar
+`post_to_connection`.
+
+**Eliminar** (basta con borrar la API completa — arrastra rutas,
+integraciones y stage con ella):
+
+```powershell
+aws lambda remove-permission --function-name caseritoai-ws --statement-id caseritoai-ws-apigateway-invoke
+aws apigatewayv2 delete-api --api-id $env:WS_API_ID
+```
+
+---
+
+### 14.4. Conectar la función principal (`caseritoai-api`) al WebSocket
+
+El Lambda principal necesita permiso para consultar la tabla de conexiones
+y para empujar mensajes (`execute-api:ManageConnections`) — se agrega
+sobre el rol que ya existe (`caseritoai-lambda-execution-role`, paso 3),
+no uno nuevo:
+
+```powershell
+Copy-Item infra/aws/caseritoai-ws-management-policy.json.example infra/aws/caseritoai-ws-management-policy.json
+```
+
+Edita `infra/aws/caseritoai-ws-management-policy.json` y reemplaza
+`REEMPLAZAR_REGION`, `REEMPLAZAR_CUENTA` y `REEMPLAZAR_API_ID` (este
+último es `$env:WS_API_ID` del paso 14.3). Este archivo también queda en
+`.gitignore`.
+
+```powershell
+aws iam put-role-policy --role-name caseritoai-lambda-execution-role --policy-name caseritoai-ws-management-policy --policy-document file://infra/aws/caseritoai-ws-management-policy.json
+```
+
+**Variable de entorno** `WS_MANAGEMENT_ENDPOINT` en `caseritoai-api`
+(agrégala a `infra/aws/caseritoai-lambda-env.json` del paso 7, junto a las
+demás, y vuelve a correr el comando de ese paso — o directo así, sin
+tocar las otras variables):
+
+```powershell
+aws lambda update-function-configuration --function-name caseritoai-api --environment "Variables={WS_MANAGEMENT_ENDPOINT=$env:WS_MANAGEMENT_ENDPOINT}"
+```
+
+**Ojo:** `update-function-configuration --environment` REEMPLAZA todo el
+bloque de variables de entorno, no lo mezcla — si usas el comando de
+arriba tal cual, borrarías `DATABASE_URL`, `REDIS_URL`, etc. Lo seguro es
+editar `infra/aws/caseritoai-lambda-env.json` (agregar
+`"WS_MANAGEMENT_ENDPOINT": "..."` a las variables que ya tiene) y volver a
+correr el comando del paso 7 completo.
+
+**Eliminar** (quitar la policy del rol compartido; la variable de entorno
+no necesita "eliminarse" aparte, se limpia junto con el resto de
+variables si algún día desarmas la función completa en el paso 4):
+
+```powershell
+aws iam delete-role-policy --role-name caseritoai-lambda-execution-role --policy-name caseritoai-ws-management-policy
+```
+
+---
+
+### 14.5. CI/CD: que cada deploy también actualice `caseritoai-ws`
+
+`.github/workflows/deploy-caseritoai.yml` ya tiene estos dos steps al
+final del job (agregados de antemano, con `continue-on-error: true`
+mientras `caseritoai-ws` no existe — así el deploy de `caseritoai-api`
+sigue en verde aunque todavía no hayas armado esta sección):
+
+```yaml
+      - name: Actualizar código de la función Lambda de WebSocket
+        continue-on-error: true
+        run: |
+          aws lambda update-function-code \
+            --function-name caseritoai-ws \
+            --image-uri "${{ steps.build.outputs.image_uri }}" \
+            --publish
+
+      - name: Esperar a que el update de WebSocket termine
+        continue-on-error: true
+        run: |
+          aws lambda wait function-updated \
+            --function-name caseritoai-ws
+```
+
+Una vez que completes 14.1 a 14.4 (la función `caseritoai-ws` ya existe),
+quita las dos líneas `continue-on-error: true` de estos steps — así
+cualquier fallo real al actualizarla sí te avisa.
+
+### 14.6. Apuntar el frontend al WebSocket
+
+```powershell
+# En frontend/eas.json ya existe el placeholder EXPO_PUBLIC_WS_URL (vacío)
+# en build.preview.env y build.production.env — reemplaza el valor vacío
+# por $env:WS_URL (wss://...) en AMBOS.
+```
+
+Para la rama de OTA (`deploy-frontend-ota.yml`, que no lee `eas.json`):
+**GitHub → Settings → Secrets and variables → Actions → pestaña
+"Variables" → New repository variable** → `EXPO_PUBLIC_WS_URL` = tu
+`$env:WS_URL` (`wss://...`). El workflow ya está preparado para leerla
+(`${{ vars.EXPO_PUBLIC_WS_URL }}`) sin más cambios de código.
+
+**Prueba de punta a punta:**
+
+1. Genera un build nuevo (`eas build` con el `EXPO_PUBLIC_WS_URL` ya
+   puesto en `eas.json`) o publica un OTA (con la variable de GitHub ya
+   configurada).
+2. Loguéate en dos dispositivos (o un dispositivo + Postman/`wscat` contra
+   `$env:WS_URL?token=TU_JWT`) con el mismo negocio.
+3. Registra un fiado por voz en uno de los dos.
+4. El otro debe actualizar su lista de clientes o el saldo del cliente
+   afectado sin que el usuario haga pull-to-refresh.
+
+---
+
 ## Orden recomendado para levantar todo de cero
 
 1 → 2 → 3 → 4 → 5 → 7 → 8 → 9, luego push a `main`. La sección 13 (dominio
-propio) es independiente y opcional — hazla cuando quieras, una vez que la
-Function URL cruda ya responda bien.
+propio) y la 14 (tiempo real / WebSocket) son independientes y opcionales
+— hazlas cuando quieras, una vez que la Function URL cruda ya responda
+bien. Dentro de la 14, el orden interno es 14.1 → 14.2 → 14.3 → 14.4 →
+14.5 → 14.6.
 
 ## Orden recomendado para eliminar todo (inverso)
 
 Elimina en este orden — cada comando ya está arriba, en su sección
 correspondiente:
 
-13 (si la armaste: borra el registro CNAME de tu DNS a mano, luego
-`13.2` → `13.1`) → 9 (borra los secrets manualmente desde GitHub, no hay
-CLI) → 8 → 5 → 6 → 4 → 3 → 1
+14 (si la armaste: 14.3 → 14.4 → 14.2 → 14.1 — revierte primero lo que
+depende de lo demás) → 13 (si la armaste: borra el registro CNAME de tu
+DNS a mano, luego `13.2` → `13.1`) → 9 (borra los secrets manualmente
+desde GitHub, no hay CLI) → 8 → 5 → 6 → 4 → 3 → 1
 
 Neon y Upstash se cancelan aparte, desde sus propios paneles — no son
 recursos de AWS.

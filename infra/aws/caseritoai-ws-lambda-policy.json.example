@@ -1,0 +1,14 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "CaseritoAIWsConexionesReadWrite",
+      "Effect": "Allow",
+      "Action": [
+        "dynamodb:PutItem",
+        "dynamodb:DeleteItem"
+      ],
+      "Resource": "arn:aws:dynamodb:REEMPLAZAR_REGION:REEMPLAZAR_CUENTA:table/caseritoai-ws-connections"
+    }
+  ]
+}

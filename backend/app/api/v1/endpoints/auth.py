@@ -135,7 +135,12 @@ async def register(data: RegisterRequest, request: Request, db: AsyncSession = D
     )
     db.add(suscripcion)
 
-    token = create_access_token({"sub": str(usuario.id)})
+    # negocio_id va en el propio JWT (no solo sub=usuario_id) para que el
+    # Lambda de WebSocket ($connect) pueda decodificar a qué negocio
+    # pertenece la conexión sin tener que consultar la base de datos —
+    # ese Lambda se invoca en cada conexión/reconexión de cada
+    # dispositivo, así que evitar el roundtrip a Neon ahí importa.
+    token = create_access_token({"sub": str(usuario.id), "negocio_id": str(negocio.id)})
     await _registrar_sesion(db, usuario, token, config, request)
     await db.commit()
 
@@ -193,7 +198,7 @@ async def login(data: LoginRequest, request: Request, db: AsyncSession = Depends
             )
 
     config = await _get_config(db)
-    token = create_access_token({"sub": str(usuario.id)})
+    token = create_access_token({"sub": str(usuario.id), "negocio_id": str(negocio.id)})
     await _registrar_sesion(db, usuario, token, config, request)
     await db.commit()
 

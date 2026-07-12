@@ -9,6 +9,7 @@ import { Ionicons } from '@expo/vector-icons';
 import Toast from 'react-native-toast-message';
 
 import { clientesApi } from '../../services/api';
+import { useRealtimeStore } from '../../store/realtimeStore';
 import { SaldoBadge } from '../../components/common/SaldoBadge';
 import { Colors, Typography, Spacing, Radius, moderateScale, Shadow } from '../../theme';
 
@@ -81,6 +82,17 @@ export default function ClientesListScreen() {
     setRefreshing(true);
     cargar(search, soloFavoritos);
   }, [search, soloFavoritos]);
+
+  // Tiempo real: cuando otro dispositivo crea un cliente o registra un
+  // movimiento (fiado/pago), este dispositivo refresca la lista solo —
+  // sin que el usuario tenga que hacer pull-to-refresh manualmente.
+  const ultimoEvento = useRealtimeStore((s) => s.ultimoEvento);
+  useEffect(() => {
+    if (!ultimoEvento) return;
+    if (ultimoEvento.tipo === 'cliente_creado' || ultimoEvento.tipo === 'movimiento_cliente_creado') {
+      cargar(search, soloFavoritos);
+    }
+  }, [ultimoEvento]);
 
   const irAPerfil = useCallback((id: string) => {
     router.push({ pathname: '/clientes/[id]', params: { id } });
