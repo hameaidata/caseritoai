@@ -66,16 +66,51 @@ export default function SuscripcionScreen() {
 
   const handlePagar = () => {
     if (!planSeleccionado) return;
+
+    // Mientras Culqi no tenga claves reales configuradas (afiliación
+    // pendiente — ver README), no se intenta cobrar: se manda una
+    // solicitud por correo al desarrollador para activar el plan
+    // manualmente, en vez de mostrar un checkout que no puede funcionar.
     if (!culqiPublicKey) {
-      Toast.show({ type: 'error', text1: 'Los pagos no están disponibles en este momento', text2: 'Contáctanos por WhatsApp' });
+      handleSolicitarContacto();
       return;
     }
+
     Alert.alert(
       'Activar plan',
       `¿Activar ${planSeleccionado.nombre} por S/${planSeleccionado.precio_soles.toFixed(2)}/mes para ${planSeleccionado.dispositivos} dispositivo(s)?\n\nEn el siguiente paso ingresas los datos de tu tarjeta directamente en el formulario seguro de Culqi.`,
       [
         { text: 'Cancelar', style: 'cancel' },
         { text: 'Continuar', onPress: () => setCheckoutVisible(true) },
+      ]
+    );
+  };
+
+  const handleSolicitarContacto = () => {
+    if (!planSeleccionado) return;
+    Alert.alert(
+      'Solicitar activación',
+      `Le avisaremos al equipo de CaseritoAI que quieres activar ${planSeleccionado.nombre} (${planSeleccionado.dispositivos} dispositivo(s), S/${planSeleccionado.precio_soles.toFixed(2)}/mes). Te contactaremos para coordinar el pago.`,
+      [
+        { text: 'Cancelar', style: 'cancel' },
+        {
+          text: 'Enviar solicitud',
+          onPress: async () => {
+            setPagando(true);
+            try {
+              const res = await suscripcionApi.solicitarContacto(planSeleccionado.dispositivos);
+              Toast.show({ type: 'success', text1: 'Solicitud enviada', text2: res.data.mensaje });
+            } catch (e: any) {
+              Toast.show({
+                type: 'error',
+                text1: 'No se pudo enviar la solicitud',
+                text2: e.response?.data?.detail || 'Intenta de nuevo en unos minutos',
+              });
+            } finally {
+              setPagando(false);
+            }
+          },
+        },
       ]
     );
   };
@@ -239,7 +274,11 @@ export default function SuscripcionScreen() {
             </View>
 
             <Button
-              title={planSeleccionado ? `Activar ${planSeleccionado.nombre} — S/${planSeleccionado.precio_soles.toFixed(2)}/mes` : 'Selecciona un plan'}
+              title={
+                !planSeleccionado ? 'Selecciona un plan' :
+                !culqiPublicKey ? `Solicitar ${planSeleccionado.nombre} por correo` :
+                `Activar ${planSeleccionado.nombre} — S/${planSeleccionado.precio_soles.toFixed(2)}/mes`
+              }
               onPress={handlePagar}
               loading={pagando}
               fullWidth
@@ -247,6 +286,11 @@ export default function SuscripcionScreen() {
               disabled={!planSeleccionado}
             />
 
+            {!culqiPublicKey && planSeleccionado && (
+              <Text style={styles.cancelText}>
+                Los pagos en línea aún no están habilitados — te contactaremos por correo para coordinar la activación.
+              </Text>
+            )}
             <Text style={styles.cancelText}>Sin permanencia · Cancela cuando quieras</Text>
           </Card>
         )}

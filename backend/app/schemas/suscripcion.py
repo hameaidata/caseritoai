@@ -49,6 +49,14 @@ class PagarSuscripcionRequest(BaseModel):
     num_dispositivos: int = 1  # 1, 3, 5 o 10
 
 
+class SolicitarSuscripcionRequest(BaseModel):
+    # Mientras Culqi esta pausado (ver README_DEPLOY.md / feedback del
+    # desarrollador), el "pago" se reemplaza por un correo directo - este
+    # payload solo dice que plan le interesa, para que el desarrollador
+    # pueda armar el cobro/afiliacion manual y responder ya con esa info.
+    dispositivos: int = 1
+
+
 class ConfigurarTrialRequest(BaseModel):
     """Solo admin del sistema puede cambiar esto"""
     trial_dias: int

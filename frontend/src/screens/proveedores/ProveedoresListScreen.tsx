@@ -10,6 +10,7 @@ import Toast from 'react-native-toast-message';
 
 import { proveedoresApi } from '../../services/api';
 import { SaldoBadge } from '../../components/common/SaldoBadge';
+import { useRealtimeStore } from '../../store/realtimeStore';
 import { Colors, Typography, Spacing, Radius, moderateScale, Shadow } from '../../theme';
 
 // Definido fuera del componente para evitar recreación en cada render
@@ -53,6 +54,16 @@ export default function ProveedoresListScreen() {
     const t = setTimeout(() => cargar(search), 400);
     return () => clearTimeout(t);
   }, [search]);
+
+  // Tiempo real: si otro dispositivo crea un proveedor o registra una
+  // compra/pago, esta lista (saldos incluidos) se refresca sola.
+  const ultimoEvento = useRealtimeStore((s) => s.ultimoEvento);
+  useEffect(() => {
+    if (!ultimoEvento) return;
+    if (ultimoEvento.tipo === 'proveedor_creado' || ultimoEvento.tipo === 'movimiento_proveedor_creado') {
+      cargar(search);
+    }
+  }, [ultimoEvento]);
 
   const irAPerfil = useCallback((id: string) => {
     router.push({ pathname: '/proveedores/[id]', params: { id } });

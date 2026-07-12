@@ -19,10 +19,17 @@ from app.schemas.suscripcion import (
     SuscripcionResponse, LimiteOperacionResponse,
     PagarSuscripcionRequest, AdminStatsResponse,
     PlanesResponse, PlanDispositivosInfo,
+    SolicitarSuscripcionRequest,
 )
 from app.models.configuracion import ConfiguracionSistema, ConfiguracionNegocio
+from app.models.negocio import Negocio
 from app.api.v1.deps import get_current_usuario
 from app.core.config import settings
+from app.services.email_service import enviar_email
+
+# Correo del desarrollador — unico destino de "solicitar-contacto" mientras
+# Culqi este pausado. Mismo correo que aparece en soporte/acerca de la app.
+_EMAIL_DESARROLLADOR = "info@hameraidata.com"
 
 logger = logging.getLogger(__name__)
 
@@ -87,6 +94,70 @@ async def obtener_planes(db: AsyncSession = Depends(get_db)):
         ],
         culqi_public_key=public_key,
     )
+
+
+@router.post("/solicitar-contacto", status_code=200)
+async def solicitar_contacto_suscripcion(
+    data: SolicitarSuscripcionRequest,
+    current_user: Usuario = Depends(get_current_usuario),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Reemplaza el pago con Culqi mientras la afiliacion este pausada (falta
+    regularizar Libro de Reclamaciones / T&C publicos — ver feedback del
+    desarrollador). En vez de cobrar, le manda un correo directo al
+    desarrollador con los datos del negocio y el plan de interes, para
+    coordinar el alta manualmente.
+    """
+    r = await db.execute(select(Negocio).where(Negocio.id == current_user.negocio_id))
+    negocio = r.scalar_one_or_none()
+    nombre_negocio = negocio.nombre if negocio else "(negocio no encontrado)"
+    celular_negocio = negocio.celular if negocio else "-"
+
+    r2 = await db.execute(select(ConfiguracionSistema).where(ConfiguracionSistema.id == 1))
+    cfg = r2.scalar_one_or_none()
+    precios = {
+        1:  cfg.plan_1_dispositivo_cents  if cfg else 3990,
+        3:  cfg.plan_3_dispositivos_cents if cfg else 9990,
+        5:  cfg.plan_5_dispositivos_cents if cfg else 15990,
+        10: cfg.plan_10_dispositivos_cents if cfg else 28990,
+    }
+    precio_soles = precios.get(data.dispositivos, precios[1]) / 100
+
+    texto = f"""Nueva solicitud de suscripcion — CaseritoAI
+
+Negocio: {nombre_negocio}
+Celular del negocio: {celular_negocio}
+Usuario: {current_user.nombre} <{current_user.email}>
+Plan de interes: {data.dispositivos} dispositivo(s) — S/{precio_soles:.2f}/mes
+
+Culqi esta pausado — coordinar el alta manualmente con este negocio.
+"""
+    html = f"""
+    <p style="margin:0 0 16px;color:#475569;font-size:15px;line-height:1.6;">Nueva solicitud de suscripción.</p>
+    <table style="width:100%;border-collapse:collapse;font-size:14px;color:#0F172A;">
+      <tr><td style="padding:6px 0;color:#64748B;">Negocio</td><td style="padding:6px 0;font-weight:600;">{nombre_negocio}</td></tr>
+      <tr><td style="padding:6px 0;color:#64748B;">Celular</td><td style="padding:6px 0;">{celular_negocio}</td></tr>
+      <tr><td style="padding:6px 0;color:#64748B;">Usuario</td><td style="padding:6px 0;">{current_user.nombre} ({current_user.email})</td></tr>
+      <tr><td style="padding:6px 0;color:#64748B;">Plan</td><td style="padding:6px 0;font-weight:600;">{data.dispositivos} dispositivo(s) — S/{precio_soles:.2f}/mes</td></tr>
+    </table>
+    """
+    from app.services.email_service import _envoltorio_html
+    try:
+        await enviar_email(
+            _EMAIL_DESARROLLADOR,
+            f"Suscripción — {nombre_negocio}",
+            _envoltorio_html("Nueva solicitud de suscripción", html),
+            texto,
+        )
+    except Exception:
+        logger.exception("Error enviando correo de solicitud de suscripcion")
+        # No revienta la request por un fallo de correo — igual queda
+        # registrado en logs y el usuario recibe el mismo mensaje (no hay
+        # forma de distinguir "no llegó" de "llegó pero lento" desde acá,
+        # y de cualquier forma el negocio no queda bloqueado por esto).
+
+    return {"mensaje": "Hemos recibido tu solicitud. Te contactaremos pronto para activar tu plan."}
 
 
 @router.get("/estado", response_model=SuscripcionResponse)

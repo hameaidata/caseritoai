@@ -1,4 +1,5 @@
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File
+from fastapi.responses import Response
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from typing import Optional
@@ -14,6 +15,10 @@ from app.schemas.inventario import (
     AjusteStockRequest, KardexResponse, AlertaResponse,
 )
 from app.api.v1.deps import get_current_usuario
+from app.services.inventario_excel_service import (
+    generar_plantilla_excel, importar_productos_excel,
+)
+from app.services.realtime_service import notificar_negocio
 
 router = APIRouter(prefix="/inventario", tags=["Inventario"])
 
@@ -162,6 +167,49 @@ async def crear_producto(
     return _producto_to_response(producto)
 
 
+@router.get("/productos/plantilla-excel")
+async def descargar_plantilla_productos(
+    current_user: Usuario = Depends(get_current_usuario),
+):
+    """
+    Plantilla .xlsx con TODOS los campos de un producto (los necesarios para
+    poder venderlo, no solo los básicos) — código/SKU queda opcional a
+    propósito, porque muchos productos (a granel, fruta suelta) no tienen
+    código de barras pero sí el resto de los datos.
+    """
+    contenido = generar_plantilla_excel()
+    return Response(
+        content=contenido,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": "attachment; filename=plantilla_productos_caseritoai.xlsx"},
+    )
+
+
+@router.post("/productos/importar-excel")
+async def importar_productos_excel_endpoint(
+    archivo: UploadFile = File(...),
+    current_user: Usuario = Depends(get_current_usuario),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Carga masiva desde el Excel de la plantilla. Resiliente a propósito:
+    una fila con error (dato faltante o inválido) NO detiene el resto — se
+    reporta en "errores" con el número de fila, y las filas válidas igual
+    se crean. Así el negocio no tiene que corregir y resubir todo el
+    archivo por un solo error de tipeo en una fila.
+    """
+    if not archivo.filename or not archivo.filename.lower().endswith((".xlsx", ".xlsm")):
+        raise HTTPException(400, "Sube un archivo .xlsx (usa la plantilla descargada desde la app)")
+
+    contenido = await archivo.read()
+    resultado = await importar_productos_excel(
+        contenido, current_user.negocio_id, current_user.id, db
+    )
+    if resultado["creados"] > 0:
+        await notificar_negocio(current_user.negocio_id, "productos_importados")
+    return resultado
+
+
 @router.get("/productos/{producto_id}", response_model=ProductoResponse)
 async def obtener_producto(
     producto_id: UUID,
@@ -246,66 +294,4 @@ async def ajustar_stock(
 
     tipo = TipoKardex.AJUSTE_POSITIVO if data.cantidad > 0 else TipoKardex.AJUSTE_NEGATIVO
 
-    kardex = MovimientoKardex(
-        negocio_id=current_user.negocio_id,
-        producto_id=p.id,
-        usuario_id=current_user.id,
-        tipo=tipo,
-        cantidad=abs(data.cantidad),
-        costo_unitario=float(p.costo_promedio),
-        saldo_resultante=nuevo_stock,
-        descripcion=data.descripcion or "Ajuste manual",
-        referencia_tipo="AJUSTE",
-    )
-    db.add(kardex)
-    p.stock_actual = nuevo_stock
-    await db.commit()
-    await db.refresh(p)
-    return _producto_to_response(p)
-
-
-@router.get("/productos/{producto_id}/kardex", response_model=list[KardexResponse])
-async def kardex_producto(
-    producto_id: UUID,
-    current_user: Usuario = Depends(get_current_usuario),
-    db: AsyncSession = Depends(get_db),
-):
-    result = await db.execute(
-        select(MovimientoKardex)
-        .where(
-            MovimientoKardex.producto_id == producto_id,
-            MovimientoKardex.negocio_id == current_user.negocio_id,
-        )
-        .order_by(MovimientoKardex.created_at.desc())
-        .limit(200)
-    )
-    return result.scalars().all()
-
-
-# ── Alertas ───────────────────────────────────────────────────────────────────
-
-@router.get("/alertas", response_model=AlertaResponse)
-async def alertas(
-    current_user: Usuario = Depends(get_current_usuario),
-    db: AsyncSession = Depends(get_db),
-):
-    result = await db.execute(
-        select(Producto).where(
-            Producto.negocio_id == current_user.negocio_id,
-            Producto.activo == True,
-        )
-    )
-    todos = result.scalars().all()
-    hoy = date.today()
-    bajo_stock = []
-    por_vencer = []
-    for p in todos:
-        r = _producto_to_response(p)
-        if r.alerta_stock:
-            bajo_stock.append(r)
-        if r.alerta_vencimiento:
-            por_vencer.append(r)
-    return AlertaResponse(
-        productos_bajo_stock=bajo_stock,
-        productos_por_vencer=por_vencer,
-    )
+    kardex = Mov

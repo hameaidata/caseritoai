@@ -12,6 +12,7 @@ import Toast from 'react-native-toast-message';
 
 import { proveedoresApi } from '../../../src/services/api';
 import { useAuthStore } from '../../../src/store/authStore';
+import { useRealtimeStore } from '../../../src/store/realtimeStore';
 import { Card } from '../../../src/components/common/Card';
 import { Colors, Typography, Spacing, Radius, moderateScale, Shadow } from '../../../src/theme';
 
@@ -34,6 +35,16 @@ export default function ProveedorPerfilScreen() {
   const [guardando, setGuardando] = useState(false);
 
   useEffect(() => { cargar(); }, [id]);
+
+  // Tiempo real: si desde otro celular registran una compra/pago de este
+  // mismo proveedor, el saldo y el historial se refrescan solos.
+  const ultimoEvento = useRealtimeStore((s) => s.ultimoEvento);
+  useEffect(() => {
+    if (!ultimoEvento) return;
+    if (ultimoEvento.tipo === 'movimiento_proveedor_creado' && ultimoEvento.data?.proveedor_id === id) {
+      cargar();
+    }
+  }, [ultimoEvento]);
 
   const cargar = async () => {
     try {

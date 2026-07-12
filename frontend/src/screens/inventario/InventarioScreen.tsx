@@ -1,15 +1,20 @@
 import React, { useState, useEffect, useCallback, memo } from 'react';
 import {
   View, Text, FlatList, StyleSheet, TouchableOpacity,
-  TextInput, RefreshControl, ActivityIndicator,
+  TextInput, RefreshControl, ActivityIndicator, Alert,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import Toast from 'react-native-toast-message';
+import * as FileSystem from 'expo-file-system';
+import * as Sharing from 'expo-sharing';
+import * as DocumentPicker from 'expo-document-picker';
 
 import { inventarioApi } from '../../services/api';
 import { useAuthStore } from '../../store/authStore';
+import { useRealtimeStore } from '../../store/realtimeStore';
+import { errorLogger } from '../../services/errorLogger';
 import { Colors, Typography, Spacing, Radius, moderateScale, Shadow } from '../../theme';
 
 interface Producto {
@@ -72,6 +77,7 @@ export default function InventarioScreen() {
   const [search, setSearch] = useState('');
   const [soloAlertas, setSoloAlertas] = useState(false);
   const [alertaCount, setAlertaCount] = useState(0);
+  const [procesandoExcel, setProcesandoExcel] = useState(false);
 
   const cargar = useCallback(async (q?: string, alertas?: boolean) => {
     try {
@@ -101,6 +107,92 @@ export default function InventarioScreen() {
     router.push({ pathname: '/inventario/[id]', params: { id } });
   }, [router]);
 
+  // Tiempo real: si otro dispositivo importa productos por Excel, esta
+  // lista se refresca sola.
+  const ultimoEvento = useRealtimeStore((s) => s.ultimoEvento);
+  useEffect(() => {
+    if (!ultimoEvento) return;
+    if (ultimoEvento.tipo === 'productos_importados') {
+      cargar(search, soloAlertas);
+    }
+  }, [ultimoEvento]);
+
+  const descargarPlantilla = async () => {
+    Toast.show({ type: 'info', text1: 'Generando plantilla...' });
+    try {
+      const res = await inventarioApi.descargarPlantillaExcel();
+      const reader = new FileReader();
+      reader.readAsDataURL(res.data);
+      reader.onloadend = async () => {
+        const base64 = (reader.result as string).split(',')[1];
+        const path = `${FileSystem.cacheDirectory}plantilla_productos_caseritoai.xlsx`;
+        await FileSystem.writeAsStringAsync(path, base64, { encoding: FileSystem.EncodingType.Base64 });
+        const puedeCompartir = await Sharing.isAvailableAsync();
+        if (puedeCompartir) {
+          await Sharing.shareAsync(path, {
+            mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+          });
+        } else {
+          Toast.show({ type: 'error', text1: 'Compartir no disponible en este dispositivo' });
+        }
+      };
+    } catch (e) {
+      errorLogger.log(e, 'Inventario/descargarPlantilla');
+      Toast.show({ type: 'error', text1: 'Error al generar la plantilla' });
+    }
+  };
+
+  const cargarExcel = async () => {
+    try {
+      const resultado = await DocumentPicker.getDocumentAsync({
+        // MIME real de .xlsx — algunos gestores de archivos de Android
+        // igual permiten elegir cualquier archivo, por eso también se
+        // valida la extensión del lado del backend.
+        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        copyToCacheDirectory: true,
+      });
+      if (resultado.canceled || !resultado.assets?.[0]) return;
+
+      const archivo = resultado.assets[0];
+      setProcesandoExcel(true);
+      Toast.show({ type: 'info', text1: 'Subiendo e importando productos...' });
+
+      const res = await inventarioApi.importarProductosExcel({
+        uri: archivo.uri,
+        name: archivo.name || 'productos.xlsx',
+        mimeType: archivo.mimeType,
+      });
+
+      const { creados, errores } = res.data as { creados: number; errores: string[] };
+      if (creados > 0) {
+        Toast.show({
+          type: errores.length > 0 ? 'info' : 'success',
+          text1: `${creados} producto${creados === 1 ? '' : 's'} importado${creados === 1 ? '' : 's'}`,
+          text2: errores.length > 0 ? `${errores.length} fila(s) con error` : undefined,
+        });
+      }
+      if (errores.length > 0) {
+        Alert.alert(
+          'Filas con error',
+          errores.slice(0, 15).join('\n') + (errores.length > 15 ? `\n... y ${errores.length - 15} más` : ''),
+        );
+      }
+      if (creados === 0 && errores.length === 0) {
+        Toast.show({ type: 'info', text1: 'El archivo no tenía filas para importar' });
+      }
+      cargar(search, soloAlertas);
+    } catch (e: any) {
+      errorLogger.log(e, 'Inventario/cargarExcel');
+      Toast.show({
+        type: 'error',
+        text1: 'Error al importar el Excel',
+        text2: e.response?.data?.detail || 'Revisa que sea un archivo .xlsx válido',
+      });
+    } finally {
+      setProcesandoExcel(false);
+    }
+  };
+
   const renderItem = useCallback(({ item }: { item: Producto }) => (
     <ProductoItem item={item} onPress={irAProducto} />
   ), [irAProducto]);
@@ -113,9 +205,29 @@ export default function InventarioScreen() {
           <Text style={styles.subtitle}>Stock · Productos · Kardex</Text>
         </View>
         {esAdmin && (
-          <TouchableOpacity style={styles.addBtn} onPress={() => router.push('/inventario/nuevo')}>
-            <Ionicons name="add" size={moderateScale(22)} color={Colors.white} />
-          </TouchableOpacity>
+          <View style={styles.headerBtns}>
+            <TouchableOpacity
+              style={styles.excelBtn}
+              onPress={descargarPlantilla}
+              disabled={procesandoExcel}
+            >
+              <Ionicons name="download-outline" size={moderateScale(20)} color={Colors.secondary} />
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.excelBtn}
+              onPress={cargarExcel}
+              disabled={procesandoExcel}
+            >
+              {procesandoExcel ? (
+                <ActivityIndicator size="small" color={Colors.secondary} />
+              ) : (
+                <Ionicons name="cloud-upload-outline" size={moderateScale(20)} color={Colors.secondary} />
+              )}
+            </TouchableOpacity>
+            <TouchableOpacity style={styles.addBtn} onPress={() => router.push('/inventario/nuevo')}>
+              <Ionicons name="add" size={moderateScale(22)} color={Colors.white} />
+            </TouchableOpacity>
+          </View>
         )}
       </View>
 
@@ -196,6 +308,8 @@ const styles = StyleSheet.create({
   title: { fontSize: Typography['2xl'], fontWeight: Typography.bold, color: Colors.textPrimary },
   subtitle: { fontSize: Typography.xs, color: Colors.secondary, fontWeight: Typography.medium },
   addBtn: { width: moderateScale(40), height: moderateScale(40), borderRadius: Radius.full, backgroundColor: Colors.secondary, alignItems: 'center', justifyContent: 'center' },
+  headerBtns: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm },
+  excelBtn: { width: moderateScale(40), height: moderateScale(40), borderRadius: Radius.full, backgroundColor: Colors.white, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: Colors.border },
   alertaBanner: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm, marginHorizontal: Spacing.base, marginBottom: Spacing.sm, backgroundColor: Colors.dangerLight, borderRadius: Radius.md, paddingHorizontal: Spacing.md, paddingVertical: Spacing.sm },
   alertaBannerText: { flex: 1, fontSize: Typography.xs, color: Colors.danger, fontWeight: Typography.medium },
   searchRow: { flexDirection: 'row', gap: Spacing.sm, paddingHorizontal: Spacing.base, marginBottom: Spacing.md },

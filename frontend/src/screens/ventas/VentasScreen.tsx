@@ -11,6 +11,7 @@ import { es } from 'date-fns/locale';
 import Toast from 'react-native-toast-message';
 
 import { ventasApi } from '../../services/api';
+import { useRealtimeStore } from '../../store/realtimeStore';
 import { Colors, Typography, Spacing, Radius, moderateScale, Shadow } from '../../theme';
 
 const METODO_ICON: Record<string, string> = {
@@ -88,6 +89,16 @@ export default function VentasScreen() {
   }, []);
 
   useEffect(() => { cargar(); }, []);
+
+  // Tiempo real: si otro dispositivo registra una venta, la lista y el
+  // total del día se refrescan solos.
+  const ultimoEvento = useRealtimeStore((s) => s.ultimoEvento);
+  useEffect(() => {
+    if (!ultimoEvento) return;
+    if (ultimoEvento.tipo === 'venta_creada') {
+      cargar();
+    }
+  }, [ultimoEvento]);
 
   const irAVenta = useCallback((id: string) => {
     router.push({ pathname: '/ventas/[id]', params: { id } });

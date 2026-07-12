@@ -74,6 +74,12 @@ async def generar_pdf_cliente(cliente_id: UUID, negocio_id: UUID, db: AsyncSessi
     st_titulo    = estilo("titulo",    fontName="Helvetica-Bold", fontSize=13, textColor=colors.HexColor(AZUL_MED), spaceAfter=4)
     st_normal    = estilo("normal",    fontName="Helvetica",      fontSize=9,  textColor=colors.HexColor(GRIS_TEXTO))
     st_bold      = estilo("bold",      fontName="Helvetica-Bold", fontSize=9,  textColor=colors.HexColor(AZUL_CORP))
+    # IMPORTANTE: cualquier texto de largo variable (nombre, descripción)
+    # que vaya dentro de una celda de Table DEBE ir envuelto en Paragraph.
+    # Un string plano en una celda de reportlab NO hace word-wrap — si no
+    # cabe en el ancho de columna, se sale y se superpone con la celda de
+    # al lado (esto era el bug de "las letras se superponen").
+    st_celda     = estilo("celda",     fontName="Helvetica",      fontSize=8,  textColor=colors.HexColor(GRIS_TEXTO), leading=10)
 
     elements = []
 
@@ -102,7 +108,7 @@ async def generar_pdf_cliente(cliente_id: UUID, negocio_id: UUID, db: AsyncSessi
     saldo = float(cliente.saldo)
     color_saldo = ROJO if saldo > 0 else VERDE
     info_data = [
-        ["Cliente:", cliente.nombre,      "Código:",  cliente.codigo],
+        ["Cliente:", Paragraph(cliente.nombre, st_celda),      "Código:",  cliente.codigo],
         ["Celular:", cliente.celular,      "Estado:",  cliente.estado.value],
         ["Saldo actual:",
          Paragraph(f'<font color="{color_saldo}"><b>S/{saldo:.2f}</b></font>', st_bold),
@@ -139,7 +145,7 @@ async def generar_pdf_cliente(cliente_id: UUID, negocio_id: UUID, db: AsyncSessi
             m.created_at.strftime("%d/%m/%Y"),
             m.created_at.strftime("%H:%M"),
             "FIADO" if es_fiado else "PAGO",
-            (m.descripcion or "—")[:35],
+            Paragraph((m.descripcion or "—")[:120], st_celda),
             monto_str,
             f"S/{float(m.saldo_resultante):.2f}",
         ])
@@ -336,6 +342,10 @@ def _pdf_ejecutivo(s: dict) -> bytes:
     st_normal    = st(fontName="Helvetica",      fontSize=9,  textColor=colors.HexColor(GRIS_TEXTO))
     st_kpi_val   = st(fontName="Helvetica-Bold", fontSize=18, textColor=colors.HexColor(AZUL_MED), alignment=TA_CENTER)
     st_kpi_lbl   = st(fontName="Helvetica",      fontSize=7,  textColor=colors.HexColor(GRIS_TEXTO), alignment=TA_CENTER)
+    # Ver nota en generar_pdf_cliente(): texto de largo variable en celdas de
+    # Table debe ir en Paragraph para que haga word-wrap en vez de
+    # superponerse con la celda vecina.
+    st_celda     = st(fontName="Helvetica",      fontSize=8,  textColor=colors.HexColor(GRIS_TEXTO), leading=10)
 
     C = colors.HexColor
     buffer = io.BytesIO()
@@ -405,7 +415,7 @@ def _pdf_ejecutivo(s: dict) -> bytes:
         for i, d in enumerate(s["top_deudores"], 1):
             deu_data.append([
                 str(i),
-                d.nombre,
+                Paragraph(d.nombre, st_celda),
                 d.celular or "—",
                 d.codigo,
                 f"S/{float(d.saldo):.2f}",
@@ -463,7 +473,7 @@ def _pdf_ejecutivo(s: dict) -> bytes:
         el.append(Spacer(1, 8))
         prov_data = [["Proveedor", "Saldo pendiente"]]
         for p in s["top_proveedores"]:
-            prov_data.append([p.nombre, f"S/{float(p.saldo):.2f}"])
+            prov_data.append([Paragraph(p.nombre, st_celda), f"S/{float(p.saldo):.2f}"])
         prov_table = Table(prov_data, colWidths=[12*cm, 4*cm])
         prov_table.setStyle(TableStyle([
             ("BACKGROUND", (0, 0), (-1, 0), C(AZUL_MED)),
@@ -500,12 +510,10 @@ def _excel_ejecutivo(s: dict) -> bytes:
     import openpyxl
     from openpyxl.styles import Font, PatternFill, Alignment, Border, Side, numbers
     from openpyxl.utils import get_column_letter
+    from openpyxl.worksheet.page import PageMargins
 
     wb = openpyxl.Workbook()
-
-    # ── Hoja 1: Resumen Ejecutivo ──────────────────────────────────────────────
-    ws = wb.active
-    ws.title = "Resumen Ejecutivo"
+    MONEDA = '"S/" #,##0.00'  # formato contable en soles, consistente en todo el libro
 
     def fill(hex_color):
         return PatternFill("solid", fgColor=hex_color.replace("#", ""))
@@ -514,11 +522,38 @@ def _excel_ejecutivo(s: dict) -> bytes:
         side = Side(style="thin", color="CBD5E1")
         return Border(left=side, right=side, top=side, bottom=side)
 
+    def border_gruesa_abajo():
+        # Linea gruesa bajo el bloque de encabezado — asi las hojas quedan
+        # con el mismo look que el separador del PDF (LINEBELOW), en vez de
+        # depender solo del relleno de color para marcar la seccion.
+        return Border(bottom=Side(style="medium", color="1E3A5F"))
+
     def hdr_font(size=11):
         return Font(bold=True, color="FFFFFF", size=size, name="Calibri")
 
     def body_font(bold=False, color="475569", size=10):
         return Font(bold=bold, color=color.replace("#", ""), size=size, name="Calibri")
+
+    def preparar_hoja(ws, tab_color):
+        # Ocultar la grilla por defecto de Excel: con los bordes propios que
+        # ya dibujamos en cada celda, la grilla gris de fondo solo le resta
+        # limpieza al look "de reporte" — asi se ve como una hoja de cálculo
+        # profesional en vez de una tabla cruda.
+        ws.sheet_view.showGridLines = False
+        ws.sheet_properties.tabColor = tab_color
+        # Configuracion de impresion: muchos negocios imprimen estos reportes
+        # para archivarlos o mostrarlos - sin esto salian cortados o en
+        # multiples hojas verticales sin necesidad.
+        ws.page_setup.orientation = "landscape"
+        ws.page_setup.fitToWidth = 1
+        ws.page_setup.fitToHeight = 0
+        ws.sheet_properties.pageSetUpPr.fitToPage = True
+        ws.page_margins = PageMargins(left=0.5, right=0.5, top=0.6, bottom=0.6)
+
+    # ── Hoja 1: Resumen Ejecutivo ──────────────────────────────────────────────
+    ws = wb.active
+    ws.title = "Resumen Ejecutivo"
+    preparar_hoja(ws, "1E3A5F")
 
     # Título
     ws.merge_cells("A1:F1")
@@ -536,6 +571,9 @@ def _excel_ejecutivo(s: dict) -> bytes:
     ws.merge_cells("A3:F3")
     ws["A3"] = f"Generado: {datetime.now().strftime('%d/%m/%Y %H:%M')}"
     ws["A3"].font = Font(size=9, color="94A3B8", name="Calibri")
+    ws["A3"].fill = fill("#F8FAFC")
+    for col in range(1, 7):
+        ws.cell(row=3, column=col).border = border_gruesa_abajo()
 
     ws.row_dimensions[4].height = 8
 
@@ -543,10 +581,10 @@ def _excel_ejecutivo(s: dict) -> bytes:
     kpis = [
         ("Clientes activos",        s["total_clientes"],        "1E3A5F", False),
         ("Clientes con deuda",      s["clientes_con_deuda"],    "DC2626", False),
-        ("Total por cobrar (S/)",   s["monto_pendiente"],       "DC2626", True),
-        ("Fiados del periodo (S/)", s["fiados_periodo"],        "2563EB", True),
-        ("Cobros del periodo (S/)", s["cobros_periodo"],        "059669", True),
-        ("Balance del periodo (S/)", s["balance_periodo"],      "059669" if s["balance_periodo"] >= 0 else "DC2626", True),
+        ("Total por cobrar",        s["monto_pendiente"],       "DC2626", True),
+        ("Fiados del periodo",      s["fiados_periodo"],        "2563EB", True),
+        ("Cobros del periodo",      s["cobros_periodo"],        "059669", True),
+        ("Balance del periodo",     s["balance_periodo"],       "059669" if s["balance_periodo"] >= 0 else "DC2626", True),
     ]
     ws["A5"] = "INDICADORES CLAVE DEL PERIODO"
     ws["A5"].font = Font(bold=True, size=11, color="FFFFFF", name="Calibri")
@@ -570,7 +608,7 @@ def _excel_ejecutivo(s: dict) -> bytes:
         val_cell.alignment = Alignment(horizontal="center", vertical="center")
         val_cell.border = border()
         if es_monto:
-            val_cell.number_format = '#,##0.00'
+            val_cell.number_format = MONEDA
         ws.row_dimensions[7].height = 28
 
     # Top deudores
@@ -582,7 +620,7 @@ def _excel_ejecutivo(s: dict) -> bytes:
     ws["A10"].alignment = Alignment(horizontal="center", vertical="center")
     ws.row_dimensions[10].height = 22
 
-    headers = ["#", "Nombre", "Celular", "Código", "Deuda (S/)"]
+    headers = ["#", "Nombre", "Celular", "Código", "Deuda"]
     for col, h in enumerate(headers, 1):
         cell = ws.cell(row=11, column=col, value=h)
         cell.font = Font(bold=True, size=9, color="FFFFFF", name="Calibri")
@@ -600,7 +638,18 @@ def _excel_ejecutivo(s: dict) -> bytes:
             cell.border = border()
             cell.alignment = Alignment(horizontal="right" if col in [1, 5] else "left")
             if col == 5:
-                cell.number_format = '#,##0.00'
+                cell.number_format = MONEDA
+
+    if not s["top_deudores"]:
+        ws.merge_cells("A12:E12")
+        ws["A12"] = "No hay clientes con deuda pendiente."
+        ws["A12"].font = Font(italic=True, size=9, color="94A3B8", name="Calibri")
+        ws["A12"].alignment = Alignment(horizontal="center", vertical="center")
+        ws.row_dimensions[12].height = 20
+
+    # Fija filas 1-11 (encabezado + títulos de la tabla) al desplazarse hacia
+    # abajo — util cuando hay varios deudores y el usuario baja en la hoja.
+    ws.freeze_panes = "A12"
 
     # Ajustar anchos
     ws.column_dimensions["A"].width = 5
@@ -612,30 +661,100 @@ def _excel_ejecutivo(s: dict) -> bytes:
 
     # ── Hoja 2: Proveedores ────────────────────────────────────────────────────
     ws2 = wb.create_sheet("Proveedores")
-    ws2["A1"] = "BALANCE DE PROVEEDORES"
-    ws2["A1"].font = Font(bold=True, size=14, color="1E3A5F", name="Calibri")
-    ws2["A1"].fill = fill("#F8FAFC")
-    ws2.merge_cells("A1:C1")
-    ws2.row_dimensions[1].height = 25
+    preparar_hoja(ws2, "2563EB")
 
-    prov_headers = ["Proveedor", "Deuda pendiente (S/)"]
+    ws2.merge_cells("A1:C1")
+    ws2["A1"] = s["nombre_negocio"].upper()
+    ws2["A1"].font = Font(bold=True, size=16, color="1E3A5F", name="Calibri")
+    ws2["A1"].fill = fill("#F8FAFC")
+    ws2["A1"].alignment = Alignment(horizontal="left", vertical="center")
+    ws2.row_dimensions[1].height = 30
+
+    ws2.merge_cells("A2:C2")
+    ws2["A2"] = f"BALANCE DE PROVEEDORES | {s['periodo_label']}"
+    ws2["A2"].font = Font(size=10, color="2563EB", name="Calibri")
+    ws2["A2"].fill = fill("#F8FAFC")
+
+    ws2.merge_cells("A3:C3")
+    ws2["A3"] = f"Generado: {datetime.now().strftime('%d/%m/%Y %H:%M')}"
+    ws2["A3"].font = Font(size=9, color="94A3B8", name="Calibri")
+    ws2["A3"].fill = fill("#F8FAFC")
+    for col in range(1, 4):
+        ws2.cell(row=3, column=col).border = border_gruesa_abajo()
+    ws2.row_dimensions[4].height = 8
+
+    # KPIs de proveedores (antes solo estaban en el PDF — ahora tambien en
+    # Excel, para que ambos formatos muestren la misma informacion completa)
+    prov_kpis = [
+        ("Proveedores activos",  s["total_proveedores"],  "1E3A5F", False),
+        ("Deuda a proveedores",  s["deuda_proveedores"],  "DC2626", True),
+        ("Compras del periodo",  s["compras_periodo"],    "2563EB", True),
+    ]
+    ws2["A5"] = "INDICADORES DE PROVEEDORES"
+    ws2["A5"].font = Font(bold=True, size=11, color="FFFFFF", name="Calibri")
+    ws2["A5"].fill = fill("#1E3A5F")
+    ws2.merge_cells("A5:C5")
+    ws2["A5"].alignment = Alignment(horizontal="center", vertical="center")
+    ws2.row_dimensions[5].height = 22
+
+    for col, (label, valor, color, es_monto) in enumerate(prov_kpis, 1):
+        col_letter = get_column_letter(col)
+        ws2[f"{col_letter}6"] = label
+        ws2[f"{col_letter}6"].font = Font(size=8, color="475569", name="Calibri")
+        ws2[f"{col_letter}6"].fill = fill("#F8FAFC")
+        ws2[f"{col_letter}6"].alignment = Alignment(horizontal="center", wrap_text=True)
+        ws2[f"{col_letter}6"].border = border()
+
+        val_cell = ws2[f"{col_letter}7"]
+        val_cell.value = round(valor, 2) if es_monto else valor
+        val_cell.font = Font(bold=True, size=14, color=color, name="Calibri")
+        val_cell.fill = fill("#FFFFFF")
+        val_cell.alignment = Alignment(horizontal="center", vertical="center")
+        val_cell.border = border()
+        if es_monto:
+            val_cell.number_format = MONEDA
+        ws2.row_dimensions[7].height = 28
+
+    ws2.row_dimensions[9].height = 8
+    ws2["A10"] = "TOP PROVEEDORES CON MAYOR DEUDA"
+    ws2["A10"].font = Font(bold=True, size=11, color="FFFFFF", name="Calibri")
+    ws2["A10"].fill = fill("#1E3A5F")
+    ws2.merge_cells("A10:C10")
+    ws2["A10"].alignment = Alignment(horizontal="center", vertical="center")
+    ws2.row_dimensions[10].height = 22
+
+    prov_headers = ["#", "Proveedor", "Deuda pendiente"]
     for col, h in enumerate(prov_headers, 1):
-        cell = ws2.cell(row=3, column=col, value=h)
-        cell.font = Font(bold=True, color="FFFFFF", name="Calibri")
+        cell = ws2.cell(row=11, column=col, value=h)
+        cell.font = Font(bold=True, size=9, color="FFFFFF", name="Calibri")
         cell.fill = fill("#2563EB")
         cell.border = border()
         cell.alignment = Alignment(horizontal="center")
 
     for i, p in enumerate(s["top_proveedores"], 1):
-        row = 3 + i
-        ws2.cell(row=row, column=1, value=p.nombre).border = border()
-        saldo_cell = ws2.cell(row=row, column=2, value=round(float(p.saldo), 2))
-        saldo_cell.font = Font(bold=True, color="DC2626", name="Calibri")
-        saldo_cell.number_format = '#,##0.00'
-        saldo_cell.border = border()
+        row = 11 + i
+        data = [i, p.nombre, round(float(p.saldo), 2)]
+        for col, val in enumerate(data, 1):
+            cell = ws2.cell(row=row, column=col, value=val)
+            cell.font = Font(size=9, name="Calibri", bold=(col == 3), color="DC2626" if col == 3 else "374151")
+            cell.fill = fill("#F8FAFC" if i % 2 == 0 else "#FFFFFF")
+            cell.border = border()
+            cell.alignment = Alignment(horizontal="right" if col in [1, 3] else "left")
+            if col == 3:
+                cell.number_format = MONEDA
 
-    ws2.column_dimensions["A"].width = 35
-    ws2.column_dimensions["B"].width = 22
+    if not s["top_proveedores"]:
+        ws2.merge_cells("A12:C12")
+        ws2["A12"] = "No hay proveedores con deuda pendiente."
+        ws2["A12"].font = Font(italic=True, size=9, color="94A3B8", name="Calibri")
+        ws2["A12"].alignment = Alignment(horizontal="center", vertical="center")
+        ws2.row_dimensions[12].height = 20
+
+    ws2.freeze_panes = "A12"
+
+    ws2.column_dimensions["A"].width = 5
+    ws2.column_dimensions["B"].width = 35
+    ws2.column_dimensions["C"].width = 20
 
     buffer = io.BytesIO()
     wb.save(buffer)

@@ -75,6 +75,10 @@ export const suscripcionApi = {
   planes: () => api.get('/suscripcion/planes'),
   pagar: (culqi_token: string, num_dispositivos: number) =>
     api.post('/suscripcion/pagar', { culqi_token, num_dispositivos }),
+  // Mientras Culqi este pausado (sin afiliacion aun), esto reemplaza el pago:
+  // envia un correo al desarrollador con el plan de interes del negocio.
+  solicitarContacto: (dispositivos: number) =>
+    api.post('/suscripcion/solicitar-contacto', { dispositivos }),
   cancelar: () => api.post('/suscripcion/cancelar'),
   adminStats: () => api.get('/suscripcion/admin/stats'),
 };
@@ -185,6 +189,25 @@ export const inventarioApi = {
   ajustarStock: (id: string, data: { cantidad: number; descripcion?: string }) =>
     api.post(`/inventario/productos/${id}/ajuste`, data),
   kardexProducto: (id: string) => api.get(`/inventario/productos/${id}/kardex`),
+
+  // Carga masiva por Excel — plantilla con TODOS los campos necesarios
+  // para vender (SKU opcional, el resto de datos si obligatorios/validados).
+  descargarPlantillaExcel: () =>
+    api.get('/inventario/productos/plantilla-excel', { responseType: 'blob' }),
+  importarProductosExcel: (archivo: { uri: string; name: string; mimeType?: string }) => {
+    const form = new FormData();
+    // React Native's FormData acepta este shape { uri, name, type } aunque
+    // el tipo de TS de FormData no lo declare - es el patron estandar de
+    // Expo/RN para subir archivos.
+    form.append('archivo', {
+      uri: archivo.uri,
+      name: archivo.name,
+      type: archivo.mimeType || 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    } as any);
+    return api.post('/inventario/productos/importar-excel', form, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
+  },
 
   // Alertas
   alertas: () => api.get('/inventario/alertas'),
