@@ -10,6 +10,10 @@ infra/aws/caseritoai-ws-management-policy.json
 frontend/google-service-account.json
 *.pem
 *.key
+*.jks
+*.keystore
+frontend/keystore_base64.txt
+frontend/release.keystore
 
 # Python
 __pycache__/

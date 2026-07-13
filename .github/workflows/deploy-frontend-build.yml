@@ -6,16 +6,20 @@ name: CaseritoAI Frontend — build nativo y submit a Play Store
 # solo JS/estilos/textos, ver deploy-frontend-ota.yml — no hace falta un
 # build nuevo para eso.
 #
-# Sube automáticamente al track "Internal testing" de Google Play
-# (configurado en frontend/eas.json, submit.production.android.track) —
-# la promoción de Internal testing a producción se hace a mano desde la
-# consola de Play, nunca automática.
+# El .aab se compila y firma DIRECTAMENTE en este runner con Gradle (no se
+# usa EAS Build, que tiene cuota paga en el plan gratis). Si el secret
+# GOOGLE_SERVICE_ACCOUNT_KEY ya está configurado, además lo sube solo al
+# track "Internal testing" de Google Play vía la Play Developer API (esto
+# es gratis, solo requiere el service account de Google Cloud). Si ese
+# secret todavía no está configurado, el .aab firmado queda disponible
+# como artefacto descargable del workflow para subirlo a mano — la
+# promoción de Internal testing a producción siempre se hace a mano desde
+# la consola de Play.
 on:
   push:
     branches: [main]
     paths:
       - "frontend/app.json"
-      - "frontend/eas.json"
       - "frontend/package.json"
       - "frontend/package-lock.json"
       - "frontend/android/**"
@@ -56,24 +60,96 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 20
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
 
-      - name: Setup EAS
-        uses: expo/expo-github-action@v8
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
         with:
-          eas-version: latest
-          token: ${{ secrets.EXPO_TOKEN }}
+          distribution: temurin
+          java-version: "21"
 
-      - name: Instalar dependencias
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Instalar platform/build-tools/NDK (compileSdk 35)
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;26.1.10909125" "cmake;3.22.1"
+
+      - name: Instalar dependencias (corre patch-package via postinstall)
         working-directory: frontend
         run: npm ci
 
+      - name: Calcular versionCode / versionName
+        id: version
+        working-directory: frontend
+        run: |
+          VERSION_NAME=$(node -e "console.log(require('./app.json').expo.version)")
+          # Base 100 para quedar por encima de cualquier versionCode ya
+          # usado por EAS Build (su contador remoto llegó a 11). A partir
+          # de acá, cada corrida de este workflow sube el numero en 1.
+          VERSION_CODE=$((100 + ${{ github.run_number }}))
+          echo "name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
+          echo "code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
+          echo "Version a compilar: $VERSION_NAME ($VERSION_CODE)"
+
+      - name: Escribir keystore de firma (temporal, solo para este job)
+        working-directory: frontend/android/app
+        run: echo '${{ secrets.ANDROID_KEYSTORE_BASE64 }}' | base64 -d > release.keystore
+
+      - name: Compilar y firmar el .aab con Gradle
+        working-directory: frontend/android
+        env:
+          NODE_ENV: production
+          EXPO_PUBLIC_API_URL: https://caseritoai.hameraidata.com
+          ANDROID_RELEASE_STORE_FILE: release.keystore
+          ANDROID_RELEASE_STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          ./gradlew bundleRelease \
+            -PVERSION_CODE=${{ steps.version.outputs.code }} \
+            -PVERSION_NAME=${{ steps.version.outputs.name }}
+
+      - name: Limpiar keystore del runner
+        if: always()
+        working-directory: frontend/android/app
+        run: rm -f release.keystore
+
+      - name: Guardar el .aab como artefacto descargable
+        uses: actions/upload-artifact@v4
+        with:
+          name: caseritoai-release-aab
+          path: frontend/android/app/build/outputs/bundle/release/app-release.aab
+          retention-days: 30
+
+      - name: Verificar si ya está configurada la credencial de Play
+        id: playcred
+        run: |
+          if [ -n "$GOOGLE_KEY" ]; then
+            echo "has_key=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_key=false" >> "$GITHUB_OUTPUT"
+            echo "GOOGLE_SERVICE_ACCOUNT_KEY no está configurado todavía — se omite el submit automático. El .aab queda como artefacto del workflow para subirlo a mano."
+          fi
+        env:
+          GOOGLE_KEY: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_KEY }}
+
       - name: Escribir credencial de Google Play (temporal, solo para este job)
+        if: steps.playcred.outputs.has_key == 'true'
         working-directory: frontend
         run: echo '${{ secrets.GOOGLE_SERVICE_ACCOUNT_KEY }}' > google-service-account.json
 
-      - name: Build (.aab) + submit automático a Internal testing
-        working-directory: frontend
-        run: eas build --platform android --profile production --non-interactive --auto-submit
+      - name: Subir a Internal testing en Google Play
+        if: steps.playcred.outputs.has_key == 'true'
+        uses: r0adkll/upload-google-play@v1
+        with:
+          serviceAccountJson: frontend/google-service-account.json
+          packageName: com.caseritoai.app
+          releaseFiles: frontend/android/app/build/outputs/bundle/release/app-release.aab
+          track: internal
+          status: completed
 
       - name: Limpiar credencial del runner
         if: always()
