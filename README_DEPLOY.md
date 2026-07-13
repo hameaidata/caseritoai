@@ -863,20 +863,196 @@ Para la rama de OTA (`deploy-frontend-ota.yml`, que no lee `eas.json`):
 
 ---
 
+## 15. Build de Android sin EAS Build (GitHub Actions) + auto-submit a Play Store
+
+### 15.1. Por qué
+
+El plan gratis de EAS Build (el servicio de compilación nativa de Expo) solo
+incluye una cantidad limitada de builds de Android por mes, y se agota
+rápido en la fase de pruebas de una app nueva (varios intentos por cada
+bug de compilación). El plan de pago más barato (Starter) cuesta $19/mes
+solo para desbloquear más builds — para este proyecto, en vez de pagar,
+se movió el build nativo completo (Gradle + Android SDK) al runner de
+GitHub Actions, que es gratis dentro de los minutos incluidos del plan de
+GitHub (2,000 min/mes en repos privados — un build tarda ~15-20 min, así
+que alcanza para 100+ builds/mes). **EAS Update (OTA) no se toca** — sigue
+siendo el mecanismo para cambios de solo JS (ver sección 13.4), es un
+servicio aparte con su propio tier gratis, no consume la cuota de EAS
+Build.
+
+`.github/workflows/deploy-frontend-build.yml` es el workflow afectado —
+antes corría `eas build --auto-submit`, ahora instala el Android SDK
+directo en el runner y corre `./gradlew bundleRelease`.
+
+### 15.2. Firma del `.aab` (keystore) — migración desde EAS, un solo uso
+
+El keystore de firma de producción ya existía en los servidores de Expo
+(se generó ahí la primera vez que se corrió `eas build`). Para poder
+firmar localmente en GitHub Actions sin depender de EAS, se extrajo una
+sola vez:
+
+```powershell
+cd frontend
+eas credentials
+# Android → production → "Keystore: Manage everything needed to build your project"
+#   → "Download existing keystore" → "yes" (para ver las contraseñas)
+# Guarda un archivo tipo @tu-cuenta__caseritoai.jks en la carpeta actual,
+# e imprime en la terminal: Keystore password, Key alias, Key password.
+```
+
+Convertir el archivo a base64 y copiarlo al portapapeles:
+
+```powershell
+[Convert]::ToBase64String([IO.File]::ReadAllBytes("ruta\al\archivo.jks")) | Set-Clipboard
+```
+
+**Secrets de GitHub** (Settings → Secrets and variables → Actions → New
+repository secret):
+
+| Secret | Valor |
+|---|---|
+| `ANDROID_KEYSTORE_BASE64` | el base64 de arriba |
+| `ANDROID_KEYSTORE_PASSWORD` | "Keystore password" que mostró `eas credentials` |
+| `ANDROID_KEY_ALIAS` | "Key alias" que mostró `eas credentials` |
+| `ANDROID_KEY_PASSWORD` | "Key password" que mostró `eas credentials` |
+
+**Nunca se commitea el `.jks`** — `.gitignore` ya bloquea `*.jks` y
+`*.keystore` en todo el repo. Borra el archivo local después de cargar el
+secret (`Remove-Item ruta\al\archivo.jks`).
+
+Este paso **es de una sola vez** — el keystore no cambia entre builds, así
+que no hace falta repetirlo salvo que decidas rotar la clave (Play
+Console → Configuración → Integridad de la app → firma de apps → resetear
+clave de carga).
+
+### 15.3. `versionCode` / `versionName` — ya no los maneja EAS
+
+Antes, `eas.json` (`build.production.autoIncrement: true`) delegaba el
+conteo de `versionCode` al servidor de EAS. Sin EAS Build, ese contador ya
+no aplica — `frontend/android/app/build.gradle` ahora calcula
+`versionCode`/`versionName` a partir de propiedades de Gradle
+(`-PVERSION_CODE=N -PVERSION_NAME=X.Y.Z`), con valores por defecto (`1` /
+`1.0.0`) para builds locales de desarrollo donde no se pasan.
+
+El workflow calcula `VERSION_CODE = 100 + numero_de_corrida_del_workflow`
+(la base 100 es para quedar por encima del último valor que alcanzó el
+contador de EAS, que llegó a 11) y `VERSION_NAME` lo lee de
+`frontend/app.json` (`expo.version`).
+
+### 15.4. Service account de Google Cloud (para que el `.aab` se suba solo a Play Store)
+
+Sin esto, el workflow igual compila el `.aab` pero lo deja como artefacto
+descargable — hay que bajarlo y subirlo a mano en Play Console cada vez.
+Con esto configurado, el workflow lo sube solo al track "Internal
+testing".
+
+**Costo: $0 siempre.** La Android Publisher API (la que usa este service
+account) no cobra por uso, sin importar cuántas veces se llame — Google
+solo exige que el proyecto de Google Cloud tenga una cuenta de
+facturación vinculada como verificación de identidad, pero no cobra nada
+mientras no actives otros servicios de pago en ese mismo proyecto.
+
+**Crear:**
+
+```powershell
+gcloud auth login
+
+# El ID debe ser único en todo Google Cloud
+$env:GCP_PROJECT_ID = "caseritoai-play-$(Get-Random -Maximum 99999)"
+gcloud projects create $env:GCP_PROJECT_ID --name="CaseritoAI Play Publisher"
+gcloud config set project $env:GCP_PROJECT_ID
+
+gcloud services enable androidpublisher.googleapis.com --project=$env:GCP_PROJECT_ID
+
+gcloud iam service-accounts create caseritoai-play-publisher --project=$env:GCP_PROJECT_ID --display-name="CaseritoAI Play Publisher"
+
+# Esto descarga google-service-account.json en la carpeta actual
+gcloud iam service-accounts keys create google-service-account.json --iam-account="caseritoai-play-publisher@$($env:GCP_PROJECT_ID).iam.gserviceaccount.com"
+```
+
+**Eliminar:**
+
+```powershell
+gcloud iam service-accounts delete "caseritoai-play-publisher@$($env:GCP_PROJECT_ID).iam.gserviceaccount.com" --project=$env:GCP_PROJECT_ID
+gcloud projects delete $env:GCP_PROJECT_ID
+```
+
+### 15.5. Vincular el service account en Play Console (solo se puede a mano — Google no expone API para esto)
+
+Google eliminó la página dedicada "Acceso a la API" de Play Console — el
+flujo actual trata al service account como si fuera un usuario más:
+
+1. Play Console → **Usuarios y permisos** → **Gestionar usuarios** →
+   invitar nuevo usuario, con el correo exacto del service account
+   (`caseritoai-play-publisher@TU_PROJECT_ID.iam.gserviceaccount.com`).
+2. En la lista de usuarios ya aparece activo (a diferencia de un humano,
+   no necesita "aceptar" la invitación) → clic en **Gestionar** en su fila.
+3. Pestaña **"Permisos de la cuenta"** → sección **"Versiones"** → marcar
+   ÚNICAMENTE **"Lanzar aplicaciones en canales de pruebas"**. Dejar
+   desmarcado "Administrador (todos los permisos)" y "Lanzar a
+   producción..." — este service account solo debe poder subir a
+   pruebas internas, nunca a producción directamente ni administrar la
+   cuenta (principio de mínimo privilegio: si el pipeline de CI se
+   compromete algún día, el daño queda contenido).
+4. Guardar cambios.
+
+### 15.6. Cargar el service account como secret de GitHub
+
+```powershell
+cd frontend
+Get-Content -Raw google-service-account.json | gh secret set GOOGLE_SERVICE_ACCOUNT_KEY
+Remove-Item google-service-account.json
+```
+
+(Si no tienes `gh` CLI, la alternativa manual es abrir el archivo con
+`notepad`, copiar todo su contenido, y pegarlo como valor del secret
+`GOOGLE_SERVICE_ACCOUNT_KEY` desde Settings → Secrets and variables →
+Actions en GitHub.)
+
+### 15.7. Resumen de secrets de GitHub para el build de Android
+
+| Secret | De dónde sale |
+|---|---|
+| `EXPO_TOKEN` | `eas login` local, luego generar un token en expo.dev (para `deploy-frontend-ota.yml`, que sí sigue usando EAS Update) |
+| `ANDROID_KEYSTORE_BASE64` | sección 15.2 |
+| `ANDROID_KEYSTORE_PASSWORD` | sección 15.2 |
+| `ANDROID_KEY_ALIAS` | sección 15.2 |
+| `ANDROID_KEY_PASSWORD` | sección 15.2 |
+| `GOOGLE_SERVICE_ACCOUNT_KEY` | sección 15.4/15.6 |
+
+### 15.8. Verificación
+
+1. GitHub → Actions → workflow **"CaseritoAI Frontend — build nativo y
+   submit a Play Store"** → **Run workflow** (o push a `main` tocando
+   `frontend/android/**`).
+2. En el job `build-and-submit`, confirmar que el step **"Subir a
+   Internal testing en Google Play"** corre (no aparece omitido/gris) —
+   si el step **"Verificar si ya está configurada la credencial de
+   Play"** imprime que el secret no está configurado, revisa el paso
+   15.6.
+3. Play Console → CaseritoAi → Prueba interna → debe aparecer la versión
+   nueva sin que la hayas subido a mano.
+
+---
+
 ## Orden recomendado para levantar todo de cero
 
 1 → 2 → 3 → 4 → 5 → 7 → 8 → 9, luego push a `main`. La sección 13 (dominio
 propio) y la 14 (tiempo real / WebSocket) son independientes y opcionales
 — hazlas cuando quieras, una vez que la Function URL cruda ya responda
 bien. Dentro de la 14, el orden interno es 14.1 → 14.2 → 14.3 → 14.4 →
-14.5 → 14.6.
+14.5 → 14.6. La sección 15 (build de Android sin EAS) también es
+independiente — hazla cuando quieras dejar de depender de la cuota de EAS
+Build.
 
 ## Orden recomendado para eliminar todo (inverso)
 
 Elimina en este orden — cada comando ya está arriba, en su sección
 correspondiente:
 
-14 (si la armaste: 14.3 → 14.4 → 14.2 → 14.1 — revierte primero lo que
+15 (si la armaste: borra el service account/proyecto de Google Cloud —
+sección 15.4 — y los secrets de GitHub a mano, no hay CLI para eso) → 14
+(si la armaste: 14.3 → 14.4 → 14.2 → 14.1 — revierte primero lo que
 depende de lo demás) → 13 (si la armaste: borra el registro CNAME de tu
 DNS a mano, luego `13.2` → `13.1`) → 9 (borra los secrets manualmente
 desde GitHub, no hay CLI) → 8 → 5 → 6 → 4 → 3 → 1
