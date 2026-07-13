@@ -98,6 +98,13 @@ jobs:
         working-directory: frontend/android/app
         run: echo '${{ secrets.ANDROID_KEYSTORE_BASE64 }}' | base64 -d > release.keystore
 
+      - name: Dar permiso de ejecución a gradlew
+        # El repo se armó/committeo desde Windows, que no preserva el bit
+        # +x de git — sin esto, ./gradlew falla con "Permission denied" en
+        # el runner de Linux.
+        working-directory: frontend/android
+        run: chmod +x ./gradlew
+
       - name: Compilar y firmar el .aab con Gradle
         working-directory: frontend/android
         env:
