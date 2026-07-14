@@ -17,6 +17,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as ExpoInAppUpdates from 'expo-in-app-updates';
+import Toast from 'react-native-toast-message';
 
 const CLAVE_VERSION_DESCARTADA = '@caseritoai:version_actualizacion_descartada';
 
@@ -73,9 +74,26 @@ export function useActualizacionApp() {
 
   const actualizar = useCallback(async (inmediata: boolean) => {
     try {
-      await ExpoInAppUpdates.startUpdate(inmediata);
+      // Play Core puede resolver `false` SIN lanzar excepción (ej. si el
+      // tipo de actualización pedido ya no está disponible en ese momento)
+      // — antes esto se ignoraba y el botón "Actualizar" no hacía nada
+      // visible. Ahora, si no se pudo iniciar, se lo decimos al usuario en
+      // vez de quedarnos callados.
+      const iniciada = await ExpoInAppUpdates.startUpdate(inmediata);
+      if (!iniciada) {
+        Toast.show({
+          type: 'info',
+          text1: 'No se pudo iniciar la actualización',
+          text2: 'Intenta de nuevo en unos minutos, o actualiza desde Play Store',
+        });
+      }
     } catch (error) {
       console.warn('[useActualizacionApp] No se pudo iniciar la actualización:', error);
+      Toast.show({
+        type: 'error',
+        text1: 'No se pudo iniciar la actualización',
+        text2: 'Verifica tu conexión e intenta de nuevo',
+      });
     }
   }, []);
 

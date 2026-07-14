@@ -76,7 +76,10 @@
     "updates": {
       "url": "https://u.expo.dev/67ff5dbf-d9fb-4ea8-a03c-0cfc24e910a8",
       "checkAutomatically": "NEVER",
-      "fallbackToCacheTimeout": 0
+      "fallbackToCacheTimeout": 0,
+      "requestHeaders": {
+        "expo-channel-name": "production"
+      }
     },
     "runtimeVersion": "1.1.0",
     "extra": {

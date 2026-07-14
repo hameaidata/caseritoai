@@ -34,6 +34,14 @@
     <meta-data android:name="expo.modules.updates.EXPO_UPDATES_LAUNCH_WAIT_MS" android:value="0"/>
     <meta-data android:name="expo.modules.updates.EXPO_RUNTIME_VERSION" android:value="@string/expo_runtime_version"/>
     <meta-data android:name="expo.modules.updates.EXPO_UPDATE_URL" android:value="https://u.expo.dev/67ff5dbf-d9fb-4ea8-a03c-0cfc24e910a8"/>
+    <!-- Sin esto, la app nunca envia el header expo-channel-name al pedir
+         actualizaciones a u.expo.dev, y checkForUpdateAsync/fetchUpdateAsync
+         fallan en silencio (ver useActualizacionOTA.ts). Falta porque el
+         .aab se compila con Gradle directo, no con el comando eas build,
+         que lo hubiera embebido solo (ver deploy-frontend-build.yml). Debe
+         coincidir con la rama usada en el comando eas update, ver el flag
+         branch en deploy-frontend-ota.yml. -->
+    <meta-data android:name="expo.modules.updates.UPDATES_CONFIGURATION_REQUEST_HEADERS_KEY" android:value="{&quot;expo-channel-name&quot;:&quot;production&quot;}"/>
     <activity android:name=".MainActivity" android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|uiMode" android:launchMode="singleTask" android:windowSoftInputMode="adjustResize" android:theme="@style/Theme.App.SplashScreen" android:exported="true" android:screenOrientation="portrait">
       <intent-filter>
         <action android:name="android.intent.action.MAIN"/>

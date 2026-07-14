@@ -14,6 +14,7 @@
  */
 import { useCallback, useEffect, useState } from 'react';
 import * as Updates from 'expo-updates';
+import Toast from 'react-native-toast-message';
 
 interface EstadoOTA {
   disponible: boolean;
@@ -45,7 +46,18 @@ export function useActualizacionOTA() {
       await Updates.fetchUpdateAsync();
       await Updates.reloadAsync();
     } catch (error) {
+      // Antes esto solo quedaba en console.warn - el usuario tocaba
+      // "Actualizar" y no pasaba nada visible. Causa mas probable: el canal
+      // de EAS Update (expo-channel-name) no estaba embebido en el build
+      // nativo porque el .aab se compila con Gradle directo, no con el
+      // comando eas build (ver AndroidManifest.xml, meta-data
+      // UPDATES_CONFIGURATION_REQUEST_HEADERS_KEY, agregado a mano).
       console.warn('[useActualizacionOTA] No se pudo aplicar actualización OTA:', error);
+      Toast.show({
+        type: 'error',
+        text1: 'No se pudo aplicar la actualización',
+        text2: 'Verifica tu conexión e intenta de nuevo',
+      });
       setEstado((prev) => ({ ...prev, aplicando: false }));
     }
   }, []);
