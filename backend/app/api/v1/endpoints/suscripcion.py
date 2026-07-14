@@ -7,7 +7,8 @@ Endpoints de suscripción:
 """
 import logging
 import httpx
-from datetime import date, timedelta
+from uuid import UUID
+from datetime import date, datetime, timezone, timedelta
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func
@@ -20,12 +21,15 @@ from app.schemas.suscripcion import (
     PagarSuscripcionRequest, AdminStatsResponse,
     PlanesResponse, PlanDispositivosInfo,
     SolicitarSuscripcionRequest,
+    ConfirmarPagoRequest, ActualizarOpenAIKeyNegocioRequest,
+    NegocioAdminItem, NegociosAdminListResponse,
 )
 from app.models.configuracion import ConfiguracionSistema, ConfiguracionNegocio
 from app.models.negocio import Negocio
 from app.api.v1.deps import get_current_usuario
 from app.core.config import settings
 from app.services.email_service import enviar_email
+from app.services.realtime_service import notificar_negocio
 
 # Correo del desarrollador — unico destino de "solicitar-contacto" mientras
 # Culqi este pausado. Mismo correo que aparece en soporte/acerca de la app.
@@ -39,6 +43,24 @@ router = APIRouter(prefix="/suscripcion", tags=["Suscripción"])
 # claves reales todavía — no son claves válidas, deben tratarse como "vacío".
 _CULQI_PLACEHOLDER_PK = "pk_test_..."
 _CULQI_PLACEHOLDER_SK = "sk_test_..."
+
+
+def _solo_superadmin(current_user: Usuario):
+    # Mismo criterio que admin.py: es_admin es "administrador de SU negocio"
+    # (cualquier bodega cliente puede serlo), es_superadmin es el dueño de
+    # CaseritoAI. Los datos de esta seccion (ingresos, negocios de otros,
+    # claves OpenAI por negocio) nunca deben quedar accesibles para un
+    # admin de negocio cliente, aunque lo sea del suyo propio.
+    if not current_user.es_superadmin:
+        raise HTTPException(status_code=403, detail="No autorizado")
+
+
+async def _negocios_superadmin_ids(db: AsyncSession) -> list[UUID]:
+    """negocio_id de cada cuenta con es_superadmin=True (normalmente una
+    sola: la del desarrollador) — para notificarle por WebSocket eventos
+    de OTROS negocios (solicitudes de plan, pagos), no del suyo propio."""
+    r = await db.execute(select(Usuario.negocio_id).where(Usuario.es_superadmin == True).distinct())
+    return [row[0] for row in r.all()]
 
 
 def _resolver_claves_culqi(cfg: ConfiguracionSistema | None) -> tuple[str, str]:
@@ -123,6 +145,30 @@ async def solicitar_contacto_suscripcion(
         10: cfg.plan_10_dispositivos_cents if cfg else 28990,
     }
     precio_soles = precios.get(data.dispositivos, precios[1]) / 100
+
+    # Deja registro en BD — antes esto solo mandaba un correo y no quedaba
+    # nada consultable desde el panel de desarrollador (GET
+    # /suscripcion/admin/negocios). No pisa un estado ACTIVA existente, solo
+    # anota que hay una solicitud pendiente de confirmar manualmente.
+    r_sus = await db.execute(select(Suscripcion).where(Suscripcion.negocio_id == current_user.negocio_id))
+    suscripcion = r_sus.scalar_one_or_none()
+    if suscripcion:
+        suscripcion.solicitud_contacto_fecha = datetime.now(timezone.utc)
+        suscripcion.solicitud_contacto_dispositivos = data.dispositivos
+        await db.commit()
+
+    # Avisa en tiempo real al desarrollador (dueño de la plataforma), no al
+    # negocio que hizo la solicitud — notificar_negocio no distingue de
+    # quien es el negocio_id que se le pasa, asi que sirve para esto.
+    for negocio_id_dev in await _negocios_superadmin_ids(db):
+        await notificar_negocio(negocio_id_dev, "solicitud_plan", {
+            "negocio_id": str(current_user.negocio_id),
+            "negocio_nombre": nombre_negocio,
+            "celular": celular_negocio,
+            "usuario": current_user.nombre,
+            "dispositivos": data.dispositivos,
+            "precio_soles": precio_soles,
+        })
 
     texto = f"""Nueva solicitud de suscripcion — CaseritoAI
 
@@ -395,6 +441,9 @@ async def pagar_suscripcion(
     suscripcion.fecha_vencimiento = hoy + timedelta(days=30)
     suscripcion.recordatorio_2d_enviado = False
     suscripcion.recordatorio_1d_enviado = False
+    # Ya se pagó — la solicitud manual (si la había) queda resuelta.
+    suscripcion.solicitud_contacto_fecha = None
+    suscripcion.solicitud_contacto_dispositivos = None
 
     pago = PagoSuscripcion(
         suscripcion_id=suscripcion.id,
@@ -423,6 +472,16 @@ async def pagar_suscripcion(
         "Pago exitoso — negocio_id=%s plan=%s charge_id=%s monto_cents=%s",
         current_user.negocio_id, nombre_plan, charge.get("id"), precio_cents,
     )
+
+    r_negocio = await db.execute(select(Negocio).where(Negocio.id == current_user.negocio_id))
+    negocio_pagador = r_negocio.scalar_one_or_none()
+    for negocio_id_dev in await _negocios_superadmin_ids(db):
+        await notificar_negocio(negocio_id_dev, "pago_recibido", {
+            "negocio_id": str(current_user.negocio_id),
+            "negocio_nombre": negocio_pagador.nombre if negocio_pagador else "-",
+            "monto_soles": precio_cents / 100,
+            "plan": nombre_plan,
+        })
 
     return {
         "mensaje": f"Pago exitoso. {nombre_plan} activado por 30 días.",
@@ -454,9 +513,13 @@ async def admin_stats(
     current_user: Usuario = Depends(get_current_usuario),
     db: AsyncSession = Depends(get_db),
 ):
-    """Stats globales: cuántos negocios, ingresos. Solo para admins."""
-    if not current_user.es_admin:
-        raise HTTPException(status_code=403, detail="Solo administradores")
+    """
+    Stats globales: cuántos negocios, ingresos de TODA la plataforma.
+    Solo para el desarrollador (es_superadmin) — antes chequeaba es_admin,
+    lo que dejaba estos agregados de toda la plataforma visibles para
+    cualquier admin de negocio cliente (bug de seguridad, corregido).
+    """
+    _solo_superadmin(current_user)
 
     from app.models.negocio import Negocio
     r1 = await db.execute(select(func.count()).select_from(Negocio))
@@ -488,3 +551,183 @@ async def admin_stats(
         negocios_vencidos=vencidos,
         ingresos_mes_cents=ingresos_mes,
     )
+
+
+@router.get("/admin/negocios", response_model=NegociosAdminListResponse)
+async def listar_negocios_admin(
+    current_user: Usuario = Depends(get_current_usuario),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Panel de desarrollador: cada negocio con su estado de plan, solicitudes
+    de pago pendientes (mientras Culqi esta pausado) y si tiene una clave
+    OpenAI propia configurada. Solo para es_superadmin.
+    """
+    _solo_superadmin(current_user)
+
+    r = await db.execute(
+        select(Negocio, Suscripcion, ConfiguracionNegocio, ConfiguracionSistema)
+        .join(Suscripcion, Suscripcion.negocio_id == Negocio.id, isouter=True)
+        .join(ConfiguracionNegocio, ConfiguracionNegocio.negocio_id == Negocio.id, isouter=True)
+        .join(ConfiguracionSistema, ConfiguracionSistema.id == 1, isouter=True)
+        .order_by(Negocio.created_at.desc())
+    )
+    filas = r.all()
+
+    # Escala esperada (early-stage SaaS): un query aparte por negocio para
+    # el último pago es aceptable, no vale la pena una subquery compleja
+    # todavía. Si esto crece a cientos de negocios, optimizar con un
+    # DISTINCT ON o una subquery correlacionada.
+    items: list[NegocioAdminItem] = []
+    for negocio, suscripcion, conf_negocio, sistema in filas:
+        ultimo_pago_monto = None
+        ultimo_pago_fecha = None
+        if suscripcion:
+            rp = await db.execute(
+                select(PagoSuscripcion)
+                .where(PagoSuscripcion.suscripcion_id == suscripcion.id)
+                .order_by(PagoSuscripcion.created_at.desc())
+                .limit(1)
+            )
+            ultimo_pago = rp.scalar_one_or_none()
+            if ultimo_pago:
+                ultimo_pago_monto = ultimo_pago.monto_cents
+                ultimo_pago_fecha = ultimo_pago.created_at
+
+        dias_trial_restantes = 0
+        if suscripcion and suscripcion.estado == EstadoSuscripcion.TRIAL:
+            dias_pasados = (date.today() - suscripcion.trial_inicio).days
+            dias_trial_restantes = max(0, suscripcion.trial_dias - dias_pasados)
+
+        max_dispositivos = (
+            conf_negocio.max_dispositivos
+            if conf_negocio and conf_negocio.max_dispositivos is not None
+            else (sistema.max_dispositivos_por_negocio if sistema else 3)
+        )
+
+        items.append(NegocioAdminItem(
+            negocio_id=negocio.id,
+            nombre=negocio.nombre,
+            celular=negocio.celular,
+            estado=suscripcion.estado if suscripcion else EstadoSuscripcion.TRIAL,
+            plan_nombre=suscripcion.plan_nombre if suscripcion else None,
+            fecha_vencimiento=suscripcion.fecha_vencimiento if suscripcion else None,
+            dias_trial_restantes=dias_trial_restantes,
+            max_dispositivos=max_dispositivos,
+            openai_api_key_configurada=bool(conf_negocio and conf_negocio.openai_api_key),
+            solicitud_pendiente=bool(suscripcion and suscripcion.solicitud_contacto_fecha),
+            solicitud_fecha=suscripcion.solicitud_contacto_fecha if suscripcion else None,
+            solicitud_dispositivos=suscripcion.solicitud_contacto_dispositivos if suscripcion else None,
+            ultimo_pago_monto_cents=ultimo_pago_monto,
+            ultimo_pago_fecha=ultimo_pago_fecha,
+        ))
+
+    return NegociosAdminListResponse(negocios=items)
+
+
+@router.post("/admin/negocios/{negocio_id}/confirmar-pago")
+async def confirmar_pago_manual(
+    negocio_id: UUID,
+    data: ConfirmarPagoRequest,
+    current_user: Usuario = Depends(get_current_usuario),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    El desarrollador confirma que le llegó un depósito manual (Yape/
+    transferencia) de un negocio y activa su plan — reemplaza el cobro
+    automático de Culqi mientras esté pausado. Registra un PagoSuscripcion
+    real (queda en el historial) y limpia la solicitud pendiente.
+    """
+    _solo_superadmin(current_user)
+
+    if data.dispositivos not in {1, 3, 5, 10}:
+        raise HTTPException(status_code=400, detail="Plan inválido. Elige: 1, 3, 5 o 10 dispositivos")
+    if data.monto_cents <= 0:
+        raise HTTPException(status_code=400, detail="El monto debe ser mayor a 0")
+
+    r = await db.execute(select(Suscripcion).where(Suscripcion.negocio_id == negocio_id))
+    suscripcion = r.scalar_one_or_none()
+    if not suscripcion:
+        raise HTTPException(status_code=404, detail="Negocio sin suscripción")
+
+    r_cfg = await db.execute(select(ConfiguracionSistema).where(ConfiguracionSistema.id == 1))
+    cfg = r_cfg.scalar_one_or_none()
+    precios = {
+        1:  cfg.plan_1_dispositivo_cents  if cfg else 3990,
+        3:  cfg.plan_3_dispositivos_cents if cfg else 9990,
+        5:  cfg.plan_5_dispositivos_cents if cfg else 15990,
+        10: cfg.plan_10_dispositivos_cents if cfg else 28990,
+    }
+    nombres = {1: "Bodega Familiar", 3: "Local", 5: "Local", 10: "Empresa"}
+    nombre_plan = f"{nombres[data.dispositivos]} ({data.dispositivos} disp.)"
+
+    hoy = date.today()
+    suscripcion.estado = EstadoSuscripcion.ACTIVA
+    suscripcion.plan_nombre = nombre_plan
+    suscripcion.plan_precio_cents = precios[data.dispositivos]
+    suscripcion.fecha_inicio_plan = hoy
+    suscripcion.fecha_vencimiento = hoy + timedelta(days=data.dias)
+    suscripcion.recordatorio_2d_enviado = False
+    suscripcion.recordatorio_1d_enviado = False
+    suscripcion.solicitud_contacto_fecha = None
+    suscripcion.solicitud_contacto_dispositivos = None
+
+    db.add(PagoSuscripcion(
+        suscripcion_id=suscripcion.id,
+        monto_cents=data.monto_cents,
+        moneda="PEN",
+        culqi_charge_id=None,  # pago manual, no viene de Culqi
+        estado="exitoso",
+        periodo_inicio=hoy,
+        periodo_fin=hoy + timedelta(days=data.dias),
+    ))
+
+    r_conf = await db.execute(select(ConfiguracionNegocio).where(ConfiguracionNegocio.negocio_id == negocio_id))
+    conf_negocio = r_conf.scalar_one_or_none()
+    if conf_negocio:
+        conf_negocio.max_dispositivos = data.dispositivos
+    else:
+        db.add(ConfiguracionNegocio(negocio_id=negocio_id, max_dispositivos=data.dispositivos))
+
+    await db.commit()
+
+    logger.info(
+        "Pago manual confirmado por superadmin — negocio_id=%s plan=%s monto_cents=%s dias=%s",
+        negocio_id, nombre_plan, data.monto_cents, data.dias,
+    )
+
+    return {
+        "mensaje": f"{nombre_plan} activado por {data.dias} días.",
+        "vencimiento": suscripcion.fecha_vencimiento,
+    }
+
+
+@router.patch("/admin/negocios/{negocio_id}/openai-key")
+async def actualizar_openai_key_negocio(
+    negocio_id: UUID,
+    data: ActualizarOpenAIKeyNegocioRequest,
+    current_user: Usuario = Depends(get_current_usuario),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Asigna/quita la clave OpenAI propia de un negocio específico. Solo el
+    desarrollador puede hacerlo — el admin del negocio (es_admin) YA NO
+    puede tocar esto vía PATCH /negocio/configuracion (ver negocio.py).
+    """
+    _solo_superadmin(current_user)
+
+    r = await db.execute(select(Negocio).where(Negocio.id == negocio_id))
+    if not r.scalar_one_or_none():
+        raise HTTPException(status_code=404, detail="Negocio no encontrado")
+
+    r_conf = await db.execute(select(ConfiguracionNegocio).where(ConfiguracionNegocio.negocio_id == negocio_id))
+    conf = r_conf.scalar_one_or_none()
+    if not conf:
+        conf = ConfiguracionNegocio(negocio_id=negocio_id)
+        db.add(conf)
+        await db.flush()
+
+    conf.openai_api_key = (data.openai_api_key or "").strip() or None
+    await db.commit()
+
+    return {"negocio_id": str(negocio_id), "openai_api_key_configurada": bool(conf.openai_api_key)}

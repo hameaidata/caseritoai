@@ -9,6 +9,7 @@ import { errorLogger } from '../src/services/errorLogger';
 import { LoadingScreen } from '../src/components/common/LoadingScreen';
 import { BannerActualizacion } from '../src/components/common/BannerActualizacion';
 import { AlertaAdminListener } from '../src/components/common/AlertaAdminListener';
+import { AlertaPagoListener } from '../src/components/common/AlertaPagoListener';
 
 // Capturar errores JS no manejados globalmente
 const handler = (global as any).ErrorUtils?.getGlobalHandler?.();
@@ -67,6 +68,7 @@ export default function RootLayout() {
           <Stack.Screen name="soporte" />
           <Stack.Screen name="acerca" />
           <Stack.Screen name="sistema" />
+          <Stack.Screen name="negocios" />
         </Stack>
 
         {/* Se muestra encima SOLO mientras se valida la sesion guardada al
@@ -85,6 +87,7 @@ export default function RootLayout() {
 
         <BannerActualizacion />
         <AlertaAdminListener />
+        <AlertaPagoListener />
         <Toast />
       </SafeAreaProvider>
     </GestureHandlerRootView>

@@ -69,3 +69,43 @@ class AdminStatsResponse(BaseModel):
     negocios_activos: int
     negocios_vencidos: int
     ingresos_mes_cents: int
+
+
+# ── Panel de desarrollador: negocios individuales ─────────────────────────────
+
+class ConfirmarPagoRequest(BaseModel):
+    # Cuantos dispositivos activa el plan (define tambien el precio de
+    # catalogo que queda registrado en Suscripcion.plan_precio_cents).
+    dispositivos: int
+    # Monto REAL depositado (Yape/transferencia) — puede diferir del precio
+    # de catalogo si hubo descuento/negociacion. Esto es lo que queda en
+    # PagoSuscripcion.monto_cents (lo que de verdad se cobro).
+    monto_cents: int
+    dias: int = 30
+
+
+class ActualizarOpenAIKeyNegocioRequest(BaseModel):
+    # None o "" quita la clave propia del negocio (vuelve a usar el
+    # fallback global de ConfiguracionSistema.openai_api_key).
+    openai_api_key: Optional[str] = None
+
+
+class NegocioAdminItem(BaseModel):
+    negocio_id: UUID
+    nombre: str
+    celular: Optional[str]
+    estado: EstadoSuscripcion
+    plan_nombre: Optional[str]
+    fecha_vencimiento: Optional[date]
+    dias_trial_restantes: int
+    max_dispositivos: int
+    openai_api_key_configurada: bool
+    solicitud_pendiente: bool
+    solicitud_fecha: Optional[datetime]
+    solicitud_dispositivos: Optional[int]
+    ultimo_pago_monto_cents: Optional[int]
+    ultimo_pago_fecha: Optional[datetime]
+
+
+class NegociosAdminListResponse(BaseModel):
+    negocios: list[NegocioAdminItem]

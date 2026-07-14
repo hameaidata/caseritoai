@@ -11,7 +11,7 @@ import Toast from 'react-native-toast-message';
 import { errorLogger, ErrorLog } from '../src/services/errorLogger';
 import { Colors, Typography, Spacing, Radius, moderateScale, Shadow } from '../src/theme';
 
-const SOPORTE_WHATSAPP = '51999999999'; // Cambia por tu número de soporte
+const SOPORTE_WHATSAPP = '51975682160';
 
 export default function SoporteScreen() {
   const router = useRouter();

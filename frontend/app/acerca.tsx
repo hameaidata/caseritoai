@@ -170,6 +170,12 @@ export default function AcercaScreen() {
                 color={Colors.textSecondary}
                 onPress={() => router.push('/sistema')}
               />
+              <Seccion
+                titulo="Negocios y pagos"
+                icono="business-outline"
+                color={Colors.textSecondary}
+                onPress={() => router.push('/negocios')}
+              />
             </View>
           </>
         )}

@@ -23,6 +23,7 @@
       "Action": [
         "lambda:UpdateFunctionCode",
         "lambda:GetFunction",
+        "lambda:GetFunctionConfiguration",
         "lambda:GetFunctionUrlConfig"
       ],
       "Resource": [

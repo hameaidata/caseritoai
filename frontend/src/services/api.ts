@@ -154,6 +154,15 @@ export const sistemaApi = {
   }) => api.patch('/admin/sistema', data),
 };
 
+// -- Panel de desarrollador (solo es_superadmin) -----------------------------------
+export const adminNegociosApi = {
+  listar: () => api.get('/suscripcion/admin/negocios'),
+  confirmarPago: (negocioId: string, data: { dispositivos: number; monto_cents: number; dias?: number }) =>
+    api.post(`/suscripcion/admin/negocios/${negocioId}/confirmar-pago`, data),
+  actualizarOpenaiKey: (negocioId: string, data: { openai_api_key?: string | null }) =>
+    api.patch(`/suscripcion/admin/negocios/${negocioId}/openai-key`, data),
+};
+
 // -- Negocio / Personalizacion ----------------------------------------------------
 export const negocioApi = {
   personalizacion: () => api.get('/negocio/personalizacion'),
@@ -165,7 +174,8 @@ export const negocioApi = {
     plin_qr_base64?: string | null;
   }) => api.patch('/negocio/personalizacion', data),
   configuracion: () => api.get('/negocio/configuracion'),
-  actualizarConfiguracion: (data: { openai_api_key?: string; max_dispositivos?: number }) =>
+  // openai_api_key ya no es editable aca - ver adminNegociosApi.actualizarOpenaiKey
+  actualizarConfiguracion: (data: { max_dispositivos?: number }) =>
     api.patch('/negocio/configuracion', data),
 };
 

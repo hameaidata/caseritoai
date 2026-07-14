@@ -46,6 +46,13 @@ class Suscripcion(Base):
     culqi_customer_id: Mapped[str] = mapped_column(String(100), nullable=True)
     culqi_subscription_id: Mapped[str] = mapped_column(String(100), nullable=True)
 
+    # Solicitud de contacto (pago manual mientras Culqi esta pausado) — se
+    # llena en POST /suscripcion/solicitar-contacto y se limpia cuando el
+    # desarrollador confirma el pago manualmente desde el panel. Permite
+    # mostrar "pendiente hace X dias" en vez de depender solo del correo.
+    solicitud_contacto_fecha: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=True)
+    solicitud_contacto_dispositivos: Mapped[int] = mapped_column(Integer, nullable=True)
+
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 

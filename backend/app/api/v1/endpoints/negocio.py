@@ -20,7 +20,11 @@ _RE_HEX = re.compile(r'^#[0-9A-Fa-f]{6}$')
 
 
 class ConfiguracionNegocioUpdate(BaseModel):
-    openai_api_key: Optional[str] = None
+    # openai_api_key deliberadamente NO esta aca — el admin del negocio
+    # cliente ya no puede tocar esa clave via esta ruta, ni siquiera verla.
+    # Ahora es exclusivo del desarrollador (es_superadmin), vía
+    # PATCH /suscripcion/admin/negocios/{negocio_id}/openai-key en
+    # suscripcion.py. Ver feedback del desarrollador (2026-07-14).
     max_dispositivos: Optional[int] = None
 
 
@@ -145,8 +149,6 @@ async def actualizar_configuracion(
     conf = await _get_or_create_conf(current_user.negocio_id, db)
     sistema = await _get_sistema(db)
 
-    if data.openai_api_key is not None:
-        conf.openai_api_key = data.openai_api_key.strip() or None
     if data.max_dispositivos is not None:
         if data.max_dispositivos < 1:
             raise HTTPException(status_code=400, detail="El mínimo de dispositivos es 1")
@@ -179,8 +181,4 @@ async def _get_or_create_conf(negocio_id, db: AsyncSession) -> ConfiguracionNego
 
 
 async def _get_sistema(db: AsyncSession) -> ConfiguracionSistema:
-    result = await db.execute(select(ConfiguracionSistema).where(ConfiguracionSistema.id == 1))
-    sistema = result.scalar_one_or_none()
-    if not sistema:
-        sistema = ConfiguracionSistema()
-    return sistema
+    result = awa
