@@ -181,4 +181,8 @@ async def _get_or_create_conf(negocio_id, db: AsyncSession) -> ConfiguracionNego
 
 
 async def _get_sistema(db: AsyncSession) -> ConfiguracionSistema:
-    result = awa
+    result = await db.execute(select(ConfiguracionSistema).where(ConfiguracionSistema.id == 1))
+    sistema = result.scalar_one_or_none()
+    if not sistema:
+        sistema = ConfiguracionSistema()
+    return sistema
