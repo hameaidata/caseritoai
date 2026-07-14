@@ -10,7 +10,7 @@ from app.models.proveedor import Proveedor, MovimientoProveedor, DetalleCompra, 
 from app.models.inventario import Producto, MovimientoKardex, TipoKardex
 from app.schemas.proveedor import (
     ProveedorCreate, ProveedorUpdate, ProveedorResponse,
-    MovimientoProveedorCreate, MovimientoProveedorResponse, DetalleCompraResponse,
+    MovimientoProveedorCreate, MovimientoProveedorUpdate, MovimientoProveedorResponse, DetalleCompraResponse,
     VozRequest, VozInterpretado, ItemVoz,
 )
 from app.api.v1.deps import get_current_usuario
@@ -123,6 +123,14 @@ async def actualizar_proveedor(
     current_user: Usuario = Depends(get_current_usuario),
     db: AsyncSession = Depends(get_db),
 ):
+    # El frontend ya oculta esta pantalla a quien no es admin (el modal de
+    # editar en proveedores/[id]/index.tsx está envuelto en `esAdmin`), pero
+    # el endpoint en sí no lo exigía — cualquiera con el JWT del negocio
+    # podía editar/eliminar un proveedor llamando la API directo. Se cierra
+    # acá esa brecha.
+    if not current_user.es_admin:
+        raise HTTPException(status_code=403, detail="Solo el administrador del negocio puede editar los datos del proveedor")
+
     result = await db.execute(
         select(Proveedor).where(Proveedor.id == proveedor_id, Proveedor.negocio_id == current_user.negocio_id)
     )
@@ -142,6 +150,14 @@ async def eliminar_proveedor(
     current_user: Usuario = Depends(get_current_usuario),
     db: AsyncSession = Depends(get_db),
 ):
+    if not current_user.es_admin:
+        await notificar_negocio(
+            current_user.negocio_id,
+            "intento_no_autorizado",
+            {"accion": "eliminar_proveedor", "usuario": current_user.nombre, "proveedor_id": str(proveedor_id)},
+        )
+        raise HTTPException(status_code=403, detail="Solo el administrador del negocio puede eliminar un proveedor")
+
     result = await db.execute(
         select(Proveedor).where(Proveedor.id == proveedor_id, Proveedor.negocio_id == current_user.negocio_id)
     )
@@ -191,7 +207,22 @@ async def eliminar_movimiento(
     """
     Elimina (soft-delete) un movimiento de proveedor y ajusta el saldo.
     Si la compra tenía productos asociados, revierte el stock (DEVOLUCION_COMPRA en kardex).
+
+    Solo el administrador del negocio puede borrar — una vez guardado, un
+    movimiento es parte del historial financiero del negocio (auditoría);
+    un usuario normal solo puede corregir descripción/comprobante vía
+    PATCH (ver actualizar_movimiento), nunca borrar ni cambiar el monto.
+    Si alguien sin permiso intenta borrar de todas formas (ej. llamando la
+    API directo, saltándose la UI), se avisa al admin por tiempo real.
     """
+    if not current_user.es_admin:
+        await notificar_negocio(
+            current_user.negocio_id,
+            "intento_no_autorizado",
+            {"accion": "eliminar_movimiento_proveedor", "usuario": current_user.nombre, "proveedor_id": str(proveedor_id)},
+        )
+        raise HTTPException(status_code=403, detail="Solo el administrador del negocio puede eliminar movimientos")
+
     result = await db.execute(
         select(MovimientoProveedor).where(
             MovimientoProveedor.id == movimiento_id,
@@ -246,6 +277,43 @@ async def eliminar_movimiento(
     await db.commit()
 
 
+@router.patch("/{proveedor_id}/movimientos/{movimiento_id}", response_model=MovimientoProveedorResponse)
+async def actualizar_movimiento(
+    proveedor_id: UUID,
+    movimiento_id: UUID,
+    data: MovimientoProveedorUpdate,
+    current_user: Usuario = Depends(get_current_usuario),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Corrige la descripción/comprobante de un movimiento ya guardado.
+    A diferencia de eliminar, esto SÍ lo puede usar cualquier usuario del
+    negocio (no solo el admin) — el schema MovimientoProveedorUpdate
+    deliberadamente no acepta monto/tipo, así que no hay forma de que esto
+    afecte el saldo del proveedor ni el historial financiero.
+    """
+    result = await db.execute(
+        select(MovimientoProveedor).where(
+            MovimientoProveedor.id == movimiento_id,
+            MovimientoProveedor.proveedor_id == proveedor_id,
+            MovimientoProveedor.negocio_id == current_user.negocio_id,
+            MovimientoProveedor.eliminado == False,
+        )
+    )
+    mov = result.scalar_one_or_none()
+    if not mov:
+        raise HTTPException(status_code=404, detail="Movimiento no encontrado")
+
+    for field, value in data.model_dump(exclude_none=True).items():
+        setattr(mov, field, value)
+    await db.commit()
+    await db.refresh(mov)
+
+    det_result = await db.execute(select(DetalleCompra).where(DetalleCompra.movimiento_id == mov.id))
+    detalles = det_result.scalars().all()
+    return _movimiento_to_response(mov, detalles)
+
+
 @router.post(
     "/{proveedor_id}/movimientos",
     response_model=MovimientoProveedorResponse,
@@ -271,6 +339,17 @@ async def registrar_movimiento(
         raise HTTPException(status_code=404, detail="Proveedor no encontrado")
 
     saldo_anterior = float(proveedor.saldo)
+
+    # Un PAGO reduce lo que se le debe al proveedor — si no hay deuda
+    # (saldo <= 0), no tiene sentido registrar un pago (antes se aceptaba
+    # cualquier monto positivo aunque el proveedor estuviera en 0, dejando
+    # el saldo en negativo sin motivo real).
+    if data.tipo == TipoMovimientoProveedor.PAGO and saldo_anterior <= 0:
+        raise HTTPException(
+            status_code=400,
+            detail="Este proveedor no tiene deuda pendiente — no se puede registrar un pago",
+        )
+
     if data.tipo == TipoMovimientoProveedor.COMPRA:
         nuevo_saldo = saldo_anterior + data.monto
     else:

@@ -8,6 +8,7 @@ import { useAuthStore } from '../src/store/authStore';
 import { errorLogger } from '../src/services/errorLogger';
 import { LoadingScreen } from '../src/components/common/LoadingScreen';
 import { BannerActualizacion } from '../src/components/common/BannerActualizacion';
+import { AlertaAdminListener } from '../src/components/common/AlertaAdminListener';
 
 // Capturar errores JS no manejados globalmente
 const handler = (global as any).ErrorUtils?.getGlobalHandler?.();
@@ -83,6 +84,7 @@ export default function RootLayout() {
         )}
 
         <BannerActualizacion />
+        <AlertaAdminListener />
         <Toast />
       </SafeAreaProvider>
     </GestureHandlerRootView>

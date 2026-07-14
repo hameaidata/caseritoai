@@ -118,6 +118,11 @@ export const proveedoresApi = {
     api.post('/proveedores/voz/interpretar', data),
   eliminarMovimiento: (proveedorId: string, movimientoId: string) =>
     api.delete(`/proveedores/${proveedorId}/movimientos/${movimientoId}`),
+  // Corrige descripcion/numero_comprobante de un movimiento YA guardado.
+  // A diferencia de eliminar, esto lo puede usar cualquier usuario del
+  // negocio (no solo el admin) - ver MovimientoProveedorUpdate en el backend.
+  actualizarMovimiento: (proveedorId: string, movimientoId: string, data: { descripcion?: string; numero_comprobante?: string }) =>
+    api.patch(`/proveedores/${proveedorId}/movimientos/${movimientoId}`, data),
 };
 
 // -- Admin -----------------------------------------------------------------------

@@ -36,8 +36,8 @@ interface ItemEditable {
 }
 
 export default function MovimientoScreen() {
-  const { id, tipo: tipoParam, entidad = 'cliente' } = useLocalSearchParams<{
-    id: string; tipo: Tipo; entidad?: string;
+  const { id, tipo: tipoParam, entidad = 'cliente', saldoActual } = useLocalSearchParams<{
+    id: string; tipo: Tipo; entidad?: string; saldoActual?: string;
   }>();
   const router = useRouter();
 
@@ -166,6 +166,14 @@ export default function MovimientoScreen() {
     const invalidos = activos.filter(i => !i.monto || parseFloat(i.monto) <= 0);
     if (invalidos.length > 0) {
       Toast.show({ type: 'error', text1: 'Todos los items deben tener un monto mayor a 0' });
+      return;
+    }
+
+    // Aviso temprano (el backend igual lo bloquea con un 400): un pago a
+    // proveedor no tiene sentido si no hay deuda pendiente. saldoActual
+    // llega por route params desde proveedores/[id]/index.tsx.
+    if (esProveedor && tipoParam === 'PAGO' && saldoActual !== undefined && parseFloat(saldoActual) <= 0) {
+      Toast.show({ type: 'error', text1: 'Este proveedor no tiene deuda pendiente', text2: 'No se puede registrar un pago' });
       return;
     }
 

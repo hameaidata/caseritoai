@@ -34,6 +34,16 @@ export default function ProveedorPerfilScreen() {
   const [editNotas, setEditNotas] = useState('');
   const [guardando, setGuardando] = useState(false);
 
+  // Modal de edición de un movimiento ya guardado — disponible para
+  // CUALQUIER usuario del negocio (a diferencia de eliminar, que es solo
+  // admin). Solo permite corregir descripción/comprobante, nunca el monto
+  // ni el tipo, para no afectar el saldo ya calculado.
+  const [editMovVisible, setEditMovVisible] = useState(false);
+  const [editMovTarget, setEditMovTarget] = useState<any>(null);
+  const [editMovDescripcion, setEditMovDescripcion] = useState('');
+  const [editMovComprobante, setEditMovComprobante] = useState('');
+  const [guardandoMov, setGuardandoMov] = useState(false);
+
   useEffect(() => { cargar(); }, [id]);
 
   // Tiempo real: si desde otro celular registran una compra/pago de este
@@ -125,6 +135,30 @@ export default function ProveedorPerfilScreen() {
         },
       ]
     );
+  };
+
+  const abrirEditarMovimiento = (mov: any) => {
+    setEditMovTarget(mov);
+    setEditMovDescripcion(mov.descripcion || '');
+    setEditMovComprobante(mov.numero_comprobante || '');
+    setEditMovVisible(true);
+  };
+
+  const guardarEdicionMovimiento = async () => {
+    setGuardandoMov(true);
+    try {
+      await proveedoresApi.actualizarMovimiento(id, editMovTarget.id, {
+        descripcion: editMovDescripcion.trim() || undefined,
+        numero_comprobante: editMovComprobante.trim() || undefined,
+      });
+      setEditMovVisible(false);
+      Toast.show({ type: 'success', text1: 'Registro actualizado' });
+      cargar();
+    } catch (e: any) {
+      Toast.show({ type: 'error', text1: e.response?.data?.detail || 'Error al guardar' });
+    } finally {
+      setGuardandoMov(false);
+    }
   };
 
   const confirmarEliminarMovimiento = (mov: any) => {
@@ -224,6 +258,45 @@ export default function ProveedorPerfilScreen() {
         </Modal>
       )}
 
+      {/* Modal Editar movimiento — disponible para TODOS los usuarios del
+          negocio (no solo admin). Solo descripción/comprobante; el monto y
+          el tipo quedan fijos para no romper el historial financiero. */}
+      <Modal visible={editMovVisible} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setEditMovVisible(false)}>
+        <SafeAreaView style={styles.modalSafe} edges={['top']}>
+          <View style={styles.modalHeader}>
+            <TouchableOpacity onPress={() => setEditMovVisible(false)}>
+              <Ionicons name="close" size={moderateScale(24)} color={Colors.textPrimary} />
+            </TouchableOpacity>
+            <Text style={styles.modalTitle}>Editar registro</Text>
+            <TouchableOpacity onPress={guardarEdicionMovimiento} disabled={guardandoMov}>
+              <Text style={[styles.modalGuardar, guardandoMov && { opacity: 0.4 }]}>
+                {guardandoMov ? 'Guardando...' : 'Guardar'}
+              </Text>
+            </TouchableOpacity>
+          </View>
+
+          <ScrollView contentContainerStyle={styles.modalBody} keyboardShouldPersistTaps="handled">
+            <Text style={styles.inputLabel}>Descripción</Text>
+            <TextInput
+              style={styles.input}
+              value={editMovDescripcion}
+              onChangeText={setEditMovDescripcion}
+              placeholder="Descripción del movimiento"
+              placeholderTextColor={Colors.gray400}
+            />
+            <Text style={styles.inputLabel}>N° de comprobante</Text>
+            <TextInput
+              style={styles.input}
+              value={editMovComprobante}
+              onChangeText={setEditMovComprobante}
+              placeholder="F001-000123"
+              placeholderTextColor={Colors.gray400}
+              autoCapitalize="characters"
+            />
+          </ScrollView>
+        </SafeAreaView>
+      </Modal>
+
       <ScrollView showsVerticalScrollIndicator={false}>
         {/* Header */}
         <View style={styles.header}>
@@ -247,7 +320,7 @@ export default function ProveedorPerfilScreen() {
         {!esAdmin && (
           <View style={styles.roleBadge}>
             <Ionicons name="information-circle-outline" size={moderateScale(14)} color={Colors.warning} />
-            <Text style={styles.roleBadgeText}>Puedes registrar compras y pagos. Contacta al administrador para editar o eliminar.</Text>
+            <Text style={styles.roleBadgeText}>Puedes registrar compras y pagos, y corregir la descripción de un registro. Solo el administrador puede eliminar.</Text>
           </View>
         )}
 
@@ -283,7 +356,7 @@ export default function ProveedorPerfilScreen() {
           </TouchableOpacity>
           <TouchableOpacity
             style={[styles.accionBtn, { backgroundColor: Colors.secondary }]}
-            onPress={() => router.push({ pathname: '/proveedores/[id]/movimiento', params: { id, tipo: 'PAGO', entidad: 'proveedor' } })}>
+            onPress={() => router.push({ pathname: '/proveedores/[id]/movimiento', params: { id, tipo: 'PAGO', entidad: 'proveedor', saldoActual: String(saldo) } })}>
             <Ionicons name="cash-outline" size={moderateScale(22)} color={Colors.white} />
             <Text style={styles.accionText}>Pago</Text>
           </TouchableOpacity>
@@ -319,6 +392,12 @@ export default function ProveedorPerfilScreen() {
                   </Text>
                   <Text style={styles.movSaldo}>S/{parseFloat(mov.saldo_resultante).toFixed(2)}</Text>
                 </View>
+                <TouchableOpacity
+                  style={styles.movEliminarBtn}
+                  onPress={() => abrirEditarMovimiento(mov)}
+                >
+                  <Ionicons name="pencil-outline" size={moderateScale(16)} color={Colors.gray400} />
+                </TouchableOpacity>
                 {esAdmin && (
                   <TouchableOpacity
                     style={styles.movEliminarBtn}

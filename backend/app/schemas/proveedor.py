@@ -76,6 +76,21 @@ class MovimientoProveedorCreate(BaseModel):
     detalles: list[DetalleCompraCreate] = []
 
 
+class MovimientoProveedorUpdate(BaseModel):
+    """
+    Edición de un movimiento YA GUARDADO. Deliberadamente NO incluye monto,
+    tipo, ni ningún campo que afecte el saldo (saldo_anterior/resultante,
+    IGV) — esos quedan inmutables una vez creado el movimiento para no
+    romper la integridad del historial financiero. Solo se puede corregir
+    la descripción o el número de comprobante (ej. un error de tipeo).
+    Cualquier usuario del negocio puede usar esto (a diferencia de borrar,
+    que es solo-admin) — ver registrar_movimiento/eliminar_movimiento en
+    proveedores.py.
+    """
+    descripcion: Optional[str] = None
+    numero_comprobante: Optional[str] = None
+
+
 class MovimientoProveedorResponse(BaseModel):
     id: UUID
     tipo: TipoMovimientoProveedor
