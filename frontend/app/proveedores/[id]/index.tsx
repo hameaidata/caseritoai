@@ -1,10 +1,11 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity,
   ActivityIndicator, Alert, TextInput, Modal,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useFocusEffect } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import { format } from 'date-fns';
 import { es } from 'date-fns/locale';
@@ -55,6 +56,18 @@ export default function ProveedorPerfilScreen() {
       cargar();
     }
   }, [ultimoEvento]);
+
+  // Refresca el perfil (saldo + movimientos) cada vez que esta pantalla
+  // vuelve a tener foco - ej. al volver de registrar una compra/pago. El
+  // useEffect de tiempo real de arriba depende del WebSocket (infra de
+  // AWS aun no desplegada), asi que esto es lo que de verdad evita tener
+  // que recargar la app entera a mano para ver el movimiento recien
+  // registrado.
+  useFocusEffect(
+    useCallback(() => {
+      cargar();
+    }, [id])
+  );
 
   const cargar = async () => {
     try {

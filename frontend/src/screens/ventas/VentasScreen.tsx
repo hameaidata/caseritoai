@@ -5,6 +5,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
+import { useFocusEffect } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import { format } from 'date-fns';
 import { es } from 'date-fns/locale';
@@ -91,7 +92,11 @@ export default function VentasScreen() {
   useEffect(() => { cargar(); }, []);
 
   // Tiempo real: si otro dispositivo registra una venta, la lista y el
-  // total del día se refrescan solos.
+  // total del día se refrescan solos. OJO: depende del WebSocket (infra
+  // de AWS aun no desplegada - ver README_DEPLOY.md seccion 14), por eso
+  // el useFocusEffect de abajo es el que de verdad resuelve "no veo la
+  // venta que acabo de registrar" en este mismo dispositivo mientras esa
+  // infra no este lista.
   const ultimoEvento = useRealtimeStore((s) => s.ultimoEvento);
   useEffect(() => {
     if (!ultimoEvento) return;
@@ -99,6 +104,16 @@ export default function VentasScreen() {
       cargar();
     }
   }, [ultimoEvento]);
+
+  // Refresca la lista y el total del dia cada vez que esta pantalla
+  // vuelve a tener foco (ej. al volver de "Nueva venta") - sin esto, solo
+  // cargaba datos al montarse y la venta recien registrada no aparecia
+  // hasta recargar la app entera a mano.
+  useFocusEffect(
+    useCallback(() => {
+      cargar();
+    }, [])
+  );
 
   const irAVenta = useCallback((id: string) => {
     router.push({ pathname: '/ventas/[id]', params: { id } });

@@ -5,6 +5,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
+import { useFocusEffect } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import Toast from 'react-native-toast-message';
 
@@ -86,6 +87,11 @@ export default function ClientesListScreen() {
   // Tiempo real: cuando otro dispositivo crea un cliente o registra un
   // movimiento (fiado/pago), este dispositivo refresca la lista solo —
   // sin que el usuario tenga que hacer pull-to-refresh manualmente.
+  // OJO: esto depende del WebSocket (backend WS_MANAGEMENT_ENDPOINT +
+  // infra de AWS de README_DEPLOY.md seccion 14), que por ahora no esta
+  // desplegado - por eso el refresco de mas abajo (useFocusEffect) es el
+  // que de verdad soluciona "no veo lo que acabo de crear/editar" mientras
+  // esa infra no este lista.
   const ultimoEvento = useRealtimeStore((s) => s.ultimoEvento);
   useEffect(() => {
     if (!ultimoEvento) return;
@@ -93,6 +99,19 @@ export default function ClientesListScreen() {
       cargar(search, soloFavoritos);
     }
   }, [ultimoEvento]);
+
+  // Refresca la lista cada vez que esta pantalla vuelve a tener foco (ej.
+  // al volver de "Nuevo cliente" o del perfil de un cliente tras editarlo
+  // o registrar un movimiento). Antes, sin esto, la pantalla de lista
+  // solo cargaba datos una vez al montarse - como expo-router mantiene
+  // esta pantalla montada bajo las tabs, volver a ella con router.back()
+  // no la remonta, asi que lo recien creado/editado no aparecia hasta
+  // recargar la app entera a mano.
+  useFocusEffect(
+    useCallback(() => {
+      cargar(search, soloFavoritos);
+    }, [search, soloFavoritos])
+  );
 
   const irAPerfil = useCallback((id: string) => {
     router.push({ pathname: '/clientes/[id]', params: { id } });

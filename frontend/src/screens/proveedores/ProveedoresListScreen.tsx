@@ -5,6 +5,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
+import { useFocusEffect } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import Toast from 'react-native-toast-message';
 
@@ -56,7 +57,11 @@ export default function ProveedoresListScreen() {
   }, [search]);
 
   // Tiempo real: si otro dispositivo crea un proveedor o registra una
-  // compra/pago, esta lista (saldos incluidos) se refresca sola.
+  // compra/pago, esta lista (saldos incluidos) se refresca sola. OJO:
+  // depende del WebSocket (infra de AWS aun no desplegada - ver
+  // README_DEPLOY.md seccion 14), por eso el useFocusEffect de abajo es
+  // el que de verdad resuelve "no veo lo que acabo de crear/editar" en
+  // este mismo dispositivo mientras esa infra no este lista.
   const ultimoEvento = useRealtimeStore((s) => s.ultimoEvento);
   useEffect(() => {
     if (!ultimoEvento) return;
@@ -64,6 +69,17 @@ export default function ProveedoresListScreen() {
       cargar(search);
     }
   }, [ultimoEvento]);
+
+  // Refresca la lista cada vez que esta pantalla vuelve a tener foco (ej.
+  // al volver de "Nuevo proveedor" o de su perfil tras editarlo o
+  // registrar un movimiento) - sin esto, la lista solo cargaba datos al
+  // montarse y no se enteraba de lo recien creado/editado hasta recargar
+  // la app entera a mano.
+  useFocusEffect(
+    useCallback(() => {
+      cargar(search);
+    }, [search])
+  );
 
   const irAPerfil = useCallback((id: string) => {
     router.push({ pathname: '/proveedores/[id]', params: { id } });
