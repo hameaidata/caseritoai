@@ -592,8 +592,8 @@ nuevo `EXPO_PUBLIC_API_URL` como actualización OTA (previa autorización en
 
 Resuelve el pedido de que un fiado, un pago o una venta registrada en un
 dispositivo aparezca solo (sin pull-to-refresh) en cualquier otro
-dispositivo logueado al mismo negocio. Piezas nuevas, ya en el repo pero
-sin desplegar todavía:
+dispositivo logueado al mismo negocio. Ya desplegado (2026-07-15) —
+piezas:
 
 - `backend/app/websocket_handler.py` — handler de `$connect`/`$disconnect`
   para una **segunda función Lambda** (`caseritoai-ws`), misma imagen de
@@ -608,10 +608,10 @@ sin desplegar todavía:
   — cliente WebSocket que se conecta al loguearse y reconecta solo si se
   cae; las pantallas de clientes ya escuchan sus eventos.
 
-Si no completas esta sección, la app sigue funcionando exactamente igual
-que hoy (las pantallas cargan datos al abrirse, sin el empujón en tiempo
-real) — `notificar_negocio()` es un no-op mientras `WS_MANAGEMENT_ENDPOINT`
-esté vacío.
+Si algún día se desarma esta infraestructura, la app sigue funcionando
+igual (las pantallas ya tienen un refresco propio al volver a tener foco,
+ver commit `6517a46`) — `notificar_negocio()` es un no-op en cuanto
+`WS_MANAGEMENT_ENDPOINT` quede vacío, no rompe nada.
 
 ### 14.1. Tabla DynamoDB de conexiones
 
@@ -673,13 +673,17 @@ aws iam put-role-policy --role-name caseritoai-ws-lambda-execution-role --policy
 ```
 
 **Crear la función**, con el comando (`--image-config`) apuntando al
-handler de WebSocket en vez del que usa `caseritoai-api` por defecto:
+handler de WebSocket en vez del que usa `caseritoai-api` por defecto. El
+JSON va en un archivo (`infra/aws/caseritoai-ws-image-config.json`, ya en
+el repo, sin datos sensibles) en vez de inline — pasarlo directo como
+`'{"Command":["..."]}'` falla en PowerShell con "Invalid JSON" porque las
+comillas dobles se pierden al cruzar backticks de línea:
 
 ```powershell
 aws lambda create-function --function-name caseritoai-ws --package-type Image `
   --code ImageUri="$($env:AWS_ACCOUNT_ID).dkr.ecr.$($env:AWS_REGION).amazonaws.com/caseritoai-api:latest" `
   --role "arn:aws:iam::$($env:AWS_ACCOUNT_ID):role/caseritoai-ws-lambda-execution-role" `
-  --image-config '{"Command":["app.websocket_handler.handler"]}' `
+  --image-config file://infra/aws/caseritoai-ws-image-config.json `
   --timeout 10 --memory-size 256 --architectures x86_64 --tags Project=caseritoai
 
 aws lambda wait function-active --function-name caseritoai-ws
@@ -806,14 +810,13 @@ aws iam delete-role-policy --role-name caseritoai-lambda-execution-role --policy
 
 ### 14.5. CI/CD: que cada deploy también actualice `caseritoai-ws`
 
-`.github/workflows/deploy-caseritoai.yml` ya tiene estos dos steps al
-final del job (agregados de antemano, con `continue-on-error: true`
-mientras `caseritoai-ws` no existe — así el deploy de `caseritoai-api`
-sigue en verde aunque todavía no hayas armado esta sección):
+Ya hecho en el repo — `.github/workflows/deploy-caseritoai.yml` tiene
+estos dos steps al final del job, sin `continue-on-error` (la función
+`caseritoai-ws` ya existe, así que un fallo real acá sí tumba el
+workflow):
 
 ```yaml
       - name: Actualizar código de la función Lambda de WebSocket
-        continue-on-error: true
         run: |
           aws lambda update-function-code \
             --function-name caseritoai-ws \
@@ -821,34 +824,33 @@ sigue en verde aunque todavía no hayas armado esta sección):
             --publish
 
       - name: Esperar a que el update de WebSocket termine
-        continue-on-error: true
         run: |
           aws lambda wait function-updated \
             --function-name caseritoai-ws
 ```
 
-Una vez que completes 14.1 a 14.4 (la función `caseritoai-ws` ya existe),
-quita las dos líneas `continue-on-error: true` de estos steps — así
-cualquier fallo real al actualizarla sí te avisa.
+La política de IAM del usuario de CI/CD (`backend/iam-policy-github-actions.json`)
+ya incluía permisos sobre `caseritoai-ws` desde que se creó — no hizo
+falta tocarla.
 
 ### 14.6. Apuntar el frontend al WebSocket
 
-EAS no permite valores vacíos en `env` (`eas build` falla con "is not
-allowed to be empty" si lo dejas como `""`) — por eso `EXPO_PUBLIC_WS_URL`
-NO está en `eas.json` todavía. Agrégalo recién acá, con el valor real:
+Ya hecho en el repo:
 
-```powershell
-# En frontend/eas.json, dentro de build.preview.env Y build.production.env,
-# agrega la línea (junto a EXPO_PUBLIC_API_URL):
-#   "EXPO_PUBLIC_WS_URL": "wss://xxxxx.execute-api.us-east-1.amazonaws.com/production"
-# usando el valor real de $env:WS_URL del paso 14.3.
-```
+- `frontend/eas.json` → `build.preview.env` y `build.production.env` →
+  `EXPO_PUBLIC_WS_URL` con el valor real (por si algún día se corre `eas
+  build` manual para un APK de prueba).
+- `.github/workflows/deploy-frontend-build.yml` → mismo valor, leído de
+  una GitHub Actions **Variable** (no Secret, no es sensible) en el paso
+  "Compilar y firmar el .aab con Gradle" — este workflow no lee
+  `eas.json`, arma el `.aab` directo con Gradle.
+- `.github/workflows/deploy-frontend-ota.yml` → ya estaba preparado para
+  leer la misma Variable (`${{ vars.EXPO_PUBLIC_WS_URL }}`).
 
-Para la rama de OTA (`deploy-frontend-ota.yml`, que no lee `eas.json`):
-**GitHub → Settings → Secrets and variables → Actions → pestaña
-"Variables" → New repository variable** → `EXPO_PUBLIC_WS_URL` = tu
-`$env:WS_URL` (`wss://...`). El workflow ya está preparado para leerla
-(`${{ vars.EXPO_PUBLIC_WS_URL }}`) sin más cambios de código.
+Falta un solo paso manual (no hay API para esto): **GitHub → Settings →
+Secrets and variables → Actions → pestaña "Variables" → New repository
+variable** → `EXPO_PUBLIC_WS_URL` = tu `$env:WS_URL` (`wss://...` del
+paso 14.3).
 
 **Prueba de punta a punta:**
 
