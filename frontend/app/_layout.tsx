@@ -46,8 +46,8 @@ export default function RootLayout() {
   const {
     loadToken,
     loadingInicial,
-    registrarSalidaASegundoPlano,
-    verificarSesionAlVolverAPrimerPlano,
+    pausarRealtimeEnSegundoPlano,
+    reanudarRealtimeAlVolverAPrimerPlano,
   } = useAuthStore();
 
   useEffect(() => {
@@ -55,22 +55,23 @@ export default function RootLayout() {
   }, []);
 
   useEffect(() => {
-    // Sesion estilo apps bancarias: una salida corta a segundo plano (elegir
-    // un archivo Excel para importar, conceder el permiso de microfono al
-    // grabar un fiado por voz, apagar la pantalla un momento) NO cierra la
-    // sesion. Solo se pide iniciar sesion de nuevo si la app estuvo fuera de
-    // primer plano mas de 5 minutos (ver UMBRAL_INACTIVIDAD_MS en
-    // authStore.ts) - la logica completa vive ahi, aca solo se avisa de cada
-    // transicion.
+    // El token dura mientras exista actividad (ver comentario largo en
+    // authStore.ts): salir a segundo plano NUNCA cierra la sesion, sin
+    // importar el tiempo ni el motivo (elegir un archivo Excel, conceder el
+    // permiso de contactos/microfono al importar un cliente o grabar un
+    // fiado por voz, apagar la pantalla, etc). La unica sesion vive en el
+    // token de SecureStore, que se invalida solo con logout() manual o un
+    // 401 real del backend. Esto solo pausa/reanuda el WebSocket de tiempo
+    // real al salir/volver de segundo plano.
     const subscripcion = AppState.addEventListener('change', (siguienteEstado) => {
       if (siguienteEstado === 'background') {
-        registrarSalidaASegundoPlano();
+        pausarRealtimeEnSegundoPlano();
       } else if (siguienteEstado === 'active') {
-        verificarSesionAlVolverAPrimerPlano();
+        reanudarRealtimeAlVolverAPrimerPlano();
       }
     });
     return () => subscripcion.remove();
-  }, [registrarSalidaASegundoPlano, verificarSesionAlVolverAPrimerPlano]);
+  }, [pausarRealtimeEnSegundoPlano, reanudarRealtimeAlVolverAPrimerPlano]);
 
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
