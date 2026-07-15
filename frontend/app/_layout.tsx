@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { AppState, StyleSheet, View } from 'react-native';
 import { Stack, useRouter, useSegments } from 'expo-router';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -43,11 +43,27 @@ function AuthGuard() {
 }
 
 export default function RootLayout() {
-  const { loadToken, loadingInicial } = useAuthStore();
+  const { loadToken, loadingInicial, cerrarSesionPorSalirDeLaApp } = useAuthStore();
 
   useEffect(() => {
     loadToken();
   }, []);
+
+  useEffect(() => {
+    // Pedido explicito del desarrollador: la sesion no debe mantenerse
+    // mientras la app esta fuera de primer plano - cada vez que se
+    // minimiza, se cambia a otra app o se cierra, se cierra la sesion de
+    // inmediato. Asi, al volver a abrir la app (siga o no viva la
+    // instancia de JS, o el proceso haya sido matado del todo) no
+    // encuentra token guardado y AuthGuard redirige a login, sin importar
+    // si el token seguia siendo valido en el backend.
+    const subscripcion = AppState.addEventListener('change', (siguienteEstado) => {
+      if (siguienteEstado === 'background') {
+        cerrarSesionPorSalirDeLaApp();
+      }
+    });
+    return () => subscripcion.remove();
+  }, [cerrarSesionPorSalirDeLaApp]);
 
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>

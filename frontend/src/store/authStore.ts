@@ -55,6 +55,16 @@ interface AuthState {
   // borraba cache o reinstalaba, que era la unica forma de forzar una
   // relectura de SecureStore (ya vacio) y recien ahi volver al login.
   cerrarSesionLocal: () => void;
+  // Pedido explicito del desarrollador: la sesion NO debe mantenerse
+  // mientras la app esta fuera de primer plano. Se llama desde el listener
+  // de AppState en _layout.tsx cada vez que la app pasa a 'background'
+  // (se minimiza, se cambia a otra app, se apaga la pantalla, o se
+  // desliza para cerrarla). Borra el token de SecureStore de inmediato -
+  // asi, sin importar si el token seguia siendo valido en el backend, la
+  // proxima vez que se abra la app (ya sea que solo estuviera en segundo
+  // plano, o que el proceso haya sido matado del todo) no encuentra token
+  // guardado y pide usuario/contrasena de nuevo.
+  cerrarSesionPorSalirDeLaApp: () => Promise<void>;
 }
 
 const PERSONALIZACION_DEFAULT: Personalizacion = {
@@ -277,6 +287,22 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   cerrarSesionLocal: () => {
+    desconectarRealtime();
+    set({ token: null, usuario: null, personalizacion: PERSONALIZACION_DEFAULT, loading: false });
+  },
+
+  cerrarSesionPorSalirDeLaApp: async () => {
+    const { token } = get();
+    if (!token) return;
+    try {
+      await SecureStore.deleteItemAsync('access_token');
+    } catch (error) {
+      // Si falla el borrado, igual limpiamos el estado en memoria - lo
+      // peor que puede pasar es que el token quede huerfano en el
+      // Keystore, pero la app ya no lo va a usar (AuthGuard redirige a
+      // login apenas `token` pasa a null).
+      errorLogger.log(error, 'Auth/cerrarSesionPorSalirDeLaApp:SecureStore');
+    }
     desconectarRealtime();
     set({ token: null, usuario: null, personalizacion: PERSONALIZACION_DEFAULT, loading: false });
   },
