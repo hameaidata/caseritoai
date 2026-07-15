@@ -9,6 +9,7 @@ import { Ionicons } from '@expo/vector-icons';
 import * as FileSystem from 'expo-file-system';
 import { Colors, Typography, Spacing, Radius, moderateScale } from '../../theme';
 import { solicitarPermisoMicrofono } from '../../services/permisos';
+import { errorLogger } from '../../services/errorLogger';
 
 // Preset para voz con buena precisión para Whisper:
 // 44.1kHz mono 64kbps — balance entre tamaño y precisión de reconocimiento.
@@ -85,6 +86,13 @@ export const BotonVoz: React.FC<BotonVozProps> = memo(({ onAudioReady, onError, 
         ])
       ).start();
     } catch (e) {
+      // Antes esto se tragaba en silencio si el componente que usa
+      // BotonVoz no conectaba el prop `onError` (pasaba en la pantalla de
+      // fiados/pagos/compras) - tocar el botón no hacía absolutamente nada
+      // visible: ni diálogo de permiso, ni animación, ni error. Ahora
+      // siempre queda registrado en el log de errores (visible en
+      // Soporte) sin importar si la pantalla que lo usa conecta onError.
+      errorLogger.log(e, 'BotonVoz/iniciarGrabacion');
       onError?.('Error al iniciar grabación');
     }
   };
@@ -107,6 +115,7 @@ export const BotonVoz: React.FC<BotonVozProps> = memo(({ onAudioReady, onError, 
         onAudioReady(base64);
       }
     } catch (e) {
+      errorLogger.log(e, 'BotonVoz/detenerGrabacion');
       onError?.('Error al procesar audio');
     }
   };

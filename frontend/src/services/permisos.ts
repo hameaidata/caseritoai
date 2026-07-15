@@ -3,6 +3,8 @@ import * as Contacts from 'expo-contacts';
 import { Audio } from 'expo-av';
 import * as Notifications from 'expo-notifications';
 import * as ImagePicker from 'expo-image-picker';
+import { conLimiteDeTiempo } from '../utils/conLimiteDeTiempo';
+import { errorLogger } from './errorLogger';
 
 const abrirConfiguracion = () => Linking.openSettings();
 
@@ -29,7 +31,27 @@ const mostrarDialogoNegado = (permiso: string) => {
 };
 
 export const solicitarPermisoMicrofono = async (): Promise<boolean> => {
-  const { status: actual } = await Audio.getPermissionsAsync();
+  // Igual que el bug ya conocido de SecureStore (ver authStore.ts): una
+  // llamada a un módulo nativo puede quedarse colgada sin resolver NI
+  // rechazar nunca - sin este límite, tocar el botón de micrófono no hacía
+  // absolutamente nada (ni diálogo de permiso, ni animación de grabación,
+  // ni ningún error visible) porque el await de abajo nunca devolvía nada.
+  // Solo se protege esta llamada (getPermissionsAsync) y no
+  // requestPermissionsAsync más abajo, porque esa segunda sí espera a que
+  // el usuario responda al diálogo del sistema — ponerle un límite corto
+  // ahí cortaría una decisión legítima del usuario que solo se está
+  // demorando en tocar "Permitir".
+  let actual: string;
+  try {
+    const resultado = await conLimiteDeTiempo(
+      Audio.getPermissionsAsync(), 8000, 'Tiempo de espera agotado consultando el permiso de micrófono'
+    );
+    actual = resultado.status;
+  } catch (error) {
+    errorLogger.log(error, 'Permisos/solicitarPermisoMicrofono:getPermissionsAsync');
+    return false;
+  }
+
   if (actual === 'granted') return true;
 
   if (actual === 'denied') {
@@ -42,8 +64,13 @@ export const solicitarPermisoMicrofono = async (): Promise<boolean> => {
       'Permiso de micrófono',
       'CaseritoAI necesita el micrófono para que puedas registrar fiados y pagos por voz. Sin este permiso, solo podrás ingresar datos manualmente.',
       async () => {
-        const { status } = await Audio.requestPermissionsAsync();
-        resolve(status === 'granted');
+        try {
+          const { status } = await Audio.requestPermissionsAsync();
+          resolve(status === 'granted');
+        } catch (error) {
+          errorLogger.log(error, 'Permisos/solicitarPermisoMicrofono:requestPermissionsAsync');
+          resolve(false);
+        }
       }
     );
   });

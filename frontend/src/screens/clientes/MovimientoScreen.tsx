@@ -321,7 +321,10 @@ export default function MovimientoScreen() {
                 <Text style={styles.procesandoText}>Interpretando con IA...</Text>
               </View>
             ) : (
-              <BotonVoz onAudioReady={procesarAudio} />
+              <BotonVoz
+                onAudioReady={procesarAudio}
+                onError={(msg) => Toast.show({ type: 'error', text1: msg })}
+              />
             )}
             <TouchableOpacity onPress={() => setModoManual(true)} style={styles.manualLink}>
               <Ionicons name="create-outline" size={moderateScale(14)} color={Colors.primary} />
@@ -510,7 +513,10 @@ export default function MovimientoScreen() {
           {cargandoVoz ? (
             <ActivityIndicator color={Colors.white} />
           ) : (
-            <BotonVoz onAudioReady={procesarAudio} />
+            <BotonVoz
+              onAudioReady={procesarAudio}
+              onError={(msg) => Toast.show({ type: 'error', text1: msg })}
+            />
           )}
         </View>
       )}
