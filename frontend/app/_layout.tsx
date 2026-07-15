@@ -43,27 +43,34 @@ function AuthGuard() {
 }
 
 export default function RootLayout() {
-  const { loadToken, loadingInicial, cerrarSesionPorSalirDeLaApp } = useAuthStore();
+  const {
+    loadToken,
+    loadingInicial,
+    registrarSalidaASegundoPlano,
+    verificarSesionAlVolverAPrimerPlano,
+  } = useAuthStore();
 
   useEffect(() => {
     loadToken();
   }, []);
 
   useEffect(() => {
-    // Pedido explicito del desarrollador: la sesion no debe mantenerse
-    // mientras la app esta fuera de primer plano - cada vez que se
-    // minimiza, se cambia a otra app o se cierra, se cierra la sesion de
-    // inmediato. Asi, al volver a abrir la app (siga o no viva la
-    // instancia de JS, o el proceso haya sido matado del todo) no
-    // encuentra token guardado y AuthGuard redirige a login, sin importar
-    // si el token seguia siendo valido en el backend.
+    // Sesion estilo apps bancarias: una salida corta a segundo plano (elegir
+    // un archivo Excel para importar, conceder el permiso de microfono al
+    // grabar un fiado por voz, apagar la pantalla un momento) NO cierra la
+    // sesion. Solo se pide iniciar sesion de nuevo si la app estuvo fuera de
+    // primer plano mas de 5 minutos (ver UMBRAL_INACTIVIDAD_MS en
+    // authStore.ts) - la logica completa vive ahi, aca solo se avisa de cada
+    // transicion.
     const subscripcion = AppState.addEventListener('change', (siguienteEstado) => {
       if (siguienteEstado === 'background') {
-        cerrarSesionPorSalirDeLaApp();
+        registrarSalidaASegundoPlano();
+      } else if (siguienteEstado === 'active') {
+        verificarSesionAlVolverAPrimerPlano();
       }
     });
     return () => subscripcion.remove();
-  }, [cerrarSesionPorSalirDeLaApp]);
+  }, [registrarSalidaASegundoPlano, verificarSesionAlVolverAPrimerPlano]);
 
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>

@@ -5,6 +5,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter, useLocalSearchParams } from 'expo-router';
+import { useFocusEffect } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import { ventasApi } from '../../src/services/api';
 import { useAuthStore } from '../../src/store/authStore';
@@ -51,6 +52,14 @@ export default function VentaDetalleScreen() {
   }, [id]);
 
   useEffect(() => { cargar(); }, [cargar]);
+
+  // Recarga al volver a esta pantalla (ej. si se anuló desde otro
+  // dispositivo mientras esta pantalla seguía abierta en segundo plano).
+  useFocusEffect(
+    useCallback(() => {
+      cargar();
+    }, [cargar])
+  );
 
   const confirmarAnular = () => {
     if (!esAdmin) return;

@@ -1,10 +1,11 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity,
   ActivityIndicator, Alert,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useFocusEffect } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import { format } from 'date-fns';
 import { es } from 'date-fns/locale';
@@ -36,6 +37,14 @@ export default function ProductoDetalleScreen() {
   const [ajusteVisible, setAjusteVisible] = useState(false);
 
   useEffect(() => { cargar(); }, [id]);
+
+  // Recarga al volver a esta pantalla (ej. tras un ajuste de stock hecho
+  // desde otro dispositivo, o una venta que descontó este producto).
+  useFocusEffect(
+    useCallback(() => {
+      cargar();
+    }, [id])
+  );
 
   const cargar = async () => {
     try {

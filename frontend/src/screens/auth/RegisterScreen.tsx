@@ -14,6 +14,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { Input } from '../../components/common/Input';
 import { Button } from '../../components/common/Button';
 import { useAuthStore } from '../../store/authStore';
+import { mensajeErrorApi } from '../../utils/mensajeErrorApi';
 import { Colors, Typography, Spacing, moderateScale } from '../../theme';
 
 const schema = z.object({
@@ -53,7 +54,7 @@ export default function RegisterScreen() {
       );
       router.replace('/(tabs)');
     } catch (e: any) {
-      const msg = e.response?.data?.detail || 'Error al registrar';
+      const msg = mensajeErrorApi(e, 'Error al registrar');
       Toast.show({ type: 'error', text1: msg });
     }
   };

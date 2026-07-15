@@ -55,16 +55,15 @@ interface AuthState {
   // borraba cache o reinstalaba, que era la unica forma de forzar una
   // relectura de SecureStore (ya vacio) y recien ahi volver al login.
   cerrarSesionLocal: () => void;
-  // Pedido explicito del desarrollador: la sesion NO debe mantenerse
-  // mientras la app esta fuera de primer plano. Se llama desde el listener
-  // de AppState en _layout.tsx cada vez que la app pasa a 'background'
-  // (se minimiza, se cambia a otra app, se apaga la pantalla, o se
-  // desliza para cerrarla). Borra el token de SecureStore de inmediato -
-  // asi, sin importar si el token seguia siendo valido en el backend, la
-  // proxima vez que se abra la app (ya sea que solo estuviera en segundo
-  // plano, o que el proceso haya sido matado del todo) no encuentra token
-  // guardado y pide usuario/contrasena de nuevo.
-  cerrarSesionPorSalirDeLaApp: () => Promise<void>;
+  // Sesion estilo apps bancarias (pedido del desarrollador, revirtiendo el
+  // cierre inmediato de una version anterior): salir de la app brevemente
+  // (cambiar a otra app para elegir un archivo a importar, un dialogo de
+  // permiso de microfono, apagar la pantalla un momento, etc.) NO debe
+  // cerrar la sesion. Solo se cierra si la app estuvo en segundo plano (o
+  // el proceso matado del todo) mas de UMBRAL_INACTIVIDAD_MS. Se llama
+  // desde el listener de AppState en _layout.tsx.
+  registrarSalidaASegundoPlano: () => Promise<void>;
+  verificarSesionAlVolverAPrimerPlano: () => Promise<void>;
 }
 
 const PERSONALIZACION_DEFAULT: Personalizacion = {
@@ -105,6 +104,56 @@ function conLimiteDeTiempo<T>(promesa: Promise<T>, ms: number, mensaje: string):
     promesa,
     new Promise<T>((_, reject) => setTimeout(() => reject(new Error(mensaje)), ms)),
   ]);
+}
+
+// Umbral tipo apps bancarias: cuanto puede estar la app en segundo plano (o
+// el proceso matado del todo) antes de pedir usuario/contrasena de nuevo.
+// Una interrupcion corta (elegir un archivo Excel para importar clientes,
+// el dialogo de permiso de microfono para grabar un fiado por voz, apagar
+// la pantalla un momento) NO debe cerrar la sesion - solo una ausencia
+// larga de verdad.
+const UMBRAL_INACTIVIDAD_MS = 5 * 60 * 1000; // 5 minutos
+
+const CLAVE_MARCA_SEGUNDO_PLANO = 'ultima_salida_segundo_plano';
+
+// Guarda la marca de tiempo al salir a segundo plano. Se guarda en
+// SecureStore (no en memoria/Zustand) porque tiene que sobrevivir a que el
+// proceso se mate del todo (deslizar la app para cerrarla) - Zustand se
+// reinicia de cero en ese caso, SecureStore no.
+async function _marcarSalidaASegundoPlano(): Promise<void> {
+  try {
+    await SecureStore.setItemAsync(CLAVE_MARCA_SEGUNDO_PLANO, String(Date.now()));
+  } catch {
+    // Si falla el guardado, en el peor caso se trata la vuelta como "dentro
+    // del umbral" (no hay marca = no se cierra sesion) - preferible a cerrar
+    // sesion de mas por un fallo de escritura que nada tiene que ver con la
+    // validez del token.
+  }
+}
+
+// true si paso mas de UMBRAL_INACTIVIDAD_MS desde la ultima vez que la app
+// salio a segundo plano. Si no hay marca guardada (primera apertura, o ya se
+// limpio), se considera que NO excedio el umbral.
+async function _tiempoInactivoExcedeUmbral(): Promise<boolean> {
+  try {
+    const marca = await SecureStore.getItemAsync(CLAVE_MARCA_SEGUNDO_PLANO);
+    if (!marca) return false;
+    const desde = parseInt(marca, 10);
+    if (isNaN(desde)) return false;
+    return (Date.now() - desde) > UMBRAL_INACTIVIDAD_MS;
+  } catch {
+    return false;
+  }
+}
+
+async function _limpiarMarcaSegundoPlano(): Promise<void> {
+  try {
+    await SecureStore.deleteItemAsync(CLAVE_MARCA_SEGUNDO_PLANO);
+  } catch {
+    // No pasa nada si no se pudo borrar - la proxima vez que se lea, si la
+    // marca quedo vieja, ya va a exceder el umbral igual (o ya fue
+    // sobreescrita por la siguiente salida a segundo plano).
+  }
 }
 
 type SesionCargada = { usuario: AuthState['usuario']; personalizacion: Personalizacion };
@@ -176,6 +225,19 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     }
 
     if (!token) {
+      set({ token: null, usuario: null, personalizacion: PERSONALIZACION_DEFAULT, loadingInicial: false });
+      return;
+    }
+
+    // Cubre el caso de que el proceso haya sido matado del todo (deslizar la
+    // app para cerrarla) mientras estuvo mas de UMBRAL_INACTIVIDAD_MS fuera
+    // de primer plano - acá no hay un listener de AppState corriendo
+    // todavia (recien se esta creando el JS), asi que este chequeo tiene que
+    // vivir en loadToken() tambien, no solo en verificarSesionAlVolverAPrimerPlano.
+    const inactivoDemasiado = await _tiempoInactivoExcedeUmbral();
+    await _limpiarMarcaSegundoPlano();
+    if (inactivoDemasiado) {
+      try { await SecureStore.deleteItemAsync('access_token'); } catch { /* ver comentario de arriba */ }
       set({ token: null, usuario: null, personalizacion: PERSONALIZACION_DEFAULT, loadingInicial: false });
       return;
     }
@@ -291,9 +353,35 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     set({ token: null, usuario: null, personalizacion: PERSONALIZACION_DEFAULT, loading: false });
   },
 
-  cerrarSesionPorSalirDeLaApp: async () => {
+  registrarSalidaASegundoPlano: async () => {
     const { token } = get();
     if (!token) return;
+    await _marcarSalidaASegundoPlano();
+    // Se corta el WebSocket de tiempo real mientras esta en segundo plano -
+    // Android igual restringe/mata conexiones de red en background, asi que
+    // no vale la pena mantenerla viva. Se reconecta sola en
+    // verificarSesionAlVolverAPrimerPlano si la sesion sigue activa.
+    desconectarRealtime();
+  },
+
+  verificarSesionAlVolverAPrimerPlano: async () => {
+    const { token } = get();
+    if (!token) { await _limpiarMarcaSegundoPlano(); return; }
+
+    const excedioElUmbral = await _tiempoInactivoExcedeUmbral();
+    await _limpiarMarcaSegundoPlano();
+
+    if (!excedioElUmbral) {
+      // Dentro del umbral (ej. solo fue a elegir un archivo o a conceder un
+      // permiso) - la sesion se mantiene, igual que en una app bancaria.
+      conectarRealtime(token);
+      return;
+    }
+
+    // Paso mas de UMBRAL_INACTIVIDAD_MS en segundo plano (o el proceso fue
+    // matado y reabierto despues de ese tiempo) - por seguridad se pide
+    // iniciar sesion de nuevo, sin importar si el token seguia siendo
+    // valido en el backend.
     try {
       await SecureStore.deleteItemAsync('access_token');
     } catch (error) {
@@ -301,9 +389,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       // peor que puede pasar es que el token quede huerfano en el
       // Keystore, pero la app ya no lo va a usar (AuthGuard redirige a
       // login apenas `token` pasa a null).
-      errorLogger.log(error, 'Auth/cerrarSesionPorSalirDeLaApp:SecureStore');
+      errorLogger.log(error, 'Auth/verificarSesionAlVolverAPrimerPlano:SecureStore');
     }
-    desconectarRealtime();
     set({ token: null, usuario: null, personalizacion: PERSONALIZACION_DEFAULT, loading: false });
   },
 

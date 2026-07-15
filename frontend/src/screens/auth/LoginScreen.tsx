@@ -13,6 +13,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Input } from '../../components/common/Input';
 import { Button } from '../../components/common/Button';
 import { useAuthStore } from '../../store/authStore';
+import { mensajeErrorApi } from '../../utils/mensajeErrorApi';
 import { Colors, Typography, Spacing, moderateScale } from '../../theme';
 
 const schema = z.object({
@@ -34,7 +35,7 @@ export default function LoginScreen() {
       await login(data.email, data.password);
       router.replace('/(tabs)');
     } catch (e: any) {
-      const msg = e.response?.data?.detail || 'Error al iniciar sesión';
+      const msg = mensajeErrorApi(e, 'Error al iniciar sesión');
       Toast.show({ type: 'error', text1: msg });
     }
   };

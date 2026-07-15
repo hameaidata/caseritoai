@@ -15,6 +15,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
+import { useFocusEffect } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import { Audio } from 'expo-av';
 import { readAsStringAsync, EncodingType } from 'expo-file-system';
@@ -111,6 +112,16 @@ export default function NuevaVentaScreen() {
   useEffect(() => {
     cargarCatalogo();
   }, [cargarCatalogo]);
+
+  // Recarga el catálogo (precios/stock) al volver a esta pantalla — evita
+  // vender con precios o stock desactualizados si algo cambió en otro
+  // dispositivo mientras el usuario tenía esta pantalla en segundo plano.
+  // No toca el carrito (`lineas`) ya armado.
+  useFocusEffect(
+    useCallback(() => {
+      cargarCatalogo();
+    }, [cargarCatalogo])
+  );
 
   // ── Búsqueda de productos ────────────────────────────────────────────────────
 

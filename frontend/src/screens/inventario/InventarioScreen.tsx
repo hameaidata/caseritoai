@@ -5,6 +5,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
+import { useFocusEffect } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import Toast from 'react-native-toast-message';
 import * as FileSystem from 'expo-file-system';
@@ -102,6 +103,14 @@ export default function InventarioScreen() {
     const t = setTimeout(() => cargar(search, soloAlertas), 400);
     return () => clearTimeout(t);
   }, [search, soloAlertas]);
+
+  // Recarga al volver a esta pantalla (ej. tras registrar una venta o un
+  // ajuste de stock en otra pestaña) — sin esto había que refrescar a mano.
+  useFocusEffect(
+    useCallback(() => {
+      cargar(search, soloAlertas);
+    }, [search, soloAlertas])
+  );
 
   const irAProducto = useCallback((id: string) => {
     router.push({ pathname: '/inventario/[id]', params: { id } });
