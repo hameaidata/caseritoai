@@ -73,11 +73,19 @@ def _send_smtp(to_email: str, subject: str, html_body: str, text_body: str) -> N
     msg.attach(MIMEText(html_body, "html", "utf-8"))
 
     context = ssl.create_default_context()
+    # .strip(): una contraseña de aplicación de Gmail pegada desde el panel de
+    # Google (o desde un archivo de variables de entorno) a veces arrastra un
+    # espacio o salto de línea invisible al principio/final - Gmail rechaza
+    # eso como credencial inválida (535 "Username and Password not accepted")
+    # aunque la contraseña en sí sea correcta. No afecta contraseñas que ya
+    # estaban limpias.
+    usuario_smtp = settings.SMTP_USER.strip()
+    password_smtp = settings.SMTP_PASSWORD.strip()
     with smtplib.SMTP(settings.SMTP_HOST, settings.SMTP_PORT, timeout=10) as server:
         server.ehlo()
         server.starttls(context=context)
-        server.login(settings.SMTP_USER, settings.SMTP_PASSWORD)
-        server.sendmail(settings.SMTP_USER, to_email, msg.as_string())
+        server.login(usuario_smtp, password_smtp)
+        server.sendmail(usuario_smtp, to_email, msg.as_string())
         log.info(f"[SMTP] Email enviado a {to_email}")
 
 
