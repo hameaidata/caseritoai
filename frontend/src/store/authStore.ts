@@ -143,9 +143,22 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     // visible en ningun lado (ni Soporte, ni el backend, porque ni
     // siquiera llegaba a hacer una peticion). Esto explica el bug de
     // "se queda cargando al reabrir la app tras solo minimizarla".
+    //
+    // El try/catch solo protege contra una excepcion - no contra una
+    // promesa que nunca se resuelve ni se rechaza. Y eso es justo lo que
+    // puede pasar: cuando el usuario DESLIZA la app para cerrarla (matando
+    // el proceso de verdad, no solo mandarla a segundo plano) y la reabre
+    // enseguida, el Keystore de Android a veces no esta listo todavia y
+    // getItemAsync se queda colgado sin nunca resolver. Por eso esta
+    // lectura tambien necesita el mismo timeout que usa el resto del
+    // archivo (conLimiteDeTiempo) - si no responde en unos segundos, se
+    // trata como si no hubiera token y se suelta loadingInicial, en vez de
+    // dejar al usuario mirando la pantalla de carga para siempre.
     let token: string | null = null;
     try {
-      token = await SecureStore.getItemAsync('access_token');
+      token = await conLimiteDeTiempo(
+        SecureStore.getItemAsync('access_token'), 8000, 'Tiempo de espera agotado leyendo la sesion guardada'
+      );
     } catch (error: any) {
       errorLogger.log(error, 'Auth/loadToken:SecureStore-fallo');
       set({ token: null, usuario: null, personalizacion: PERSONALIZACION_DEFAULT, loadingInicial: false });
