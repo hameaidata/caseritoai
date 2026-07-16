@@ -15,6 +15,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import * as Updates from 'expo-updates';
 import Toast from 'react-native-toast-message';
+import { errorLogger } from '../services/errorLogger';
 
 interface EstadoOTA {
   disponible: boolean;
@@ -27,12 +28,32 @@ export function useActualizacionOTA() {
   const verificar = useCallback(async () => {
     if (__DEV__) return;
     try {
+      // Diagnostico: queda en Soporte con que update esta corriendo
+      // ahora mismo y a que canal esta consultando. Antes esto no se
+      // registraba en ningun lado - si checkForUpdateAsync fallaba (red,
+      // servidor de u.expo.dev, config del build), el usuario no veia
+      // absolutamente nada y no habia forma de saber por que, ni siquiera
+      // revisando Soporte (mismo patron de fallo silencioso que tenia el
+      // boton de voz).
+      errorLogger.log(
+        new Error(
+          `Chequeo OTA - updateId actual: ${Updates.updateId ?? '(build nativo, sin OTA aplicado aun)'} - ` +
+          `runtimeVersion: ${Updates.runtimeVersion ?? 'desconocido'} - canal: ${Updates.channel ?? 'desconocido'}`
+        ),
+        'OTA/verificar:info'
+      );
       const resultado = await Updates.checkForUpdateAsync();
       setEstado((prev) => ({ ...prev, disponible: resultado.isAvailable }));
+      if (!resultado.isAvailable) {
+        errorLogger.log(new Error('checkForUpdateAsync devolvio isAvailable=false'), 'OTA/verificar:no-disponible');
+      }
     } catch (error) {
       // Sin red, o Updates no disponible en este build (ej. Expo Go) — no
-      // debe romper la app, solo no se muestra el aviso.
+      // debe romper la app, solo no se muestra el aviso. Pero SI queda
+      // registrado en Soporte para poder diagnosticar sin acceso al
+      // celular.
       console.warn('[useActualizacionOTA] No se pudo verificar actualización OTA:', error);
+      errorLogger.log(error, 'OTA/verificar:excepcion');
     }
   }, []);
 
