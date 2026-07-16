@@ -149,37 +149,54 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
     // CRITICO: esta lectura NO puede quedar sin proteger. En Android, el
     // almacenamiento cifrado que usa SecureStore (Keystore) a veces lanza
-    // una excepcion al reabrir la app desde segundo plano (el sistema pudo
-    // haber invalidado la clave de cifrado mientras el proceso estaba
-    // pausado/matado). Sin este try/catch, esa excepcion se escapaba de
-    // loadToken() ANTES de llegar a poner loadingInicial en false - la app
-    // se quedaba en la pantalla de carga para siempre, sin ningun error
-    // visible en ningun lado (ni Soporte, ni el backend, porque ni
-    // siquiera llegaba a hacer una peticion). Esto explica el bug de
-    // "se queda cargando al reabrir la app tras solo minimizarla".
+    // una excepcion o se queda colgada sin resolver justo al recrear el
+    // proceso desde cero (el sistema mato la app en segundo plano para
+    // liberar memoria - esto es normal y le pasa a CUALQUIER app, no solo
+    // a esta - y el Keystore tarda un poco en estar listo otra vez apenas
+    // arranca el proceso).
     //
-    // El try/catch solo protege contra una excepcion - no contra una
-    // promesa que nunca se resuelve ni se rechaza. Y eso es justo lo que
-    // puede pasar: cuando el usuario DESLIZA la app para cerrarla (matando
-    // el proceso de verdad, no solo mandarla a segundo plano) y la reabre
-    // enseguida, el Keystore de Android a veces no esta listo todavia y
-    // getItemAsync se queda colgado sin nunca resolver. Por eso esta
-    // lectura tambien necesita el mismo timeout que usa el resto del
-    // archivo (conLimiteDeTiempo) - si no responde en unos segundos, se
-    // trata como si no hubiera token y se suelta loadingInicial, en vez de
-    // dejar al usuario mirando la pantalla de carga para siempre.
+    // ANTES: un solo intento con timeout de 8s, y si fallaba (excepcion O
+    // timeout) se asumia "no hay sesion" y se mandaba al usuario a escribir
+    // su email/contraseña de nuevo - aunque el token siguiera intacto en el
+    // disco. En un celular de gama baja (el caso tipico de un bodeguero),
+    // bajo presion de memoria justo al reabrir la app, 8s a veces no
+    // alcanzaba para que el Keystore respondiera, y el usuario terminaba
+    // "cerrando sesion" el solo con volver de otra app - exactamente el
+    // reporte de que la app "no tiene persistencia como las apps de
+    // bancos". Ahora se reintenta antes de rendirse: solo se manda al login
+    // si DE VERDAD no hay token guardado (lectura exitosa que devuelve
+    // null/vacio), nunca solo porque la lectura fue lenta una vez.
     let token: string | null = null;
-    try {
-      token = await conLimiteDeTiempo(
-        SecureStore.getItemAsync('access_token'), 8000, 'Tiempo de espera agotado leyendo la sesion guardada'
-      );
-    } catch (error: any) {
-      errorLogger.log(error, 'Auth/loadToken:SecureStore-fallo');
-      set({ token: null, usuario: null, personalizacion: PERSONALIZACION_DEFAULT, loadingInicial: false });
-      return;
+    let lecturaOk = false;
+    for (let intentoLectura = 1; intentoLectura <= 3 && !lecturaOk; intentoLectura++) {
+      try {
+        token = await conLimiteDeTiempo(
+          SecureStore.getItemAsync('access_token'),
+          12000,
+          'Tiempo de espera agotado leyendo la sesion guardada'
+        );
+        lecturaOk = true;
+      } catch (error: any) {
+        errorLogger.log(error, `Auth/loadToken:SecureStore-fallo-intento-${intentoLectura}`);
+        if (intentoLectura === 3) {
+          // Recien aca, tras 3 intentos (Keystore realmente no responde),
+          // se suelta loadingInicial para no dejar al usuario atascado
+          // mirando la pantalla de carga para siempre. No se borra nada
+          // de SecureStore - el token real puede seguir intacto - pero sin
+          // poder leerlo no hay forma de continuar sin pedir login.
+          set({ token: null, usuario: null, personalizacion: PERSONALIZACION_DEFAULT, loadingInicial: false });
+          return;
+        }
+        // Pequeña pausa antes de reintentar - le da tiempo al Keystore de
+        // terminar de inicializarse tras el arranque en frio del proceso.
+        await new Promise((r) => setTimeout(r, 800));
+      }
     }
 
     if (!token) {
+      // Lectura exitosa y realmente no hay token guardado (nunca inicio
+      // sesion, o cerro sesion manualmente antes) - aca si corresponde
+      // mostrar el login.
       set({ token: null, usuario: null, personalizacion: PERSONALIZACION_DEFAULT, loadingInicial: false });
       return;
     }
