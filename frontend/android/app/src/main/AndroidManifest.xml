@@ -29,19 +29,19 @@
     <meta-data android:name="com.google.firebase.messaging.default_notification_icon" android:resource="@drawable/notification_icon"/>
     <meta-data android:name="expo.modules.notifications.default_notification_color" android:resource="@color/notification_icon_color"/>
     <meta-data android:name="expo.modules.notifications.default_notification_icon" android:resource="@drawable/notification_icon"/>
-    <meta-data android:name="expo.modules.updates.ENABLED" android:value="true"/>
-    <meta-data android:name="expo.modules.updates.EXPO_UPDATES_CHECK_ON_LAUNCH" android:value="NEVER"/>
-    <meta-data android:name="expo.modules.updates.EXPO_UPDATES_LAUNCH_WAIT_MS" android:value="0"/>
-    <meta-data android:name="expo.modules.updates.EXPO_RUNTIME_VERSION" android:value="@string/expo_runtime_version"/>
-    <meta-data android:name="expo.modules.updates.EXPO_UPDATE_URL" android:value="https://u.expo.dev/67ff5dbf-d9fb-4ea8-a03c-0cfc24e910a8"/>
-    <!-- Sin esto, la app nunca envia el header expo-channel-name al pedir
-         actualizaciones a u.expo.dev, y checkForUpdateAsync/fetchUpdateAsync
-         fallan en silencio (ver useActualizacionOTA.ts). Falta porque el
-         .aab se compila con Gradle directo, no con el comando eas build,
-         que lo hubiera embebido solo (ver deploy-frontend-build.yml). Debe
-         coincidir con la rama usada en el comando eas update, ver el flag
-         branch en deploy-frontend-ota.yml. -->
-    <meta-data android:name="expo.modules.updates.UPDATES_CONFIGURATION_REQUEST_HEADERS_KEY" android:value="{&quot;expo-channel-name&quot;:&quot;production&quot;}"/>
+    <!-- El paquete expo-updates (OTA/EAS Update) se retiro por completo del
+         proyecto: node_modules ya no lo tiene (ver package.json), asi que
+         su meta-data aca no haria nada - pero mas importante, su modulo
+         nativo se inicializa SOLO durante el arranque de la app, ANTES de
+         que corra cualquier JS. En un celular con muchas apps abiertas a
+         la vez en segundo plano y descartadas de un tiron desde recientes
+         (Keystore/almacenamiento saturados momentaneamente), esa
+         inicializacion nativa podia quedar colgada - la app se quedaba en
+         la pantalla de arranque (circulo girando sobre el fondo del splash)
+         para siempre, ANTES de que el codigo de authStore.ts/LoadingScreen
+         (con sus timeouts y boton de escape) llegara siquiera a correr.
+         Todas las actualizaciones salen ahora por Play Store unicamente
+         (ver deploy-frontend-build.yml) - un solo camino, sin este riesgo. -->
     <activity android:name=".MainActivity" android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|uiMode" android:launchMode="singleTask" android:windowSoftInputMode="adjustResize" android:theme="@style/Theme.App.SplashScreen" android:exported="true" android:screenOrientation="portrait">
       <intent-filter>
         <action android:name="android.intent.action.MAIN"/>
