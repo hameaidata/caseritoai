@@ -193,11 +193,22 @@ async function _procesoLoadToken(
     } catch (error: any) {
       errorLogger.log(error, `Auth/loadToken:SecureStore-fallo-intento-${intentoLectura}`);
       if (intentoLectura === 3) {
-        // Tras 3 intentos (Keystore realmente no responde), se suelta
-        // loadingInicial para no dejar al usuario atascado mirando la
-        // pantalla de carga para siempre. No se borra nada de SecureStore
-        // - el token real puede seguir intacto - pero sin poder leerlo no
-        // hay forma de continuar sin pedir login.
+        // Tras 3 intentos reales fallidos (no timeouts de red, sino el
+        // propio SecureStore/Keystore tirando error) lo mas probable no es
+        // una demora pasajera sino una entrada danada: se vio un caso real
+        // donde ni esperando mas de 10 minutos se resolvia solo, y la unica
+        // forma de volver a entrar fue borrar el almacenamiento de la app
+        // a mano desde Ajustes de Android (eso de paso regenera la clave
+        // de Keystore). Para que esto no se repita en cada apertura futura
+        // -y el usuario no tenga que borrar TODOS los datos de la app cada
+        // vez- se intenta borrar SOLO esta entrada (best-effort, si tambien
+        // falla no importa) antes de mandar a login. El usuario inicia
+        // sesion una vez mas y desde ahi la entrada queda sana de nuevo.
+        try {
+          await SecureStore.deleteItemAsync('access_token');
+        } catch (errorLimpieza) {
+          errorLogger.log(errorLimpieza, 'Auth/loadToken:no-se-pudo-limpiar-entrada-danada');
+        }
         aplicarSiVigente({ token: null, usuario: null, personalizacion: PERSONALIZACION_DEFAULT, loadingInicial: false });
         return;
       }
