@@ -1,28 +1,31 @@
 /**
  * Aviso no intrusivo, anclado abajo de la pantalla, invitando a actualizar
- * la app — cubre los dos caminos de actualización del proyecto:
+ * la app cuando hay una versión nueva en Play Store — via `useActualizacionApp`
+ * (API nativa de Google Play, no depende de ningún servidor de Expo).
  *
- * 1. Versión nueva en Play Store (nativo) — via `useActualizacionApp`.
- * 2. Actualización OTA (EAS Update, solo JS) — via `useActualizacionOTA`.
+ * Antes esto también cubría actualizaciones OTA (EAS Update, solo JS, via
+ * `useActualizacionOTA`), pero ese mecanismo dependía de contactar a
+ * u.expo.dev — un dominio que en la práctica quedó bloqueado por el
+ * filtrado de DNS de algunos celulares/redes (ver Soporte: entradas
+ * "OTA/verificar:excepcion", "Failed to download remote update"), fuera de
+ * control de la app. Se decidió simplificar: TODA actualización, grande o
+ * chica, sale por Play Store (pipeline ya probado: GitHub Actions compila
+ * y firma el .aab y lo sube solo a Internal testing/producción vía la
+ * Android Publisher API de Google Cloud). Menos piezas moviéndose, sin
+ * depender de un tercer servicio (Expo) para que la app reciba mejoras.
  *
- * En ambos casos NADA se aplica sin que el usuario toque "Actualizar": es
- * el requisito del proyecto (autorización previa siempre). Si hay una
- * versión nativa nueva, se prioriza ese aviso — instalarla ya trae
- * cualquier OTA que se haya publicado desde entonces.
- *
- * Se monta una sola vez en el layout raíz (ver app/_layout.tsx) para que
- * aparezca sin importar en qué pantalla esté el usuario.
+ * Nada se aplica sin que el usuario toque "Actualizar": autorización previa
+ * siempre. Se monta una sola vez en el layout raíz (ver app/_layout.tsx)
+ * para que aparezca sin importar en qué pantalla esté el usuario.
  */
 import React from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, ActivityIndicator } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Colors, Typography, Spacing, Radius, Shadow, moderateScale } from '../../theme';
 import { useActualizacionApp } from '../../hooks/useActualizacionApp';
-import { useActualizacionOTA } from '../../hooks/useActualizacionOTA';
 
 export const BannerActualizacion: React.FC = () => {
   const nativa = useActualizacionApp();
-  const ota = useActualizacionOTA();
 
   if (nativa.disponible) {
     return (
@@ -46,40 +49,6 @@ export const BannerActualizacion: React.FC = () => {
               style={styles.botonActualizar}
             >
               <Text style={styles.textoActualizar}>Actualizar</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-      </View>
-    );
-  }
-
-  if (ota.disponible) {
-    return (
-      <View style={[styles.contenedor, Shadow.lg]} pointerEvents="box-none">
-        <View style={styles.tarjeta}>
-          <Ionicons name="sparkles" size={moderateScale(22)} color={Colors.warning} />
-          <View style={styles.textos}>
-            <Text style={styles.titulo}>Hay mejoras listas</Text>
-            <Text style={styles.subtitulo}>
-              Se aplican al instante, sin pasar por Play Store
-            </Text>
-          </View>
-          <View style={styles.acciones}>
-            {!ota.aplicando && (
-              <TouchableOpacity onPress={ota.descartar} style={styles.botonDescartar}>
-                <Text style={styles.textoDescartar}>Después</Text>
-              </TouchableOpacity>
-            )}
-            <TouchableOpacity
-              onPress={ota.aplicar}
-              style={styles.botonActualizar}
-              disabled={ota.aplicando}
-            >
-              {ota.aplicando ? (
-                <ActivityIndicator size="small" color={Colors.white} />
-              ) : (
-                <Text style={styles.textoActualizar}>Actualizar</Text>
-              )}
             </TouchableOpacity>
           </View>
         </View>
