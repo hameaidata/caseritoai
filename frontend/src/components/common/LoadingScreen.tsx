@@ -3,13 +3,13 @@
  * guardada y se cargan los datos iniciales (antes de decidir si mandar a
  * login o al home). Reemplaza el hueco en blanco que había antes.
  *
- * loadToken() (authStore.ts) ya tiene reintentos y un límite duro de 25s
- * para nunca quedarse pegado, pero en un celular muy saturado (ej. el
- * usuario tuvo muchas apps abiertas en segundo plano y las descartó todas
- * de un tirón desde la vista de recientes — el Keystore de Android queda
- * momentáneamente saturado) hasta 25s de espera se siente como que la app
- * "no responde". Por eso, a los pocos segundos aparece un botón para saltar
- * directo al login sin esperar nada más — el usuario nunca queda sin salida.
+ * Un arranque sano tarda bajo medio segundo (confirmado con capturas de
+ * logcat en vivo: +350-420ms hasta dibujar la primera pantalla). Por eso
+ * loadToken() (authStore.ts) tiene un límite duro de 10s: pasado ese
+ * tiempo sin resolver, algo está genuinamente mal (red caída, backend sin
+ * responder, etc.) y se manda a login automáticamente — sin que el
+ * usuario tenga que tocar nada. El botón de acá abajo es solo para el que
+ * no quiere esperar ni esos 10s.
  */
 import React, { useEffect, useState } from 'react';
 import { View, Text, StyleSheet, Image, ActivityIndicator, TouchableOpacity } from 'react-native';

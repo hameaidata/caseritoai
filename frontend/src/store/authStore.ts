@@ -277,19 +277,28 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
     const trabajo = _procesoLoadToken(miGeneracion, aplicarSiVigente);
 
-    // Red de seguridad final: sin importar que pase adentro de _procesoLoadToken
-    // (incluso un bug no previsto, o un dispositivo tan saturado que ni los
-    // timeouts internos llegan a dispararse a tiempo), la pantalla de carga
-    // se suelta si o si a los 25s. Ver tambien: el boton de "esto esta
-    // tardando mucho" en LoadingScreen, que deja al usuario saltarsela
-    // antes sin esperar nada.
+    // Red de seguridad final: sin importar que pase adentro de
+    // _procesoLoadToken, la pantalla de carga se suelta si o si a los 10s
+    // y manda a login - pedido explicito del usuario tras confirmar (con
+    // capturas de logcat en vivo) que un arranque sano tarda bajo medio
+    // segundo (+350-420ms) en este dispositivo; pasados 10s sin resolver,
+    // algo esta genuinamente mal (red caida, Lambda/Neon sin responder,
+    // etc.) y no vale la pena seguir esperando - mejor mostrar login y que
+    // el usuario decida.
     await Promise.race([
       trabajo,
-      new Promise<void>(resolve => setTimeout(resolve, 25000)),
+      new Promise<void>(resolve => setTimeout(resolve, 10000)),
     ]);
 
     if (miGeneracion === _generacionLoadToken && get().loadingInicial) {
-      errorLogger.log(new Error('loadToken no resolvio en 25s - se fuerza a mostrar el login'), 'Auth/loadToken:timeout-global');
+      errorLogger.log(new Error('loadToken no resolvio en 10s - se fuerza a mostrar el login'), 'Auth/loadToken:timeout-global');
+      // Invalidamos esta generacion (igual que hace escaparCargaInicial)
+      // antes de soltar loadingInicial: si _procesoLoadToken sigue vivo en
+      // segundo plano y resuelve mas tarde, aplicarSiVigente() va a
+      // descartar ese resultado en vez de aplicarlo - sin esto, un login
+      // manual que el usuario haga mientras tanto podia quedar pisado por
+      // una respuesta vieja y tardia.
+      _generacionLoadToken += 1;
       set({ loadingInicial: false });
     }
   },
