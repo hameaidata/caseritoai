@@ -6,7 +6,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import * as SecureStore from 'expo-secure-store';
+import { tokenStorage } from '../src/services/tokenStorage';
 import Toast from 'react-native-toast-message';
 
 import { authApi } from '../src/services/api';
@@ -52,7 +52,7 @@ export default function CambiarPasswordScreen() {
             try {
               await authApi.cambiarPassword(passwordActual, passwordNuevo);
               // Borrar token local → redirigir a login
-              await SecureStore.deleteItemAsync('access_token');
+              await tokenStorage.borrar();
               Toast.show({ type: 'success', text1: 'Contraseña cambiada', text2: 'Inicia sesión con tu nueva contraseña' });
               setTimeout(() => router.replace('/login'), 1200);
             } catch (e: any) {

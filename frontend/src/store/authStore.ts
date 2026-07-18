@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import * as SecureStore from 'expo-secure-store';
+import { tokenStorage } from '../services/tokenStorage';
 import { authApi, negocioApi } from '../services/api';
 import { conectarRealtime, desconectarRealtime } from '../services/realtime';
 import { errorLogger } from '../services/errorLogger';
@@ -46,20 +46,20 @@ interface AuthState {
   loadToken: () => Promise<void>;
   recargarPersonalizacion: () => Promise<void>;
   // Limpia SOLO el estado en memoria (Zustand), sin llamar al backend ni
-  // tocar SecureStore - lo usa el interceptor de api.ts cuando cualquier
-  // request responde 401, para que la app se entere en el momento de que
-  // la sesion ya no es valida y navegue a login. Antes, el interceptor
-  // borraba el token de SecureStore pero el estado en memoria seguia
+  // tocar el token guardado - lo usa el interceptor de api.ts cuando
+  // cualquier request responde 401, para que la app se entere en el
+  // momento de que la sesion ya no es valida y navegue a login. Antes, el
+  // interceptor borraba el token guardado pero el estado en memoria seguia
   // creyendo que habia sesion activa - la app quedaba "viva" pero rota
   // (pantallas en blanco / errores repetidos) hasta que el usuario
   // borraba cache o reinstalaba, que era la unica forma de forzar una
-  // relectura de SecureStore (ya vacio) y recien ahi volver al login.
+  // relectura del token (ya vacio) y recien ahi volver al login.
   cerrarSesionLocal: () => void;
   // Escape manual para cuando loadToken() se queda pegado (ver comentario
   // largo arriba de loadToken): el usuario puede tocar un botón en la
   // pantalla de carga (LoadingScreen) para saltar directo al login sin
-  // esperar a que venzan los timeouts internos. No borra el token de
-  // SecureStore - si el intento en curso de loadToken() termina llegando
+  // esperar a que venzan los timeouts internos. No borra el token
+  // guardado - si el intento en curso de loadToken() termina llegando
   // tarde con una sesión válida, se ignora (ver `generacion` en la
   // implementación) para no pisar la pantalla de login a medio uso.
   escaparCargaInicial: () => void;
@@ -69,12 +69,12 @@ interface AuthState {
   // se probo un umbral de 5 minutos - commit 4797ed9 -, y en ambos casos
   // interrumpia flujos reales: elegir un archivo Excel, el dialogo de
   // permiso de microfono/contactos, etc. seguian mandando al usuario de
-  // vuelta al login). Ahora la UNICA fuente de verdad es el token guardado
-  // en SecureStore: dura hasta que el usuario cierra sesion a mano, o hasta
-  // que el backend lo rechaza con 401 (token invalido/vencido - dura 7 dias
-  // desde el login, ver ACCESS_TOKEN_EXPIRE_MINUTES en el backend). Estas
-  // dos funciones solo se encargan de pausar/reanudar el WebSocket de
-  // tiempo real al salir/volver de segundo plano - no tocan el token.
+  // vuelta al login). Ahora la UNICA fuente de verdad es el token guardado:
+  // dura hasta que el usuario cierra sesion a mano, o hasta que el backend
+  // lo rechaza con 401 (token invalido/vencido - dura 7 dias desde el
+  // login, ver ACCESS_TOKEN_EXPIRE_MINUTES en el backend). Estas dos
+  // funciones solo se encargan de pausar/reanudar el WebSocket de tiempo
+  // real al salir/volver de segundo plano - no tocan el token.
   pausarRealtimeEnSegundoPlano: () => void;
   reanudarRealtimeAlVolverAPrimerPlano: () => void;
 }
@@ -158,18 +158,20 @@ async function _intentarCargarSesion(): Promise<SesionCargada> {
 // correrlo dentro de una carrera (Promise.race) contra el timeout global de
 // 25s en la definicion del store, sin duplicar la logica de reintentos.
 //
-// CRITICO: la lectura de SecureStore no puede quedar sin proteger. En
-// Android, el almacenamiento cifrado (Keystore) a veces lanza una excepcion
-// o se queda colgado sin resolver justo al recrear el proceso desde cero
-// (el sistema mato la app en segundo plano para liberar memoria - esto es
-// normal y le pasa a CUALQUIER app, no solo a esta - y el Keystore tarda un
-// poco en estar listo otra vez apenas arranca el proceso). Se vuelve mucho
-// mas probable cuando el usuario tuvo MUCHAS apps abiertas a la vez en
-// segundo plano (ej. entrando y saliendo de Play Store y otras apps) y
-// despues las descarta todas de un tiron desde la vista de recientes - el
-// sistema (y el Keystore) quedan momentaneamente saturados liberando esa
-// memoria, justo el escenario reportado: "elimino varias pantallas de
-// recientes y despues CaseritoAI se queda cargando para siempre".
+// Historial: esto ANTES leia el token via expo-secure-store (cifrado por
+// el Android Keystore). Se confirmo en un dispositivo real que esa lectura
+// podia quedar en un estado danado que ni reintentos con timeout ni varios
+// minutos de espera resolvian solos - la unica forma de destrabar la app
+// era borrar TODO el almacenamiento desde Ajustes de Android (lo que de
+// paso regenera la clave de Keystore). Se volvia mucho mas probable cuando
+// el usuario tuvo MUCHAS apps abiertas a la vez en segundo plano y despues
+// las descartaba todas de un tiron desde recientes - el Keystore quedaba
+// saturado/corrupto liberando esa memoria. Por eso ahora el token se guarda
+// con AsyncStorage (ver tokenStorage.ts) en vez de SecureStore - se elimino
+// la dependencia del Keystore de raiz. Se deja igual la logica de
+// reintentos/timeout de abajo como red de seguridad general (por si la
+// lectura falla puntualmente por cualquier otro motivo), no porque siga
+// habiendo un problema de Keystore especifico.
 async function _procesoLoadToken(
   miGeneracion: number,
   aplicarSiVigente: (cambios: Partial<AuthState>) => void
@@ -179,46 +181,39 @@ async function _procesoLoadToken(
   // el JS ya estaba corriendo pero algo dentro de este archivo tardo. Si
   // en cambio "bundle evaluado" YA aparece muy tarde, el problema es
   // anterior a cualquier JS (bridge/modulos nativos).
-  errorLogger.log('antes de leer SecureStore', 'DIAG/loadToken');
+  errorLogger.log('antes de leer el token guardado', 'DIAG/loadToken');
   let token: string | null = null;
   let lecturaOk = false;
   for (let intentoLectura = 1; intentoLectura <= 3 && !lecturaOk; intentoLectura++) {
     try {
       token = await conLimiteDeTiempo(
-        SecureStore.getItemAsync('access_token'),
+        tokenStorage.obtener(),
         7000,
         'Tiempo de espera agotado leyendo la sesion guardada'
       );
       lecturaOk = true;
     } catch (error: any) {
-      errorLogger.log(error, `Auth/loadToken:SecureStore-fallo-intento-${intentoLectura}`);
+      errorLogger.log(error, `Auth/loadToken:lectura-fallo-intento-${intentoLectura}`);
       if (intentoLectura === 3) {
-        // Tras 3 intentos reales fallidos (no timeouts de red, sino el
-        // propio SecureStore/Keystore tirando error) lo mas probable no es
-        // una demora pasajera sino una entrada danada: se vio un caso real
-        // donde ni esperando mas de 10 minutos se resolvia solo, y la unica
-        // forma de volver a entrar fue borrar el almacenamiento de la app
-        // a mano desde Ajustes de Android (eso de paso regenera la clave
-        // de Keystore). Para que esto no se repita en cada apertura futura
-        // -y el usuario no tenga que borrar TODOS los datos de la app cada
-        // vez- se intenta borrar SOLO esta entrada (best-effort, si tambien
-        // falla no importa) antes de mandar a login. El usuario inicia
-        // sesion una vez mas y desde ahi la entrada queda sana de nuevo.
+        // Tras 3 intentos reales fallidos, se suelta loadingInicial para no
+        // dejar al usuario atascado mirando la pantalla de carga para
+        // siempre, y se borra la entrada (best-effort, si tambien falla no
+        // importa) para que la proxima apertura no vuelva a chocar contra
+        // lo mismo.
         try {
-          await SecureStore.deleteItemAsync('access_token');
+          await tokenStorage.borrar();
         } catch (errorLimpieza) {
           errorLogger.log(errorLimpieza, 'Auth/loadToken:no-se-pudo-limpiar-entrada-danada');
         }
         aplicarSiVigente({ token: null, usuario: null, personalizacion: PERSONALIZACION_DEFAULT, loadingInicial: false });
         return;
       }
-      // Pequeña pausa antes de reintentar - le da tiempo al Keystore de
-      // terminar de inicializarse tras el arranque en frio del proceso.
+      // Pequeña pausa antes de reintentar.
       await new Promise((r) => setTimeout(r, 600));
     }
   }
 
-  errorLogger.log('SecureStore leido ok', 'DIAG/loadToken');
+  errorLogger.log('token leido ok', 'DIAG/loadToken');
 
   if (!token) {
     // Lectura exitosa y realmente no hay token guardado (nunca inicio
@@ -243,7 +238,7 @@ async function _procesoLoadToken(
     } catch (error: any) {
       if (error?.response?.status === 401) {
         errorLogger.log(error, 'Auth/loadToken:401-token-invalido');
-        await SecureStore.deleteItemAsync('access_token');
+        await tokenStorage.borrar();
         aplicarSiVigente({ token: null, usuario: null, personalizacion: PERSONALIZACION_DEFAULT, loadingInicial: false });
         return;
       }
@@ -301,8 +296,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
   escaparCargaInicial: () => {
     // Invalida cualquier loadToken() en curso (ver _generacionLoadToken) y
-    // libera la pantalla de carga de inmediato. No borra el token de
-    // SecureStore - si el usuario vuelve a abrir la app mas tarde y todo
+    // libera la pantalla de carga de inmediato. No borra el token
+    // guardado - si el usuario vuelve a abrir la app mas tarde y todo
     // responde normal, entra directo sin pedirle nada.
     _generacionLoadToken += 1;
     desconectarRealtime();
@@ -316,7 +311,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         authApi.login(email, password), 20000, 'El servidor esta tardando en responder. Intenta de nuevo en unos segundos.'
       );
       const { access_token, nombre_negocio, negocio_id, usuario_id, es_admin } = res.data;
-      await SecureStore.setItemAsync('access_token', access_token);
+      await tokenStorage.guardar(access_token);
       const me = await conLimiteDeTiempo(authApi.me(), 20000, 'El servidor esta tardando en responder. Intenta de nuevo en unos segundos.');
       const personalizacion = await _cargarPersonalizacion();
       set({
@@ -348,7 +343,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         authApi.register({ negocio, usuario }), 20000, 'El servidor esta tardando en responder. Intenta de nuevo en unos segundos.'
       );
       const { access_token, nombre_negocio, negocio_id, usuario_id, es_admin } = res.data;
-      await SecureStore.setItemAsync('access_token', access_token);
+      await tokenStorage.guardar(access_token);
       set({
         token: access_token,
         usuario: {
@@ -375,7 +370,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   logout: async () => {
     // Cierra la sesion en el servidor (invalida este token en la DB)
     try { await authApi.logout(); } catch { /* si falla, igual limpiamos localmente */ }
-    await SecureStore.deleteItemAsync('access_token');
+    await tokenStorage.borrar();
     desconectarRealtime();
     set({ token: null, usuario: null, personalizacion: PERSONALIZACION_DEFAULT });
   },

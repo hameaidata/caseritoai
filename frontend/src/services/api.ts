@@ -1,5 +1,5 @@
 import axios from 'axios';
-import * as SecureStore from 'expo-secure-store';
+import { tokenStorage } from './tokenStorage';
 import { errorLogger } from './errorLogger';
 
 // Usa la URL del tunel de Cloudflare (configurada en eas.json como EXPO_PUBLIC_API_URL)
@@ -19,7 +19,7 @@ export const api = axios.create({
 
 // Interceptor: adjunta JWT a cada request
 api.interceptors.request.use(async (config) => {
-  const token = await SecureStore.getItemAsync('access_token');
+  const token = await tokenStorage.obtener();
   if (token) config.headers.Authorization = `Bearer ${token}`;
   return config;
 });
@@ -35,15 +35,15 @@ api.interceptors.response.use(
       // cualquiera con token vencido?). errorLogger no importa nada de aca,
       // asi que si puede ir como import normal (sin ciclo).
       errorLogger.log(error, `API/401:${error.config?.method?.toUpperCase()} ${error.config?.url}`);
-      await SecureStore.deleteItemAsync('access_token');
-      // Importante: borrar SecureStore NO alcanza. El estado en memoria de
-      // useAuthStore (Zustand) no se entera solo de este cambio - sin esto,
-      // la app seguia "pensando" que habia sesion activa y se quedaba en
-      // pantallas rotas (datos que no cargan, errores repetidos) hasta que
-      // el usuario borraba cache/reinstalaba, forzando una relectura de
-      // SecureStore ya vacio. Import diferido (no al tope del archivo) para
-      // evitar el ciclo de imports: authStore.ts tambien importa este
-      // archivo (api.ts) para authApi/negocioApi.
+      await tokenStorage.borrar();
+      // Importante: borrar el token guardado NO alcanza. El estado en
+      // memoria de useAuthStore (Zustand) no se entera solo de este cambio
+      // - sin esto, la app seguia "pensando" que habia sesion activa y se
+      // quedaba en pantallas rotas (datos que no cargan, errores
+      // repetidos) hasta que el usuario borraba cache/reinstalaba,
+      // forzando una relectura del token ya vacio. Import diferido (no al
+      // tope del archivo) para evitar el ciclo de imports: authStore.ts
+      // tambien importa este archivo (api.ts) para authApi/negocioApi.
       const { useAuthStore } = require('../store/authStore');
       useAuthStore.getState().cerrarSesionLocal();
     }
