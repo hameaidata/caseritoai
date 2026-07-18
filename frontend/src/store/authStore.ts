@@ -174,6 +174,12 @@ async function _procesoLoadToken(
   miGeneracion: number,
   aplicarSiVigente: (cambios: Partial<AuthState>) => void
 ): Promise<void> {
+  // Marca de diagnostico temporal (ver comentario largo arriba): si esto
+  // aparece en Soporte mucho despues de "bundle evaluado" (_layout.tsx),
+  // el JS ya estaba corriendo pero algo dentro de este archivo tardo. Si
+  // en cambio "bundle evaluado" YA aparece muy tarde, el problema es
+  // anterior a cualquier JS (bridge/modulos nativos).
+  errorLogger.log('antes de leer SecureStore', 'DIAG/loadToken');
   let token: string | null = null;
   let lecturaOk = false;
   for (let intentoLectura = 1; intentoLectura <= 3 && !lecturaOk; intentoLectura++) {
@@ -200,6 +206,8 @@ async function _procesoLoadToken(
       await new Promise((r) => setTimeout(r, 600));
     }
   }
+
+  errorLogger.log('SecureStore leido ok', 'DIAG/loadToken');
 
   if (!token) {
     // Lectura exitosa y realmente no hay token guardado (nunca inicio

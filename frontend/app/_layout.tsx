@@ -11,6 +11,15 @@ import { BannerActualizacion } from '../src/components/common/BannerActualizacio
 import { AlertaAdminListener } from '../src/components/common/AlertaAdminListener';
 import { AlertaPagoListener } from '../src/components/common/AlertaPagoListener';
 
+// Marca de diagnostico temporal (ver investigacion del cuelgue al reabrir
+// tras descartar muchas apps de recientes): confirma, via el bugreport de
+// Android, que el proceso arranco pero el puente nativo tardo mas de 100s
+// en llamar codigo JS (ni siquiera esta linea se ejecutaba). Esta marca
+// corre apenas se evalua el bundle - si en Soporte aparece mucho despues
+// de la hora en que se toco el icono, confirma que el cuello de botella
+// esta en la inicializacion nativa (bridge/modulos), no en loadToken().
+errorLogger.log('bundle evaluado', 'DIAG/arranque');
+
 // Capturar errores JS no manejados globalmente
 const handler = (global as any).ErrorUtils?.getGlobalHandler?.();
 if (handler) {
