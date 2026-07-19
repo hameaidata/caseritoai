@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { AppState, StyleSheet, View } from 'react-native';
 import { Stack, useRouter, useSegments } from 'expo-router';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -6,10 +6,20 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import Toast from 'react-native-toast-message';
 import { useAuthStore } from '../src/store/authStore';
 import { errorLogger } from '../src/services/errorLogger';
+import { recrearActividadNativa } from '../src/services/nativeRecreate';
 import { LoadingScreen } from '../src/components/common/LoadingScreen';
 import { BannerActualizacion } from '../src/components/common/BannerActualizacion';
 import { AlertaAdminListener } from '../src/components/common/AlertaAdminListener';
 import { AlertaPagoListener } from '../src/components/common/AlertaPagoListener';
+
+// Umbral para forzar la reconstruccion nativa de la Activity al volver de
+// segundo plano (ver RecreateActivityModule.kt / nativeRecreate.ts para el
+// motivo completo: cuelgue confirmado con volcados de hilos reales donde
+// la Activity queda "resumed" pero nunca dibuja el primer frame). Mismo
+// valor que UMBRAL_REVALIDACION_BACKGROUND_MS en authStore.ts - no hay
+// datos suficientes todavia para saber si conviene un umbral distinto, se
+// deja igual por simplicidad hasta tener mas evidencia real de uso.
+const UMBRAL_RECREATE_BACKGROUND_MS = 5 * 60 * 1000; // 5 minutos
 
 // Marca de diagnostico temporal (ver investigacion del cuelgue al reabrir
 // tras descartar muchas apps de recientes): confirma, via el bugreport de
@@ -63,6 +73,13 @@ export default function RootLayout() {
     loadToken();
   }, []);
 
+  // Timestamp de cuando la app paso a background, para decidir si conviene
+  // forzar recrearActividadNativa() al volver (ver constante de arriba).
+  // Separado del tracking interno de authStore (_ultimoBackgroundEn) a
+  // proposito: son dos preocupaciones distintas (sesion vs. capa nativa),
+  // aunque hoy compartan el mismo umbral de 5 minutos.
+  const ultimoBackgroundNativoEn = useRef<number | null>(null);
+
   useEffect(() => {
     // El token dura mientras exista actividad (ver comentario largo en
     // authStore.ts): salir a segundo plano NUNCA cierra la sesion, sin
@@ -70,12 +87,25 @@ export default function RootLayout() {
     // permiso de contactos/microfono al importar un cliente o grabar un
     // fiado por voz, apagar la pantalla, etc). La unica sesion vive en el
     // token de SecureStore, que se invalida solo con logout() manual o un
-    // 401 real del backend. Esto solo pausa/reanuda el WebSocket de tiempo
-    // real al salir/volver de segundo plano.
+    // 401 real del backend. Esto pausa/reanuda el WebSocket de tiempo real
+    // al salir/volver de segundo plano, y ademas fuerza la reconstruccion
+    // nativa de la Activity si estuvo un buen rato afuera (ver comentario
+    // de UMBRAL_RECREATE_BACKGROUND_MS arriba).
     const subscripcion = AppState.addEventListener('change', (siguienteEstado) => {
       if (siguienteEstado === 'background') {
+        ultimoBackgroundNativoEn.current = Date.now();
         pausarRealtimeEnSegundoPlano();
       } else if (siguienteEstado === 'active') {
+        const desde = ultimoBackgroundNativoEn.current;
+        ultimoBackgroundNativoEn.current = null;
+        if (desde != null && Date.now() - desde >= UMBRAL_RECREATE_BACKGROUND_MS) {
+          errorLogger.log('recreate() nativo disparado al volver de background prolongado', 'DIAG/recreate');
+          recrearActividadNativa();
+          // No llamamos a reanudarRealtimeAlVolverAPrimerPlano() aca: la
+          // Activity se va a reconstruir, y _layout.tsx (con su useEffect
+          // de loadToken) va a volver a montar desde cero solo.
+          return;
+        }
         reanudarRealtimeAlVolverAPrimerPlano();
       }
     });

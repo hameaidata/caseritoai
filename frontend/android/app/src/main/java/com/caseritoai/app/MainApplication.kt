@@ -23,7 +23,12 @@ class MainApplication : Application(), ReactApplication {
           override fun getPackages(): List<ReactPackage> {
             // Packages that cannot be autolinked yet can be added manually here, for example:
             // packages.add(new MyReactNativePackage());
-            return PackageList(this).packages
+            val packages = PackageList(this).packages.toMutableList()
+            // RecreateActivityPackage: expone activity.recreate() a JS (ver
+            // RecreateActivityModule.kt) - mitigacion para el cuelgue de
+            // "resumed pero nunca dibuja" al volver de segundo plano.
+            packages.add(RecreateActivityPackage())
+            return packages
           }
 
           override fun getJSMainModuleName(): String = ".expo/.virtual-metro-entry"
