@@ -116,7 +116,7 @@ export default function DashboardScreen() {
     <SafeAreaView style={styles.safe} edges={['top']}>
       <ScrollView
         showsVerticalScrollIndicator={false}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); cargar(); }} colors={[colorPrimario]} />}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={reintentar} colors={[colorPrimario]} />}
       >
         {/* Header */}
         <View style={styles.header}>
