@@ -24,28 +24,41 @@ api.interceptors.request.use(async (config) => {
   return config;
 });
 
+// Evita que varios 401 simultaneos (ej. las 4 peticiones en paralelo del
+// Dashboard cuando el token vence a mitad de uso) disparen la limpieza de
+// sesion cada una por su cuenta - es inofensivo (cerrarSesionLocal es
+// idempotente), pero redundante. Solo la primera hace el trabajo; el resto
+// solo rechaza su propia promesa como siempre.
+let _limpiandoSesionPor401 = false;
+
 // Interceptor: manejo global de errores 401
 api.interceptors.response.use(
   (res) => res,
   async (error) => {
-    if (error.response?.status === 401) {
-      // Log ANTES de limpiar sesion - asi queda en la pantalla de Soporte
-      // que endpoint exacto devolvio 401 (util para diagnosticar sin acceso
-      // a logs del servidor: fue /auth/me al abrir la app? un endpoint
-      // cualquiera con token vencido?). errorLogger no importa nada de aca,
-      // asi que si puede ir como import normal (sin ciclo).
-      errorLogger.log(error, `API/401:${error.config?.method?.toUpperCase()} ${error.config?.url}`);
-      await tokenStorage.borrar();
-      // Importante: borrar el token guardado NO alcanza. El estado en
-      // memoria de useAuthStore (Zustand) no se entera solo de este cambio
-      // - sin esto, la app seguia "pensando" que habia sesion activa y se
-      // quedaba en pantallas rotas (datos que no cargan, errores
-      // repetidos) hasta que el usuario borraba cache/reinstalaba,
-      // forzando una relectura del token ya vacio. Import diferido (no al
-      // tope del archivo) para evitar el ciclo de imports: authStore.ts
-      // tambien importa este archivo (api.ts) para authApi/negocioApi.
-      const { useAuthStore } = require('../store/authStore');
-      useAuthStore.getState().cerrarSesionLocal();
+    if (error.response?.status === 401 && !_limpiandoSesionPor401) {
+      _limpiandoSesionPor401 = true;
+      try {
+        // Log ANTES de limpiar sesion - asi queda en la pantalla de Soporte
+        // que endpoint exacto devolvio 401 (util para diagnosticar sin
+        // acceso a logs del servidor: fue /auth/me al abrir la app? un
+        // endpoint cualquiera con token vencido?). errorLogger no importa
+        // nada de aca, asi que si puede ir como import normal (sin ciclo).
+        errorLogger.log(error, `API/401:${error.config?.method?.toUpperCase()} ${error.config?.url}`);
+        await tokenStorage.borrar();
+        // Importante: borrar el token guardado NO alcanza. El estado en
+        // memoria de useAuthStore (Zustand) no se entera solo de este
+        // cambio - sin esto, la app seguia "pensando" que habia sesion
+        // activa y se quedaba en pantallas rotas (datos que no cargan,
+        // errores repetidos) hasta que el usuario borraba
+        // cache/reinstalaba, forzando una relectura del token ya vacio.
+        // Import diferido (no al tope del archivo) para evitar el ciclo de
+        // imports: authStore.ts tambien importa este archivo (api.ts) para
+        // authApi/negocioApi.
+        const { useAuthStore } = require('../store/authStore');
+        useAuthStore.getState().cerrarSesionLocal();
+      } finally {
+        _limpiandoSesionPor401 = false;
+      }
     }
     return Promise.reject(error);
   }
@@ -58,7 +71,14 @@ export const authApi = {
   login: (email: string, password: string) =>
     api.post('/auth/login', { email, password }),
   me: () => api.get('/auth/me'),
-  logout: () => api.post('/auth/logout'),
+  // tokenExplicito: para el logout manual (authStore.ts), que captura el
+  // token ANTES de borrarlo del almacenamiento local y lo manda directo
+  // aca, sin depender de que el interceptor de arriba llegue a leerlo de
+  // AsyncStorage antes de que se borre.
+  logout: (tokenExplicito?: string) =>
+    api.post('/auth/logout', undefined, tokenExplicito
+      ? { headers: { Authorization: `Bearer ${tokenExplicito}` } }
+      : undefined),
   sesiones: () => api.get('/auth/sesiones'),
   cambiarPassword: (password_actual: string, password_nuevo: string) =>
     api.patch('/auth/cambiar-password', { password_actual, password_nuevo }),

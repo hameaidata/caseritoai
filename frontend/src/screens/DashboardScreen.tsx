@@ -13,22 +13,39 @@ import { Card } from '../components/common/Card';
 import { BannerSuscripcion } from '../components/common/BannerSuscripcion';
 import { Colors, Typography, Spacing, Radius, moderateScale, Shadow } from '../theme';
 
+// Salvavidas para las peticiones del dashboard: sin esto, si la conexion
+// queda "a medias" (el mismo problema de axios+RN en Android documentado en
+// authStore.ts) las peticiones se quedan colgadas para siempre y el
+// dashboard nunca sale de "cargando" ni muestra ningun error - queda
+// mostrando ceros como si fueran datos reales, sin forma de saber que algo
+// fallo.
+function conLimiteDeTiempo<T>(promesa: Promise<T>, ms = 12000): Promise<T> {
+  return Promise.race([
+    promesa,
+    new Promise<T>((_, reject) => setTimeout(() => reject(new Error('Tiempo de espera agotado')), ms)),
+  ]);
+}
+
 export default function DashboardScreen() {
   const router = useRouter();
-  const { usuario, personalizacion, logout } = useAuthStore();
+  const { usuario, personalizacion, logout, recargarSesion } = useAuthStore();
   const [limite, setLimite] = useState<any>(null);
   const [stats, setStats] = useState({ totalClientes: 0, clientesConDeuda: 0, montoClientes: 0, totalProveedores: 0, montoProveedores: 0, totalProductos: 0, alertasStock: 0 });
   const [refreshing, setRefreshing] = useState(false);
+  // true solo cuando la carga fallo de verdad (red caida/timeout) - permite
+  // distinguir "0 clientes de verdad" de "no se pudo saber cuantos hay",
+  // que antes se veian identicos (ambos mostraban ceros en silencio).
+  const [errorCarga, setErrorCarga] = useState(false);
 
   const colorPrimario = personalizacion.color_primario || Colors.primary;
 
   const cargar = useCallback(async (signal?: AbortSignal) => {
     try {
       const [limRes, cRes, pRes, invRes] = await Promise.all([
-        suscripcionApi.limite(),
-        clientesApi.listar(),
-        proveedoresApi.listar(),
-        inventarioApi.alertas().catch(() => ({ data: { productos_bajo_stock: [], productos_por_vencer: [] } })),
+        conLimiteDeTiempo(suscripcionApi.limite()),
+        conLimiteDeTiempo(clientesApi.listar()),
+        conLimiteDeTiempo(proveedoresApi.listar()),
+        conLimiteDeTiempo(inventarioApi.alertas()).catch(() => ({ data: { productos_bajo_stock: [], productos_por_vencer: [] } })),
       ]);
       if (signal?.aborted) return;
       setLimite(limRes.data);
@@ -45,13 +62,30 @@ export default function DashboardScreen() {
         totalProductos: (alertaData.productos_bajo_stock?.length || 0),
         alertasStock: alertasTotal,
       });
-    } catch { }
+      setErrorCarga(false);
+    } catch {
+      if (!signal?.aborted) setErrorCarga(true);
+    }
     finally { if (!signal?.aborted) setRefreshing(false); }
   }, []);
+
+  const reintentar = useCallback(() => {
+    setRefreshing(true);
+    cargar();
+    // Si el token quedo puesto pero `usuario` nunca se termino de cargar
+    // (loadToken() se rindio por red caida al abrir la app - ver
+    // authStore.ts), esto lo reintenta en silencio. No hace nada si
+    // `usuario` ya esta cargado.
+    if (!usuario) recargarSesion();
+  }, [cargar, usuario, recargarSesion]);
 
   useEffect(() => {
     const ctrl = new AbortController();
     cargar(ctrl.signal);
+    // Autocuracion silenciosa al entrar: si el arranque dejo `usuario` en
+    // null (ver comentario de recargarSesion en authStore.ts), reintenta
+    // sin que el usuario tenga que hacer nada.
+    if (!usuario) recargarSesion();
     return () => ctrl.abort();
   }, []);
 
@@ -115,6 +149,17 @@ export default function DashboardScreen() {
             </TouchableOpacity>
           </View>
         </View>
+
+        {/* Aviso de carga fallida - antes esto quedaba en silencio y el
+            dashboard mostraba ceros como si fueran datos reales. */}
+        {errorCarga && (
+          <TouchableOpacity style={styles.errorBanner} onPress={reintentar}>
+            <Ionicons name="cloud-offline-outline" size={moderateScale(18)} color={Colors.danger} />
+            <Text style={styles.errorBannerText}>
+              No se pudo cargar la información. Toca para reintentar.
+            </Text>
+          </TouchableOpacity>
+        )}
 
         {/* Banner trial */}
         {limite && (
@@ -248,6 +293,12 @@ const styles = StyleSheet.create({
   negocio: { fontSize: Typography.lg, fontWeight: Typography.bold, color: Colors.textPrimary },
   headerBtns: { flexDirection: 'row', gap: Spacing.xs, flexShrink: 0 },
   headerIconBtn: { padding: Spacing.sm, backgroundColor: Colors.gray100, borderRadius: Radius.lg },
+  errorBanner: {
+    flexDirection: 'row', alignItems: 'center', gap: Spacing.xs,
+    marginHorizontal: Spacing.base, marginTop: Spacing.sm,
+    backgroundColor: Colors.dangerLight, borderRadius: Radius.md, padding: Spacing.sm,
+  },
+  errorBannerText: { flex: 1, fontSize: Typography.sm, color: Colors.danger },
   opsBanner: { marginHorizontal: Spacing.base, marginTop: Spacing.sm, backgroundColor: Colors.primaryLight, borderRadius: Radius.md, padding: Spacing.sm },
   opsText: { fontSize: Typography.sm, color: Colors.primary, textAlign: 'center' },
   opsBold: { fontWeight: Typography.bold },

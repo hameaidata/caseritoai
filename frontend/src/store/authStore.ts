@@ -45,6 +45,15 @@ interface AuthState {
   logout: () => Promise<void>;
   loadToken: () => Promise<void>;
   recargarPersonalizacion: () => Promise<void>;
+  // Reintenta /auth/me + personalizacion EN SEGUNDO PLANO, sin tocar
+  // loadingInicial ni mostrar la pantalla de carga. Pensado para el caso en
+  // que loadToken() tuvo que rendirse por red caida/timeout dejando el
+  // token puesto pero `usuario` en null (ver comentario largo en
+  // _procesoLoadToken) - la app entra a Home igual (hay token), pero el
+  // saludo/nombre del negocio y los accesos de admin quedan vacios hasta
+  // que esto se vuelva a intentar con exito. Si falla de nuevo, no hace
+  // nada (no cierra sesion) - solo un 401 real la cierra.
+  recargarSesion: () => Promise<void>;
   // Limpia SOLO el estado en memoria (Zustand), sin llamar al backend ni
   // tocar el token guardado - lo usa el interceptor de api.ts cuando
   // cualquier request responde 401, para que la app se entere en el
@@ -73,12 +82,15 @@ interface AuthState {
   // guardado: dura hasta que el usuario cierra sesion a mano, o hasta que
   // el backend lo rechaza con 401 (token invalido/vencido - dura 7 dias
   // desde el login, ver ACCESS_TOKEN_EXPIRE_MINUTES en el backend).
-  // pausarRealtimeEnSegundoPlano corta el WebSocket y anota la hora;
-  // reanudarRealtimeAlVolverAPrimerPlano lo reconecta y, si pasaron 5
-  // minutos o mas en segundo plano, revalida el token contra /auth/me en
-  // silencio (ver _revalidarSiCorrespondeAlVolver) - un chequeo extra de
-  // que la sesion sigue viva sin agregar un timeout propio que interrumpa
-  // al usuario a mitad de un flujo.
+  // pausarRealtimeEnSegundoPlano corta el WebSocket y anota la hora. Al
+  // volver, reanudarRealtimeAlVolverAPrimerPlano decide segun cuanto tiempo
+  // paso (ver _reanudarConRevalidacion): menos de 5 minutos, reconecta el
+  // WebSocket de una; 5 minutos o mas, valida contra /auth/me PRIMERO y
+  // recien despues reconecta - asi no se reabre un canal de tiempo real
+  // para una sesion que ya no es valida. Un 401 en esa validacion cierra
+  // sesion local sin reconectar nada; un error de red/timeout no cierra
+  // sesion (se reconecta igual, el backend valida en la siguiente
+  // operacion real).
   pausarRealtimeEnSegundoPlano: () => void;
   reanudarRealtimeAlVolverAPrimerPlano: () => void;
 }
@@ -134,8 +146,8 @@ let _generacionLoadToken = 0;
 
 // Hora (Date.now()) en la que la app paso a segundo plano por ultima vez,
 // o null si esta en primer plano / recien arranco. La usa
-// _revalidarSiCorrespondeAlVolver para decidir si vale la pena llamar a
-// /auth/me al volver.
+// _reanudarConRevalidacion para decidir si vale la pena llamar a /auth/me
+// al volver.
 let _ultimoBackgroundEn: number | null = null;
 
 // Umbral a partir del cual, al volver de segundo plano, se revalida el
@@ -144,39 +156,48 @@ let _ultimoBackgroundEn: number | null = null;
 // comun: el usuario cambia de app un momento y vuelve enseguida).
 const UMBRAL_REVALIDACION_BACKGROUND_MS = 5 * 60 * 1000; // 5 minutos
 
-// Se llama desde reanudarRealtimeAlVolverAPrimerPlano. Si la app estuvo
-// menos del umbral en segundo plano, o no hay token, no hace nada. Si
-// estuvo mas tiempo, valida en silencio contra /auth/me: un 200 no cambia
-// nada (no vale la pena repetir la carga de personalizacion, ya esta en
-// memoria); un 401 real cierra la sesion local, igual que hace el
-// interceptor de api.ts ante cualquier 401. Cualquier otro error (red
-// caida, timeout, "cold start" de Lambda/Neon) se ignora a proposito: el
-// token local sigue siendo valido hasta que el backend diga lo contrario
-// de forma explicita - misma logica que ya usa loadToken() mas abajo.
-async function _revalidarSiCorrespondeAlVolver(
+// Se llama desde reanudarRealtimeAlVolverAPrimerPlano. Decide si reconectar
+// el WebSocket de inmediato o validar primero contra /auth/me:
+//   - Sin token, o sin registro de cuando paso a background: nada que
+//     hacer.
+//   - Menos del umbral en background: se asume que la sesion sigue viva,
+//     reconecta de una (no vale la pena frenar la UX por un cambio de app
+//     de unos segundos).
+//   - Umbral o mas: valida ANTES de reabrir el canal de tiempo real. Un 200
+//     reconecta con normalidad. Un 401 real cierra sesion local y NO
+//     reconecta (ya no hay sesion que mantener viva). Cualquier otro error
+//     (red caida, timeout, "cold start" de Lambda/Neon) no cierra sesion -
+//     misma logica que loadToken() mas abajo - y reconecta igual, a modo de
+//     mejor esfuerzo; el backend valida en la proxima operacion real.
+async function _reanudarConRevalidacion(
   get: () => AuthState,
   set: (cambios: Partial<AuthState>) => void
 ): Promise<void> {
   const desde = _ultimoBackgroundEn;
   _ultimoBackgroundEn = null;
-  if (desde == null) return;
 
   const { token } = get();
   if (!token) return;
 
-  const tiempoEnBackgroundMs = Date.now() - desde;
-  if (tiempoEnBackgroundMs < UMBRAL_REVALIDACION_BACKGROUND_MS) return;
+  if (desde == null || Date.now() - desde < UMBRAL_REVALIDACION_BACKGROUND_MS) {
+    conectarRealtime(token);
+    return;
+  }
 
   try {
     await conLimiteDeTiempo(authApi.me(), 8000, 'Tiempo de espera agotado revalidando la sesion');
+    conectarRealtime(token);
   } catch (error: any) {
     if (error?.response?.status === 401) {
       errorLogger.log(error, 'Auth/revalidarAlVolver:401-token-invalido');
       await tokenStorage.borrar();
-      desconectarRealtime();
       set({ token: null, usuario: null, personalizacion: PERSONALIZACION_DEFAULT });
+      return;
     }
-    // Red caida / timeout / servidor lento: no se toca la sesion.
+    // Red caida / timeout / servidor lento: no se toca la sesion, pero
+    // tampoco se sabe con certeza que sigue viva - se reconecta igual como
+    // mejor esfuerzo.
+    conectarRealtime(token);
   }
 }
 
@@ -437,16 +458,21 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     // usuario tocaba "Cerrar sesion" y se quedaba trabado ahi sin poder
     // salir.
     //
-    // Importante el ORDEN: hay que disparar authApi.logout() ANTES de
-    // borrar el token, porque el interceptor de api.ts arma el header
-    // Authorization leyendo tokenStorage.obtener() en cada request - si
-    // borramos primero, la llamada sale sin token y el backend no tiene
-    // forma de saber que sesion cerrar (queda activa hasta que expire sola
-    // a los 7 dias). No se espera esta promesa: sigue en vuelo mientras el
-    // usuario ya ve la pantalla de login.
+    // El token se captura EXPLICITAMENTE y se manda en el header de esta
+    // llamada puntual (ver authApi.logout en api.ts) en vez de depender del
+    // interceptor global (que lee tokenStorage.obtener() en cada request).
+    // No es que el orden anterior (disparar la llamada antes de borrar)
+    // fuera inseguro en la practica - el interceptor ya arranca a leer
+    // AsyncStorage de forma sincrona apenas se llama a authApi.logout(),
+    // antes de llegar al `await tokenStorage.borrar()` de abajo - pero es
+    // fragil depender de ese orden de ejecucion para algo tan importante
+    // como poder revocar la sesion. Con el token explicito, la revocacion
+    // remota funciona sin importar en que momento se borre el token local.
+    // No se espera esta promesa: sigue en vuelo mientras el usuario ya ve
+    // la pantalla de login.
     const tokenActual = get().token;
     if (tokenActual) {
-      conLimiteDeTiempo(authApi.logout(), 5000, 'Tiempo de espera agotado cerrando sesion en el servidor')
+      conLimiteDeTiempo(authApi.logout(tokenActual), 5000, 'Tiempo de espera agotado cerrando sesion en el servidor')
         .catch((error) => {
           errorLogger.log(error, 'Auth/logout:revocacion-remota-fallo');
         });
@@ -473,15 +499,41 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   reanudarRealtimeAlVolverAPrimerPlano: () => {
-    const { token } = get();
-    if (token) conectarRealtime(token);
-    // No se espera esta promesa: es un chequeo en silencio, no debe frenar
-    // la reconexion del WebSocket ni bloquear la UI.
-    _revalidarSiCorrespondeAlVolver(get, set);
+    // No se espera esta promesa: no debe bloquear la UI. Ver
+    // _reanudarConRevalidacion para el detalle de cuando reconecta de una
+    // y cuando valida primero.
+    _reanudarConRevalidacion(get, set);
   },
 
   recargarPersonalizacion: async () => {
     const personalizacion = await _cargarPersonalizacion();
     set({ personalizacion });
+  },
+
+  recargarSesion: async () => {
+    // Best-effort, en silencio: no toca loadingInicial (no se muestra la
+    // pantalla de carga) ni cierra sesion si falla. Solo aplica el
+    // resultado si sale bien. Pensado para "autocurar" el caso en que
+    // loadToken() entro con el token puesto pero sin poder cargar
+    // `usuario` (red caida al abrir la app) - ver DashboardScreen, que la
+    // llama al montar si `usuario` esta en null.
+    const { token } = get();
+    if (!token) return;
+    try {
+      const { usuario, personalizacion } = await conLimiteDeTiempo(
+        _intentarCargarSesion(), 12000, 'Tiempo de espera agotado recargando la sesion'
+      );
+      set({ usuario, personalizacion });
+    } catch (error: any) {
+      if (error?.response?.status === 401) {
+        errorLogger.log(error, 'Auth/recargarSesion:401-token-invalido');
+        await tokenStorage.borrar();
+        desconectarRealtime();
+        set({ token: null, usuario: null, personalizacion: PERSONALIZACION_DEFAULT });
+        return;
+      }
+      // Red caida / timeout: se queda como estaba, sin cerrar sesion.
+      errorLogger.log(error, 'Auth/recargarSesion:fallo');
+    }
   },
 }));
