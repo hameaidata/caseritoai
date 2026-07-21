@@ -43,16 +43,35 @@ interface AuthState {
   login: (email: string, password: string) => Promise<void>;
   register: (negocio: { nombre: string; celular: string }, usuario: { nombre: string; email: string; password: string }) => Promise<void>;
   logout: () => Promise<void>;
+  // Pedido explicito del usuario (no un default de Expo/React Native):
+  // cada arranque de la app DESDE CERO - proceso nuevo, sea porque el
+  // usuario cerro la app de recientes, el sistema mato el proceso en
+  // segundo plano por memoria, se reinicio el celular, o
+  // recrearActividadNativa() la reconstruyo tras 5+ min en background (ver
+  // _layout.tsx) - exige volver a loguearse SIN EXCEPCION, aunque el token
+  // guardado siga siendo tecnicamente valido (no vencido, no revocado).
+  // Por eso loadToken() ya NO intenta leer ni validar el token guardado -
+  // lo borra de una y listo. Esto es intencional y distinto de "cerrar
+  // sesion por seguridad": es una decision de producto, no una reaccion a
+  // un token invalido.
+  //
+  // Importante: esto NO afecta ninguna accion dentro de una sesion ya
+  // abierta y en uso (permisos de microfono/contactos, selector de
+  // archivos, ir a Culqi, grabar un fiado por voz, etc.) - ninguna de esas
+  // reinicia el proceso ni vuelve a montar _layout.tsx, solo disparan
+  // AppState background/active, manejado aparte por
+  // pausarRealtimeEnSegundoPlano/reanudarRealtimeAlVolverAPrimerPlano sin
+  // tocar la sesion (ver comentario mas abajo). loadToken() SOLO corre una
+  // vez, en el montaje de _layout.tsx - exactamente en el momento de un
+  // arranque nuevo de verdad, nunca en esos otros casos.
   loadToken: () => Promise<void>;
   recargarPersonalizacion: () => Promise<void>;
   // Reintenta /auth/me + personalizacion EN SEGUNDO PLANO, sin tocar
-  // loadingInicial ni mostrar la pantalla de carga. Pensado para el caso en
-  // que loadToken() tuvo que rendirse por red caida/timeout dejando el
-  // token puesto pero `usuario` en null (ver comentario largo en
-  // _procesoLoadToken) - la app entra a Home igual (hay token), pero el
-  // saludo/nombre del negocio y los accesos de admin quedan vacios hasta
-  // que esto se vuelva a intentar con exito. Si falla de nuevo, no hace
-  // nada (no cierra sesion) - solo un 401 real la cierra.
+  // loadingInicial ni mostrar la pantalla de carga. Ya no debería disparar
+  // nunca en la practica desde que loadToken() siempre exige login de cero
+  // (token y usuario quedan sincronizados en todo momento) - se deja como
+  // red de seguridad generica para DashboardScreen, sin costo si nunca se
+  // usa (el guard `if (!token) return` la vuelve un no-op).
   recargarSesion: () => Promise<void>;
   // Limpia SOLO el estado en memoria (Zustand), sin llamar al backend ni
   // tocar el token guardado - lo usa el interceptor de api.ts cuando
@@ -227,107 +246,6 @@ async function _intentarCargarSesion(): Promise<SesionCargada> {
   };
 }
 
-// Cuerpo real de loadToken(), separado en una funcion aparte para poder
-// correrlo dentro de una carrera (Promise.race) contra el timeout global de
-// 25s en la definicion del store, sin duplicar la logica de reintentos.
-//
-// Historial: esto ANTES leia el token via expo-secure-store (cifrado por
-// el Android Keystore). Se confirmo en un dispositivo real que esa lectura
-// podia quedar en un estado danado que ni reintentos con timeout ni varios
-// minutos de espera resolvian solos - la unica forma de destrabar la app
-// era borrar TODO el almacenamiento desde Ajustes de Android (lo que de
-// paso regenera la clave de Keystore). Se volvia mucho mas probable cuando
-// el usuario tuvo MUCHAS apps abiertas a la vez en segundo plano y despues
-// las descartaba todas de un tiron desde recientes - el Keystore quedaba
-// saturado/corrupto liberando esa memoria. Por eso ahora el token se guarda
-// con AsyncStorage (ver tokenStorage.ts) en vez de SecureStore - se elimino
-// la dependencia del Keystore de raiz. Se deja igual la logica de
-// reintentos/timeout de abajo como red de seguridad general (por si la
-// lectura falla puntualmente por cualquier otro motivo), no porque siga
-// habiendo un problema de Keystore especifico.
-async function _procesoLoadToken(
-  miGeneracion: number,
-  aplicarSiVigente: (cambios: Partial<AuthState>) => void
-): Promise<void> {
-  // Marca de diagnostico temporal (ver comentario largo arriba): si esto
-  // aparece en Soporte mucho despues de "bundle evaluado" (_layout.tsx),
-  // el JS ya estaba corriendo pero algo dentro de este archivo tardo. Si
-  // en cambio "bundle evaluado" YA aparece muy tarde, el problema es
-  // anterior a cualquier JS (bridge/modulos nativos).
-  errorLogger.log('antes de leer el token guardado', 'DIAG/loadToken');
-  let token: string | null = null;
-  let lecturaOk = false;
-  for (let intentoLectura = 1; intentoLectura <= 3 && !lecturaOk; intentoLectura++) {
-    try {
-      token = await conLimiteDeTiempo(
-        tokenStorage.obtener(),
-        7000,
-        'Tiempo de espera agotado leyendo la sesion guardada'
-      );
-      lecturaOk = true;
-    } catch (error: any) {
-      errorLogger.log(error, `Auth/loadToken:lectura-fallo-intento-${intentoLectura}`);
-      if (intentoLectura === 3) {
-        // Tras 3 intentos reales fallidos, se suelta loadingInicial para no
-        // dejar al usuario atascado mirando la pantalla de carga para
-        // siempre, y se borra la entrada (best-effort, si tambien falla no
-        // importa) para que la proxima apertura no vuelva a chocar contra
-        // lo mismo.
-        try {
-          await tokenStorage.borrar();
-        } catch (errorLimpieza) {
-          errorLogger.log(errorLimpieza, 'Auth/loadToken:no-se-pudo-limpiar-entrada-danada');
-        }
-        aplicarSiVigente({ token: null, usuario: null, personalizacion: PERSONALIZACION_DEFAULT, loadingInicial: false });
-        return;
-      }
-      // Pequeña pausa antes de reintentar.
-      await new Promise((r) => setTimeout(r, 600));
-    }
-  }
-
-  errorLogger.log('token leido ok', 'DIAG/loadToken');
-
-  if (!token) {
-    // Lectura exitosa y realmente no hay token guardado (nunca inicio
-    // sesion, o cerro sesion manualmente antes) - aca si corresponde
-    // mostrar el login.
-    aplicarSiVigente({ token: null, usuario: null, personalizacion: PERSONALIZACION_DEFAULT, loadingInicial: false });
-    return;
-  }
-
-  // Hasta 2 intentos antes de rendirse. Importante: un timeout o error de
-  // red (ej. "cold start" de Lambda/Neon tras un rato sin uso - se duermen
-  // para no cobrar de mas, ver README_DEPLOY.md) NO es lo mismo que un
-  // token invalido. Ahora solo se cierra sesion ante un 401 real.
-  for (let intento = 1; intento <= 2; intento++) {
-    try {
-      const { usuario, personalizacion } = await conLimiteDeTiempo(
-        _intentarCargarSesion(), 12000, 'Tiempo de espera agotado validando la sesion'
-      );
-      aplicarSiVigente({ token, usuario, personalizacion, loadingInicial: false });
-      if (miGeneracion === _generacionLoadToken) conectarRealtime(token);
-      return;
-    } catch (error: any) {
-      if (error?.response?.status === 401) {
-        errorLogger.log(error, 'Auth/loadToken:401-token-invalido');
-        await tokenStorage.borrar();
-        aplicarSiVigente({ token: null, usuario: null, personalizacion: PERSONALIZACION_DEFAULT, loadingInicial: false });
-        return;
-      }
-      if (intento === 2) {
-        // Seguimos sin poder validar contra el backend (red caida, o
-        // Lambda/Neon tardando demasiado). No borramos el token - sigue
-        // siendo valido hasta que el backend diga lo contrario - pero
-        // soltamos loadingInicial para no dejar al usuario atascado
-        // mirando la pantalla de carga para siempre.
-        errorLogger.log(error, 'Auth/loadToken:reintentos-agotados');
-        aplicarSiVigente({ token, loadingInicial: false });
-      }
-    }
-  }
-}
-
 export const useAuthStore = create<AuthState>((set, get) => ({
   token: null,
   usuario: null,
@@ -340,39 +258,24 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     const miGeneracion = _generacionLoadToken;
     set({ loadingInicial: true });
 
-    // Aplica un resultado SOLO si nadie mas (un loadToken() mas nuevo, o el
-    // usuario tocando el escape manual de LoadingScreen) tomo la posta
-    // mientras esto corria en segundo plano. Sin esto, un intento viejo y
-    // lento podia llegar tarde y pisar la pantalla de login a medio uso.
-    const aplicarSiVigente = (cambios: Partial<AuthState>) => {
-      if (miGeneracion === _generacionLoadToken) set(cambios);
-    };
+    // Pedido explicito del usuario (ver comentario largo en la interfaz de
+    // arriba, junto a la declaracion de loadToken): cada arranque de la app
+    // desde cero exige login de nuevo, sin excepcion, sin intentar validar
+    // el token guardado. Se borra directamente - best-effort, con timeout
+    // corto por si AsyncStorage se queda "a medias" (mismo problema de
+    // axios+RN documentado en conLimiteDeTiempo, aplicable tambien a
+    // operaciones nativas puente-JS en general).
+    errorLogger.log('arranque nuevo - se exige login de nuevo (borrando sesion guardada)', 'DIAG/loadToken');
+    try {
+      await conLimiteDeTiempo(tokenStorage.borrar(), 5000, 'Tiempo de espera agotado borrando la sesion guardada');
+    } catch (error) {
+      errorLogger.log(error, 'Auth/loadToken:no-se-pudo-borrar-token');
+    }
 
-    const trabajo = _procesoLoadToken(miGeneracion, aplicarSiVigente);
-
-    // Red de seguridad final: sin importar que pase adentro de
-    // _procesoLoadToken, la pantalla de carga se suelta si o si a los 10s
-    // y manda a login - pedido explicito del usuario tras confirmar (con
-    // capturas de logcat en vivo) que un arranque sano tarda bajo medio
-    // segundo (+350-420ms) en este dispositivo; pasados 10s sin resolver,
-    // algo esta genuinamente mal (red caida, Lambda/Neon sin responder,
-    // etc.) y no vale la pena seguir esperando - mejor mostrar login y que
-    // el usuario decida.
-    await Promise.race([
-      trabajo,
-      new Promise<void>(resolve => setTimeout(resolve, 10000)),
-    ]);
-
-    if (miGeneracion === _generacionLoadToken && get().loadingInicial) {
-      errorLogger.log(new Error('loadToken no resolvio en 10s - se fuerza a mostrar el login'), 'Auth/loadToken:timeout-global');
-      // Invalidamos esta generacion (igual que hace escaparCargaInicial)
-      // antes de soltar loadingInicial: si _procesoLoadToken sigue vivo en
-      // segundo plano y resuelve mas tarde, aplicarSiVigente() va a
-      // descartar ese resultado en vez de aplicarlo - sin esto, un login
-      // manual que el usuario haga mientras tanto podia quedar pisado por
-      // una respuesta vieja y tardia.
-      _generacionLoadToken += 1;
-      set({ loadingInicial: false });
+    // Aplica el resultado SOLO si nadie mas (un loadToken() mas nuevo, o el
+    // escape manual de LoadingScreen) tomo la posta mientras tanto.
+    if (miGeneracion === _generacionLoadToken) {
+      set({ token: null, usuario: null, personalizacion: PERSONALIZACION_DEFAULT, loadingInicial: false });
     }
   },
 

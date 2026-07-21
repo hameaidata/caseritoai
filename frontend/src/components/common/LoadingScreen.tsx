@@ -1,15 +1,15 @@
 /**
- * Pantalla de carga de la app — se muestra mientras se valida la sesión
- * guardada y se cargan los datos iniciales (antes de decidir si mandar a
- * login o al home). Reemplaza el hueco en blanco que había antes.
+ * Pantalla de carga de la app — se muestra brevemente mientras loadToken()
+ * (authStore.ts) borra la sesión guardada al arrancar. Reemplaza el hueco
+ * en blanco que había antes.
  *
- * Un arranque sano tarda bajo medio segundo (confirmado con capturas de
- * logcat en vivo: +350-420ms hasta dibujar la primera pantalla). Por eso
- * loadToken() (authStore.ts) tiene un límite duro de 10s: pasado ese
- * tiempo sin resolver, algo está genuinamente mal (red caída, backend sin
- * responder, etc.) y se manda a login automáticamente — sin que el
- * usuario tenga que tocar nada. El botón de acá abajo es solo para el que
- * no quiere esperar ni esos 10s.
+ * Desde que se exige login en cada arranque nuevo (pedido explícito del
+ * usuario — ver comentario largo junto a loadToken en authStore.ts),
+ * loadToken() ya no valida nada contra el backend: solo borra el token
+ * local, así que esta pantalla debería resolver casi al instante. El botón
+ * de acá abajo queda como red de seguridad genérica por si esa limpieza
+ * local se demora por algún motivo puntual (ej. AsyncStorage a medias),
+ * no porque se espere una demora real en el uso normal.
  */
 import React, { useEffect, useState } from 'react';
 import { View, Text, StyleSheet, Image, ActivityIndicator, TouchableOpacity } from 'react-native';
