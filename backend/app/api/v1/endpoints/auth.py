@@ -28,6 +28,41 @@ def _hash_token(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
+async def _resolver_estado_suscripcion(negocio_id, db: AsyncSession) -> str:
+    """
+    Devuelve el estado ACTUAL de la suscripcion de un negocio, transicionando
+    a VENCIDA de una vez si corresponde (trial agotado, o plan pago pasado de
+    fecha) en vez de esperar al job diario de scheduler_service — mismo
+    chequeo defensivo que antes solo vivia en login(), ahora compartido con
+    /auth/me para que el estado se refresque tambien cada vez que la app
+    revalida sesion al volver de background (ver _reanudarConRevalidacion en
+    el frontend), no solo al iniciar sesion.
+
+    Usado para decidir si se bloquea la funcionalidad de la app (ver
+    bloquear_si_suscripcion_vencida en middleware/suscripcion.py) - YA NO se
+    usa para bloquear el login en si: el pedido explicito del usuario es que
+    el login siempre funcione, y sea la app la que redirija a la pantalla de
+    suscripcion sin dejar tocar nada mas.
+    """
+    result = await db.execute(select(Suscripcion).where(Suscripcion.negocio_id == negocio_id))
+    suscripcion = result.scalar_one_or_none()
+    if not suscripcion:
+        return EstadoSuscripcion.TRIAL.value
+
+    hoy = date.today()
+    if suscripcion.estado == EstadoSuscripcion.TRIAL:
+        dias_transcurridos = (hoy - suscripcion.trial_inicio).days
+        if dias_transcurridos >= suscripcion.trial_dias:
+            suscripcion.estado = EstadoSuscripcion.VENCIDA
+            await db.commit()
+    elif suscripcion.estado == EstadoSuscripcion.ACTIVA and suscripcion.fecha_vencimiento:
+        if hoy > suscripcion.fecha_vencimiento:
+            suscripcion.estado = EstadoSuscripcion.VENCIDA
+            await db.commit()
+
+    return suscripcion.estado.value
+
+
 async def _get_config(db: AsyncSession) -> ConfiguracionSistema:
     result = await db.execute(select(ConfiguracionSistema).where(ConfiguracionSistema.id == 1))
     config = result.scalar_one_or_none()
@@ -150,6 +185,7 @@ async def register(data: RegisterRequest, request: Request, db: AsyncSession = D
         usuario_id=usuario.id,
         nombre_negocio=negocio.nombre,
         es_admin=True,
+        suscripcion_estado=EstadoSuscripcion.TRIAL.value,
     )
 
 
@@ -164,38 +200,17 @@ async def login(data: LoginRequest, request: Request, db: AsyncSession = Depends
     result2 = await db.execute(select(Negocio).where(Negocio.id == usuario.negocio_id))
     negocio = result2.scalar_one()
 
-    # ── Bloqueo por suscripción vencida ──────────────────────────────────────
-    # No se borra ningún dato del negocio: solo se corta el acceso (login)
-    # hasta que se renueve el plan. El chequeo de vencimiento es defensivo
-    # (además del job diario en scheduler_service) por si el job todavía no
-    # corrió hoy — así el corte nunca depende únicamente del timing del job.
-    result_sus = await db.execute(select(Suscripcion).where(Suscripcion.negocio_id == usuario.negocio_id))
-    suscripcion = result_sus.scalar_one_or_none()
-    if suscripcion:
-        hoy = date.today()
-
-        if suscripcion.estado == EstadoSuscripcion.TRIAL:
-            dias_transcurridos = (hoy - suscripcion.trial_inicio).days
-            if dias_transcurridos >= suscripcion.trial_dias:
-                suscripcion.estado = EstadoSuscripcion.VENCIDA
-                await db.commit()
-
-        elif suscripcion.estado == EstadoSuscripcion.ACTIVA and suscripcion.fecha_vencimiento:
-            if hoy > suscripcion.fecha_vencimiento:
-                suscripcion.estado = EstadoSuscripcion.VENCIDA
-                await db.commit()
-
-        if suscripcion.estado in (EstadoSuscripcion.VENCIDA, EstadoSuscripcion.CANCELADA):
-            # No se puede ofrecer "renueva desde la app" porque justamente el
-            # login está bloqueado — el único camino real hoy es WhatsApp.
-            raise HTTPException(
-                status_code=402,
-                detail=(
-                    "Tu plan venció. Tus datos siguen guardados sin ningún cambio — "
-                    "escríbenos por WhatsApp al +51 975 682 160 para renovar y "
-                    "recuperar el acceso."
-                ),
-            )
+    # ── Plan vencido: pedido explícito del usuario ───────────────────────────
+    # El login SIEMPRE se permite, aunque el plan esté vencido o cancelado -
+    # ya no se corta el acceso acá. En vez de eso, se informa el estado
+    # actual de la suscripción en la respuesta (suscripcion_estado) para que
+    # la app redirija directo a la pantalla de suscripción y bloquee
+    # cualquier otra funcionalidad (ver AuthGuard en _layout.tsx y
+    # bloquear_si_suscripcion_vencida en middleware/suscripcion.py, que hace
+    # lo mismo del lado del backend para cada endpoint de negocio). No se
+    # borra ningún dato: los datos del negocio siguen intactos, solo se
+    # bloquea el uso hasta que se renueve.
+    suscripcion_estado = await _resolver_estado_suscripcion(usuario.negocio_id, db)
 
     config = await _get_config(db)
     token = create_access_token({"sub": str(usuario.id), "negocio_id": str(negocio.id)})
@@ -209,6 +224,7 @@ async def login(data: LoginRequest, request: Request, db: AsyncSession = Depends
         nombre_negocio=negocio.nombre,
         es_admin=usuario.es_admin,
         es_superadmin=usuario.es_superadmin,
+        suscripcion_estado=suscripcion_estado,
     )
 
 
@@ -444,6 +460,7 @@ async def confirmar_recuperacion(
 async def me(current_user: Usuario = Depends(get_current_usuario), db: AsyncSession = Depends(get_db)):
     result = await db.execute(select(Negocio).where(Negocio.id == current_user.negocio_id))
     negocio = result.scalar_one()
+    suscripcion_estado = await _resolver_estado_suscripcion(current_user.negocio_id, db)
     return MeResponse(
         usuario_id=current_user.id,
         negocio_id=current_user.negocio_id,
@@ -452,4 +469,5 @@ async def me(current_user: Usuario = Depends(get_current_usuario), db: AsyncSess
         nombre_negocio=negocio.nombre,
         es_admin=current_user.es_admin,
         es_superadmin=current_user.es_superadmin,
+        suscripcion_estado=suscripcion_estado,
     )

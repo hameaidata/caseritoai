@@ -81,6 +81,55 @@ async def verificar_limite_operacion(
             )
 
 
+async def bloquear_si_suscripcion_vencida(
+    current_user: Usuario = Depends(get_current_usuario),
+    db: AsyncSession = Depends(get_db),
+) -> None:
+    """
+    Dependencia de ROUTER COMPLETO (ver router.py: se agrega con
+    `dependencies=[Depends(...)]` a cada include_router de negocio, no
+    endpoint por endpoint) que bloquea CUALQUIER uso de la funcionalidad de
+    la app - lecturas incluidas, no solo las operaciones que crean
+    movimientos - cuando la suscripción del negocio está VENCIDA o
+    CANCELADA.
+
+    Pedido explícito del usuario: "cuando el plan free venció, todavía debe
+    permitir el ingreso [login], pero todas las funcionalidades del
+    servicio deben estar bloqueadas, no debe permitir hacer nada excepto
+    permitir la suscripción". Antes el único bloqueo vivía en
+    verificar_limite_operacion(), aplicado solo a los endpoints que
+    escriben movimientos (fiados, pagos, compras) - dejaba sin cubrir listar
+    clientes/proveedores, generar reportes, tocar configuración del
+    negocio, etc. Esta dependencia cierra esa brecha bloqueando el router
+    entero de una vez.
+
+    NO se agrega a: auth.router (login/me deben responder siempre, es la
+    app quien decide redirigir), suscripcion.router (estado/planes/pagar/
+    cancelar/solicitar-contacto son justamente el único camino de salida
+    que le queda al negocio), ni cron.router (jobs internos sin sesión de
+    usuario real).
+
+    El desarrollador (es_superadmin) nunca se bloquea acá - necesita acceso
+    completo a la plataforma sin depender del estado de su propio plan
+    (que ni siquiera tiene sentido de negocio para su cuenta).
+    """
+    if current_user.es_superadmin:
+        return
+
+    result = await db.execute(
+        select(Suscripcion.estado).where(Suscripcion.negocio_id == current_user.negocio_id)
+    )
+    estado = result.scalar_one_or_none()
+    if estado in (EstadoSuscripcion.VENCIDA, EstadoSuscripcion.CANCELADA):
+        raise HTTPException(
+            status_code=402,
+            detail=(
+                "Tu plan venció. Renueva tu suscripción para volver a usar "
+                "CaseritoAI — tus datos siguen guardados sin ningún cambio."
+            ),
+        )
+
+
 async def registrar_operacion(negocio_id, db: AsyncSession):
     """Incrementa el contador diario de operaciones."""
     hoy = date.today()

@@ -329,6 +329,8 @@ def _pdf_ejecutivo(s: dict) -> bytes:
     from reportlab.lib.styles import ParagraphStyle
     from reportlab.lib.enums import TA_RIGHT, TA_CENTER
     from reportlab.lib import colors
+    from reportlab.graphics.shapes import Drawing
+    from reportlab.graphics.charts.barcharts import HorizontalBarChart
 
     def P(txt, **kw):
         return ParagraphStyle("_", **kw)
@@ -352,6 +354,16 @@ def _pdf_ejecutivo(s: dict) -> bytes:
     doc = SimpleDocTemplate(buffer, pagesize=A4, leftMargin=1.8*cm, rightMargin=1.8*cm, topMargin=2*cm, bottomMargin=2*cm)
     el = []
 
+    def _numero_pagina(canvas, doc_):
+        # Numeración de página en el pie — con el análisis financiero nuevo
+        # el reporte pasa más seguido de una página, y sin esto no había
+        # forma de saber cuántas hojas tenía ni en qué orden imprimirlas.
+        canvas.saveState()
+        canvas.setFont("Helvetica", 7)
+        canvas.setFillColor(C(GRIS_TEXTO))
+        canvas.drawRightString(A4[0] - 1.8*cm, 1.1*cm, f"Página {doc_.page}")
+        canvas.restoreState()
+
     # ── Encabezado ─────────────────────────────────────────────────────────────
     hdr = Table([[
         Paragraph(s["nombre_negocio"].upper(), st_empresa),
@@ -370,8 +382,16 @@ def _pdf_ejecutivo(s: dict) -> bytes:
     el.append(Paragraph("RESUMEN EJECUTIVO", st_seccion))
 
     def kpi_cell(valor, label, color=AZUL_MED):
+        # fontSize 13 (antes 16) + leading explícito + Spacer entre el valor
+        # y la etiqueta: con columnas de solo 2.7cm, un valor de 16pt como
+        # "-S/239.50" no entraba en una línea y el word-wrap lo partía en
+        # dos ("-S/239.5" / "0"), pisando visualmente la etiqueta de abajo
+        # al no haber separación entre los dos Paragraph apilados en la
+        # celda. Este era el bug de "los números se superponen con el
+        # texto" en el reporte ejecutivo.
         return [
-            Paragraph(str(valor), st(fontName="Helvetica-Bold", fontSize=16, textColor=C(color), alignment=TA_CENTER)),
+            Paragraph(str(valor), st(fontName="Helvetica-Bold", fontSize=13, leading=15, textColor=C(color), alignment=TA_CENTER)),
+            Spacer(1, 3),
             Paragraph(label, st(fontName="Helvetica", fontSize=7, textColor=C(GRIS_TEXTO), alignment=TA_CENTER)),
         ]
 
@@ -388,7 +408,7 @@ def _pdf_ejecutivo(s: dict) -> bytes:
         kpi_cell(bal_str, "Balance del periodo", color_bal),
     ]]
 
-    kpi_table = Table(kpi_data, colWidths=[2.7*cm]*6)
+    kpi_table = Table(kpi_data, colWidths=[2.9*cm]*6)
     kpi_table.setStyle(TableStyle([
         ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
         ("ALIGN", (0, 0), (-1, -1), "CENTER"),
@@ -493,6 +513,89 @@ def _pdf_ejecutivo(s: dict) -> bytes:
 
     el.append(Spacer(1, 20))
 
+    # ── Análisis financiero: Cuentas por Cobrar vs Cuentas por Pagar ───────────
+    # Sección pensada como la presentaría un contador: no solo muestra los
+    # dos saldos por separado (ya visibles arriba), sino la POSICIÓN NETA de
+    # capital de trabajo comercial (CxC − CxP) y el RATIO DE COBERTURA
+    # (CxC / CxP) — cuántas veces lo que te deben tus clientes alcanza para
+    # cubrir lo que le debes a tus proveedores. Reutiliza monto_pendiente y
+    # deuda_proveedores, ya calculados arriba — no agrega queries nuevas.
+    el.append(Paragraph("ANÁLISIS FINANCIERO: CUENTAS POR COBRAR VS POR PAGAR", st_seccion))
+    el.append(HRFlowable(width="100%", thickness=0.4, color=C(GRIS_BORDE)))
+    el.append(Spacer(1, 8))
+
+    cxc = s["monto_pendiente"]
+    cxp = s["deuda_proveedores"]
+    posicion_neta = cxc - cxp
+    color_posicion = VERDE if posicion_neta >= 0 else ROJO
+    ratio_cobertura = (cxc / cxp) if cxp > 0 else None
+
+    # Gráfico de barras horizontal — compara ambos saldos de un vistazo,
+    # mismo lenguaje visual (azul = cobrar, rojo = pagar) que el resto del
+    # reporte.
+    max_valor = max(cxc, cxp, 1)
+    drawing = Drawing(430, 85)
+    chart = HorizontalBarChart()
+    chart.x = 115
+    chart.y = 12
+    chart.height = 58
+    chart.width = 295
+    chart.data = [(cxc, cxp)]
+    chart.categoryAxis.categoryNames = ['Por cobrar (clientes)', 'Por pagar (proveedores)']
+    chart.categoryAxis.labels.fontName = "Helvetica"
+    chart.categoryAxis.labels.fontSize = 8
+    chart.valueAxis.valueMin = 0
+    chart.valueAxis.valueMax = max_valor * 1.2
+    chart.valueAxis.labels.fontName = "Helvetica"
+    chart.valueAxis.labels.fontSize = 7
+    chart.barWidth = 16
+    chart.groupSpacing = 14
+    chart.bars[(0, 0)].fillColor = C(AZUL_MED)
+    chart.bars[(0, 1)].fillColor = C(ROJO)
+    drawing.add(chart)
+    el.append(drawing)
+    el.append(Spacer(1, 10))
+
+    cols_fin = [
+        kpi_cell(f"S/{cxc:.2f}", "Por cobrar (CxC)", AZUL_MED),
+        kpi_cell(f"S/{cxp:.2f}", "Por pagar (CxP)", ROJO),
+        kpi_cell(f"{'+' if posicion_neta >= 0 else '-'}S/{abs(posicion_neta):.2f}", "Posición neta (CxC − CxP)", color_posicion),
+    ]
+    if ratio_cobertura is not None:
+        cols_fin.append(kpi_cell(f"{ratio_cobertura:.2f}x", "Ratio de cobertura (CxC / CxP)", AZUL_MED))
+
+    fin_table = Table([cols_fin], colWidths=[4.2*cm] * len(cols_fin))
+    fin_table.setStyle(TableStyle([
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("ALIGN", (0, 0), (-1, -1), "CENTER"),
+        ("BACKGROUND", (0, 0), (-1, -1), C(GRIS_CLARO)),
+        ("GRID", (0, 0), (-1, -1), 0.5, C(GRIS_BORDE)),
+        ("TOPPADDING", (0, 0), (-1, -1), 10),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 10),
+    ]))
+    el.append(fin_table)
+    el.append(Spacer(1, 8))
+
+    if cxp > 0:
+        if posicion_neta >= 0:
+            interpretacion = (
+                f"Tus clientes te deben en total S/{cxc:.2f} y tú le debes S/{cxp:.2f} a tus proveedores: "
+                f"tu posición comercial es favorable — si cobraras todo lo pendiente, cubrirías "
+                f"{ratio_cobertura:.1f} veces tu deuda con proveedores."
+            )
+        else:
+            porcentaje_cubierto = ratio_cobertura * 100
+            interpretacion = (
+                f"Le debes S/{cxp:.2f} a tus proveedores y tus clientes solo te deben S/{cxc:.2f} en total: "
+                f"aunque cobraras todo lo pendiente hoy mismo, solo cubrirías el {porcentaje_cubierto:.0f}% de "
+                f"tu deuda con proveedores — vigila tu flujo de caja de cerca."
+            )
+    else:
+        interpretacion = "No tienes deudas pendientes con proveedores registradas en este momento."
+
+    el.append(Paragraph(interpretacion, st_normal))
+    el.append(Spacer(1, 16))
+
     # ── Pie ────────────────────────────────────────────────────────────────────
     el.append(HRFlowable(width="100%", thickness=0.5, color=C(AZUL_CORP)))
     el.append(Spacer(1, 4))
@@ -502,7 +605,7 @@ def _pdf_ejecutivo(s: dict) -> bytes:
         st(fontName="Helvetica", fontSize=7, textColor=C(GRIS_TEXTO))
     ))
 
-    doc.build(el)
+    doc.build(el, onFirstPage=_numero_pagina, onLaterPages=_numero_pagina)
     return buffer.getvalue()
 
 
@@ -511,6 +614,7 @@ def _excel_ejecutivo(s: dict) -> bytes:
     from openpyxl.styles import Font, PatternFill, Alignment, Border, Side, numbers
     from openpyxl.utils import get_column_letter
     from openpyxl.worksheet.page import PageMargins
+    from openpyxl.chart import BarChart, Reference
 
     wb = openpyxl.Workbook()
     MONEDA = '"S/" #,##0.00'  # formato contable en soles, consistente en todo el libro
@@ -755,6 +859,136 @@ def _excel_ejecutivo(s: dict) -> bytes:
     ws2.column_dimensions["A"].width = 5
     ws2.column_dimensions["B"].width = 35
     ws2.column_dimensions["C"].width = 20
+
+    # ── Hoja 3: Análisis Financiero (CxC vs CxP) ───────────────────────────────
+    # Mismo análisis que la sección nueva del PDF: no solo lista los saldos
+    # (ya están en las hojas 1 y 2), sino la posición neta de capital de
+    # trabajo comercial y el ratio de cobertura, con un gráfico de barras
+    # nativo de Excel (se puede editar/mover como cualquier gráfico normal).
+    cxc = s["monto_pendiente"]
+    cxp = s["deuda_proveedores"]
+    posicion_neta = cxc - cxp
+    ratio_cobertura = (cxc / cxp) if cxp > 0 else None
+
+    ws3 = wb.create_sheet("Análisis Financiero")
+    preparar_hoja(ws3, "DC2626")
+
+    ws3.merge_cells("A1:D1")
+    ws3["A1"] = s["nombre_negocio"].upper()
+    ws3["A1"].font = Font(bold=True, size=16, color="1E3A5F", name="Calibri")
+    ws3["A1"].fill = fill("#F8FAFC")
+    ws3["A1"].alignment = Alignment(horizontal="left", vertical="center")
+    ws3.row_dimensions[1].height = 30
+
+    ws3.merge_cells("A2:D2")
+    ws3["A2"] = f"CUENTAS POR COBRAR VS POR PAGAR | {s['periodo_label']}"
+    ws3["A2"].font = Font(size=10, color="2563EB", name="Calibri")
+    ws3["A2"].fill = fill("#F8FAFC")
+
+    ws3.merge_cells("A3:D3")
+    ws3["A3"] = f"Generado: {datetime.now().strftime('%d/%m/%Y %H:%M')}"
+    ws3["A3"].font = Font(size=9, color="94A3B8", name="Calibri")
+    ws3["A3"].fill = fill("#F8FAFC")
+    for col in range(1, 5):
+        ws3.cell(row=3, column=col).border = border_gruesa_abajo()
+    ws3.row_dimensions[4].height = 8
+
+    fin_kpis = [
+        ("Por cobrar (CxC)",              cxc,            "2563EB", True),
+        ("Por pagar (CxP)",                cxp,            "DC2626", True),
+        ("Posición neta (CxC - CxP)",      posicion_neta,  "059669" if posicion_neta >= 0 else "DC2626", True),
+        ("Ratio de cobertura (CxC/CxP)",   ratio_cobertura if ratio_cobertura is not None else 0, "1E3A5F", False),
+    ]
+    ws3["A5"] = "INDICADORES DE POSICIÓN COMERCIAL"
+    ws3["A5"].font = Font(bold=True, size=11, color="FFFFFF", name="Calibri")
+    ws3["A5"].fill = fill("#1E3A5F")
+    ws3.merge_cells("A5:D5")
+    ws3["A5"].alignment = Alignment(horizontal="center", vertical="center")
+    ws3.row_dimensions[5].height = 22
+
+    for col, (label, valor, color, es_monto) in enumerate(fin_kpis, 1):
+        col_letter = get_column_letter(col)
+        ws3[f"{col_letter}6"] = label
+        ws3[f"{col_letter}6"].font = Font(size=8, color="475569", name="Calibri")
+        ws3[f"{col_letter}6"].fill = fill("#F8FAFC")
+        ws3[f"{col_letter}6"].alignment = Alignment(horizontal="center", wrap_text=True)
+        ws3[f"{col_letter}6"].border = border()
+
+        val_cell = ws3[f"{col_letter}7"]
+        if label.startswith("Ratio"):
+            val_cell.value = round(valor, 2) if ratio_cobertura is not None else "N/A"
+            if ratio_cobertura is not None:
+                val_cell.number_format = '0.00"x"'
+        else:
+            val_cell.value = round(valor, 2)
+            val_cell.number_format = MONEDA
+        val_cell.font = Font(bold=True, size=14, color=color, name="Calibri")
+        val_cell.fill = fill("#FFFFFF")
+        val_cell.alignment = Alignment(horizontal="center", vertical="center")
+        val_cell.border = border()
+        ws3.row_dimensions[7].height = 28
+
+    # Tabla base para el gráfico de barras
+    ws3.row_dimensions[9].height = 8
+    ws3["A10"] = "Concepto"
+    ws3["B10"] = "Monto"
+    for cell in (ws3["A10"], ws3["B10"]):
+        cell.font = Font(bold=True, size=9, color="FFFFFF", name="Calibri")
+        cell.fill = fill("#2563EB")
+        cell.border = border()
+        cell.alignment = Alignment(horizontal="center")
+
+    ws3["A11"] = "Por cobrar (clientes)"
+    ws3["B11"] = round(cxc, 2)
+    ws3["A12"] = "Por pagar (proveedores)"
+    ws3["B12"] = round(cxp, 2)
+    for row in (11, 12):
+        ws3[f"A{row}"].font = Font(size=9, name="Calibri", color="374151")
+        ws3[f"A{row}"].border = border()
+        ws3[f"B{row}"].font = Font(size=9, name="Calibri", bold=True, color="374151")
+        ws3[f"B{row}"].number_format = MONEDA
+        ws3[f"B{row}"].border = border()
+
+    chart = BarChart()
+    chart.type = "bar"  # horizontal, mismo criterio visual que el PDF
+    chart.title = "Cuentas por cobrar vs por pagar"
+    chart.y_axis.title = None
+    chart.x_axis.title = None
+    chart.legend = None
+    datos_grafico = Reference(ws3, min_col=2, min_row=10, max_row=12)
+    categorias = Reference(ws3, min_col=1, min_row=11, max_row=12)
+    chart.add_data(datos_grafico, titles_from_data=True)
+    chart.set_categories(categorias)
+    chart.width = 15
+    chart.height = 8
+    ws3.add_chart(chart, "D10")
+
+    # Interpretación en texto plano — mismo criterio que el PDF.
+    if cxp > 0:
+        if posicion_neta >= 0:
+            interpretacion = (
+                f"Tus clientes te deben en total S/{cxc:.2f} y tú le debes S/{cxp:.2f} a tus proveedores: "
+                f"posición favorable, cobrando todo lo pendiente cubrirías {ratio_cobertura:.1f} veces tu "
+                f"deuda con proveedores."
+            )
+        else:
+            interpretacion = (
+                f"Le debes S/{cxp:.2f} a tus proveedores y tus clientes solo te deben S/{cxc:.2f}: "
+                f"aunque cobraras todo lo pendiente, cubrirías solo el {(ratio_cobertura * 100):.0f}% de tu "
+                f"deuda con proveedores — vigila tu flujo de caja."
+            )
+    else:
+        interpretacion = "No tienes deudas pendientes con proveedores registradas en este momento."
+
+    ws3.merge_cells("A22:F24")
+    ws3["A22"] = interpretacion
+    ws3["A22"].font = Font(italic=True, size=10, color="475569", name="Calibri")
+    ws3["A22"].alignment = Alignment(horizontal="left", vertical="top", wrap_text=True)
+
+    ws3.column_dimensions["A"].width = 26
+    ws3.column_dimensions["B"].width = 16
+    ws3.column_dimensions["C"].width = 4
+    ws3.column_dimensions["D"].width = 16
 
     buffer = io.BytesIO()
     wb.save(buffer)

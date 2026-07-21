@@ -40,7 +40,7 @@ if (handler) {
 }
 
 function AuthGuard() {
-  const { token, loadingInicial } = useAuthStore();
+  const { token, loadingInicial, usuario, suscripcionEstado } = useAuthStore();
   const segments = useSegments();
   const router = useRouter();
 
@@ -51,12 +51,24 @@ function AuthGuard() {
     const publicRoutes = ['login', 'register', 'recuperar-password'];
     const inPublicRoute = publicRoutes.includes(segments[0] as string);
 
+    // Pedido explícito del usuario: si el plan del negocio está VENCIDA o
+    // CANCELADA, el login sigue funcionando (ver auth.py backend, ya no
+    // bloquea ahí), pero NINGUNA otra pantalla debe ser alcanzable — solo
+    // la de suscripción, para que el único camino posible sea renovar.
+    // El desarrollador (es_superadmin) nunca queda atrapado acá, mismo
+    // criterio que el backend en bloquear_si_suscripcion_vencida.
+    const planVencido =
+      !usuario?.es_superadmin &&
+      (suscripcionEstado === 'VENCIDA' || suscripcionEstado === 'CANCELADA');
+
     if (token && inPublicRoute) {
-      router.replace('/(tabs)');
+      router.replace(planVencido ? '/suscripcion' : '/(tabs)');
     } else if (!token && !inPublicRoute) {
       router.replace('/login');
+    } else if (token && planVencido && segments[0] !== 'suscripcion') {
+      router.replace('/suscripcion');
     }
-  }, [token, loadingInicial, segments]);
+  }, [token, loadingInicial, usuario, suscripcionEstado, segments]);
 
   return null;
 }

@@ -1,14 +1,26 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 from app.api.v1.endpoints import auth, clientes, proveedores, suscripcion, reportes, negocio, admin, inventario, ventas, cron
+from app.middleware.suscripcion import bloquear_si_suscripcion_vencida
 
 api_router = APIRouter(prefix="/api/v1")
+
+# auth y suscripcion NUNCA llevan el bloqueo por plan vencido: login/me deben
+# responder siempre (la app decide redirigir), y suscripcion.router es
+# justamente el único camino que le queda a un negocio vencido para renovar.
+# cron.router tampoco - son jobs internos sin sesión de usuario real.
+# Todo el resto de la funcionalidad del negocio (clientes, proveedores,
+# reportes, config, inventario, ventas) se bloquea entero cuando el plan
+# está VENCIDA/CANCELADA (ver bloquear_si_suscripcion_vencida) - pedido
+# explícito del usuario, no solo bloquear las escrituras.
+_bloqueo = [Depends(bloquear_si_suscripcion_vencida)]
+
 api_router.include_router(auth.router)
-api_router.include_router(clientes.router)
-api_router.include_router(proveedores.router)
+api_router.include_router(clientes.router, dependencies=_bloqueo)
+api_router.include_router(proveedores.router, dependencies=_bloqueo)
 api_router.include_router(suscripcion.router)
-api_router.include_router(reportes.router)
-api_router.include_router(negocio.router)
-api_router.include_router(admin.router)
-api_router.include_router(inventario.router)
-api_router.include_router(ventas.router)
+api_router.include_router(reportes.router, dependencies=_bloqueo)
+api_router.include_router(negocio.router, dependencies=_bloqueo)
+api_router.include_router(admin.router, dependencies=_bloqueo)
+api_router.include_router(inventario.router, dependencies=_bloqueo)
+api_router.include_router(ventas.router, dependencies=_bloqueo)
 api_router.include_router(cron.router)

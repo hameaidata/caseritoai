@@ -36,7 +36,7 @@ interface Plan {
 
 export default function SuscripcionScreen() {
   const router = useRouter();
-  const { usuario } = useAuthStore();
+  const { usuario, suscripcionEstado, actualizarSuscripcionEstado, logout } = useAuthStore();
   const [estado, setEstado] = useState<any>(null);
   const [limite, setLimite] = useState<any>(null);
   const [planes, setPlanes] = useState<Plan[]>([]);
@@ -45,6 +45,15 @@ export default function SuscripcionScreen() {
   const [loading, setLoading] = useState(true);
   const [pagando, setPagando] = useState(false);
   const [checkoutVisible, setCheckoutVisible] = useState(false);
+
+  // Pedido explícito del usuario: cuando el plan está vencido/cancelado,
+  // AuthGuard (_layout.tsx) fuerza esta pantalla y bloquea cualquier otra -
+  // no hay "atrás" a donde volver, así que el botón de retroceso normal no
+  // aplica acá (mostrar uno que no lleva a ningún lado sería confuso). Se
+  // reemplaza por "Cerrar sesión", la única salida real que le queda al
+  // usuario aparte de pagar.
+  const forzadaPorPlanVencido =
+    !usuario?.es_superadmin && (suscripcionEstado === 'VENCIDA' || suscripcionEstado === 'CANCELADA');
 
   const cargar = () =>
     Promise.all([suscripcionApi.estado(), suscripcionApi.limite(), suscripcionApi.planes()])
@@ -57,12 +66,35 @@ export default function SuscripcionScreen() {
         // Bodega Familiar (1 dispositivo) es el plan de entrada para el
         // mercado principal — bodegas y tiendas operadas por una familia.
         setPlanSeleccionado(prev => prev ?? listaPlanes.find(p => p.dispositivos === 1) ?? listaPlanes[0]);
+        // Mantiene sincronizado el authStore global con lo que devuelve
+        // /suscripcion/estado - así AuthGuard se entera al instante si el
+        // plan ya se activó (o si de repente aparece vencido) sin esperar
+        // a otro login ni a la revalidación en background.
+        actualizarSuscripcionEstado(eRes.data.estado);
       })
       .catch(() => Toast.show({ type: 'error', text1: 'Error al cargar suscripción' }));
 
   useEffect(() => {
     cargar().finally(() => setLoading(false));
   }, []);
+
+  const handleCerrarSesion = () => {
+    Alert.alert(
+      'Cerrar sesión',
+      '¿Deseas cerrar sesión en este dispositivo?',
+      [
+        { text: 'Cancelar', style: 'cancel' },
+        {
+          text: 'Cerrar sesión',
+          style: 'destructive',
+          onPress: async () => {
+            await logout();
+            router.replace('/login');
+          },
+        },
+      ]
+    );
+  };
 
   const handlePagar = () => {
     if (!planSeleccionado) return;
@@ -174,12 +206,31 @@ export default function SuscripcionScreen() {
 
         {/* Header */}
         <View style={styles.header}>
-          <TouchableOpacity onPress={() => router.back()}>
-            <Ionicons name="arrow-back" size={moderateScale(22)} color={Colors.textPrimary} />
-          </TouchableOpacity>
+          {forzadaPorPlanVencido ? (
+            <View style={{ width: moderateScale(22) }} />
+          ) : (
+            <TouchableOpacity onPress={() => router.back()}>
+              <Ionicons name="arrow-back" size={moderateScale(22)} color={Colors.textPrimary} />
+            </TouchableOpacity>
+          )}
           <Text style={styles.headerTitle}>Suscripción</Text>
-          <View style={{ width: moderateScale(22) }} />
+          {forzadaPorPlanVencido ? (
+            <TouchableOpacity onPress={handleCerrarSesion}>
+              <Ionicons name="log-out-outline" size={moderateScale(22)} color={Colors.textPrimary} />
+            </TouchableOpacity>
+          ) : (
+            <View style={{ width: moderateScale(22) }} />
+          )}
         </View>
+
+        {forzadaPorPlanVencido && (
+          <View style={styles.avisoBloqueo}>
+            <Ionicons name="lock-closed" size={moderateScale(18)} color={Colors.danger} />
+            <Text style={styles.avisoBloqueoText}>
+              Tu plan venció. El resto de la app queda bloqueado hasta que renueves — tus datos siguen guardados sin ningún cambio.
+            </Text>
+          </View>
+        )}
 
         {/* Estado actual */}
         <Card style={[styles.estadoCard, {
@@ -361,6 +412,16 @@ const styles = StyleSheet.create({
   scroll: { padding: Spacing.base, gap: Spacing.base, paddingBottom: Spacing['3xl'] },
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: Spacing.sm },
   headerTitle: { fontSize: Typography.xl, fontWeight: Typography.bold as any, color: Colors.textPrimary },
+  avisoBloqueo: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
+    backgroundColor: Colors.dangerLight,
+    borderRadius: Radius.md,
+    padding: Spacing.md,
+    marginBottom: Spacing.sm,
+  },
+  avisoBloqueoText: { flex: 1, fontSize: Typography.sm, color: Colors.danger, fontWeight: '600' as any },
 
   // Estado
   estadoCard: { borderWidth: 2 },

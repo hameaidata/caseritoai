@@ -31,6 +31,12 @@ class TokenResponse(BaseModel):
     nombre_negocio: str
     es_admin: bool
     es_superadmin: bool = False
+    # Estado de la suscripción del negocio en el momento del login/registro
+    # ("TRIAL" | "ACTIVA" | "VENCIDA" | "CANCELADA"). El login ya NO se
+    # bloquea si está vencida — la app usa este campo para redirigir directo
+    # a la pantalla de suscripción y bloquear el resto de la funcionalidad
+    # (ver AuthGuard en frontend/app/_layout.tsx).
+    suscripcion_estado: str = "TRIAL"
 
 
 class CambiarPasswordRequest(BaseModel):
@@ -46,6 +52,11 @@ class MeResponse(BaseModel):
     nombre_negocio: str
     es_admin: bool
     es_superadmin: bool = False
+    # Ver TokenResponse.suscripcion_estado — se repite acá porque /auth/me
+    # se llama en cada revalidación de sesión (no solo en login), así que es
+    # el punto donde la app se entera si el plan venció DURANTE una sesión
+    # ya abierta (ver _reanudarConRevalidacion en el frontend).
+    suscripcion_estado: str = "TRIAL"
 
     class Config:
         from_attributes = True

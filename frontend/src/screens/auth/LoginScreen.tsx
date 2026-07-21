@@ -33,7 +33,15 @@ export default function LoginScreen() {
   const onSubmit = async (data: FormData) => {
     try {
       await login(data.email, data.password);
-      router.replace('/(tabs)');
+      // Login siempre se permite aunque el plan esté vencido (ver auth.py
+      // backend) - se lee el estado recién guardado en el store para
+      // navegar directo a /suscripcion en ese caso, en vez de mostrar el
+      // dashboard un instante y que recién AuthGuard lo corrija (mismo
+      // criterio que AuthGuard en _layout.tsx, sin el parpadeo).
+      const { usuario, suscripcionEstado } = useAuthStore.getState();
+      const planVencido =
+        !usuario?.es_superadmin && (suscripcionEstado === 'VENCIDA' || suscripcionEstado === 'CANCELADA');
+      router.replace(planVencido ? '/suscripcion' : '/(tabs)');
     } catch (e: any) {
       const msg = mensajeErrorApi(e, 'Error al iniciar sesión');
       Toast.show({ type: 'error', text1: msg });

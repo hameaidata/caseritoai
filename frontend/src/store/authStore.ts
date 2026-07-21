@@ -27,6 +27,15 @@ interface AuthState {
     // asi se muestra la pantalla de configuracion del sistema.
     es_superadmin: boolean;
   } | null;
+  // Estado de la suscripción del negocio ("TRIAL" | "ACTIVA" | "VENCIDA" |
+  // "CANCELADA"), separado de `usuario` porque puede cambiar SIN un login
+  // nuevo (el trial vence en medio de una sesión ya abierta, o el usuario
+  // paga desde la pantalla de suscripción) - ver actualizarSuscripcionEstado
+  // y AuthGuard en _layout.tsx, que redirige y bloquea toda la navegación
+  // fuera de /suscripcion mientras esto sea VENCIDA o CANCELADA (pedido
+  // explícito del usuario: login siempre permitido, pero ninguna otra
+  // funcionalidad hasta renovar). null solo antes del primer login/me.
+  suscripcionEstado: string | null;
   personalizacion: Personalizacion;
   // Solo para la validacion de sesion al ABRIR la app (loadToken) - controla
   // la pantalla de carga a pantalla completa en _layout.tsx y el gate de
@@ -112,6 +121,12 @@ interface AuthState {
   // operacion real).
   pausarRealtimeEnSegundoPlano: () => void;
   reanudarRealtimeAlVolverAPrimerPlano: () => void;
+  // Actualiza SOLO el estado de suscripción en memoria, sin tocar token ni
+  // usuario - la usa SuscripcionScreen justo después de un pago exitoso (o
+  // de consultar /suscripcion/estado) para que AuthGuard se entere al
+  // instante de que ya puede dejar navegar al resto de la app, sin esperar
+  // a otro login ni a la próxima revalidación en background.
+  actualizarSuscripcionEstado: (estado: string) => void;
 }
 
 const PERSONALIZACION_DEFAULT: Personalizacion = {
@@ -204,13 +219,19 @@ async function _reanudarConRevalidacion(
   }
 
   try {
-    await conLimiteDeTiempo(authApi.me(), 8000, 'Tiempo de espera agotado revalidando la sesion');
+    const me = await conLimiteDeTiempo(authApi.me(), 8000, 'Tiempo de espera agotado revalidando la sesion');
+    // Aprovecha esta revalidación (ya de por sí gatillada por volver de 5+
+    // min en background) para refrescar tambien el estado de suscripción:
+    // es el momento en que la app se entera de que el trial venció DURANTE
+    // una sesión ya abierta, sin esperar a que el usuario cierre y vuelva a
+    // abrir la app. AuthGuard reacciona solo a este cambio de estado.
+    set({ suscripcionEstado: me.data.suscripcion_estado });
     conectarRealtime(token);
   } catch (error: any) {
     if (error?.response?.status === 401) {
       errorLogger.log(error, 'Auth/revalidarAlVolver:401-token-invalido');
       await tokenStorage.borrar();
-      set({ token: null, usuario: null, personalizacion: PERSONALIZACION_DEFAULT });
+      set({ token: null, usuario: null, suscripcionEstado: null, personalizacion: PERSONALIZACION_DEFAULT });
       return;
     }
     // Red caida / timeout / servidor lento: no se toca la sesion, pero
@@ -220,7 +241,11 @@ async function _reanudarConRevalidacion(
   }
 }
 
-type SesionCargada = { usuario: AuthState['usuario']; personalizacion: Personalizacion };
+type SesionCargada = {
+  usuario: AuthState['usuario'];
+  personalizacion: Personalizacion;
+  suscripcionEstado: string;
+};
 
 async function _intentarCargarSesion(): Promise<SesionCargada> {
   // En paralelo, no en secuencia - antes cada apertura de la app esperaba
@@ -243,12 +268,14 @@ async function _intentarCargarSesion(): Promise<SesionCargada> {
       es_superadmin: res.data.es_superadmin,
     },
     personalizacion,
+    suscripcionEstado: res.data.suscripcion_estado,
   };
 }
 
 export const useAuthStore = create<AuthState>((set, get) => ({
   token: null,
   usuario: null,
+  suscripcionEstado: null,
   personalizacion: PERSONALIZACION_DEFAULT,
   loadingInicial: true,
   loading: false,
@@ -275,7 +302,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     // Aplica el resultado SOLO si nadie mas (un loadToken() mas nuevo, o el
     // escape manual de LoadingScreen) tomo la posta mientras tanto.
     if (miGeneracion === _generacionLoadToken) {
-      set({ token: null, usuario: null, personalizacion: PERSONALIZACION_DEFAULT, loadingInicial: false });
+      set({ token: null, usuario: null, suscripcionEstado: null, personalizacion: PERSONALIZACION_DEFAULT, loadingInicial: false });
     }
   },
 
@@ -286,7 +313,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     // responde normal, entra directo sin pedirle nada.
     _generacionLoadToken += 1;
     desconectarRealtime();
-    set({ token: null, usuario: null, personalizacion: PERSONALIZACION_DEFAULT, loadingInicial: false });
+    set({ token: null, usuario: null, suscripcionEstado: null, personalizacion: PERSONALIZACION_DEFAULT, loadingInicial: false });
   },
 
   login: async (email, password) => {
@@ -310,6 +337,11 @@ export const useAuthStore = create<AuthState>((set, get) => ({
           es_admin,
           es_superadmin: me.data.es_superadmin,
         },
+        // Login siempre se permite aunque el plan esté vencido (ver
+        // auth.py backend) - acá solo se refleja el estado para que
+        // AuthGuard redirija a /suscripcion y bloquee el resto si
+        // corresponde, nunca para cortar el login en sí.
+        suscripcionEstado: me.data.suscripcion_estado,
         personalizacion,
         loading: false,
       });
@@ -341,6 +373,9 @@ export const useAuthStore = create<AuthState>((set, get) => ({
           // Un negocio recien registrado nunca es dueno de la plataforma.
           es_superadmin: false,
         },
+        // Un negocio recién registrado siempre arranca en TRIAL (ver
+        // auth.py register()) - no hace falta consultarlo al backend.
+        suscripcionEstado: 'TRIAL',
         personalizacion: PERSONALIZACION_DEFAULT,
         loading: false,
       });
@@ -383,12 +418,12 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
     await tokenStorage.borrar();
     desconectarRealtime();
-    set({ token: null, usuario: null, personalizacion: PERSONALIZACION_DEFAULT });
+    set({ token: null, usuario: null, suscripcionEstado: null, personalizacion: PERSONALIZACION_DEFAULT });
   },
 
   cerrarSesionLocal: () => {
     desconectarRealtime();
-    set({ token: null, usuario: null, personalizacion: PERSONALIZACION_DEFAULT, loading: false });
+    set({ token: null, usuario: null, suscripcionEstado: null, personalizacion: PERSONALIZACION_DEFAULT, loading: false });
   },
 
   pausarRealtimeEnSegundoPlano: () => {
@@ -423,20 +458,24 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     const { token } = get();
     if (!token) return;
     try {
-      const { usuario, personalizacion } = await conLimiteDeTiempo(
+      const { usuario, personalizacion, suscripcionEstado } = await conLimiteDeTiempo(
         _intentarCargarSesion(), 12000, 'Tiempo de espera agotado recargando la sesion'
       );
-      set({ usuario, personalizacion });
+      set({ usuario, personalizacion, suscripcionEstado });
     } catch (error: any) {
       if (error?.response?.status === 401) {
         errorLogger.log(error, 'Auth/recargarSesion:401-token-invalido');
         await tokenStorage.borrar();
         desconectarRealtime();
-        set({ token: null, usuario: null, personalizacion: PERSONALIZACION_DEFAULT });
+        set({ token: null, usuario: null, suscripcionEstado: null, personalizacion: PERSONALIZACION_DEFAULT });
         return;
       }
       // Red caida / timeout: se queda como estaba, sin cerrar sesion.
       errorLogger.log(error, 'Auth/recargarSesion:fallo');
     }
+  },
+
+  actualizarSuscripcionEstado: (estado) => {
+    set({ suscripcionEstado: estado });
   },
 }));
