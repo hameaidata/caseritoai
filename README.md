@@ -237,4 +237,139 @@ Un fiado, pago, venta, cliente o proveedor nuevo registrado en un dispositivo ap
 
 ---
 
-## 6. Modelo de datos (tablas pri
+## 6. Modelo de datos (tablas principales)
+
+| Tabla | Propósito |
+|---|---|
+| `negocios`, `usuarios` | Negocio (tenant) y sus usuarios/empleados |
+| `configuracion_negocio` | Personalización, clave OpenAI propia, límite de dispositivos |
+| `configuracion_sistema` | Fila singleton: claves globales (Culqi, OpenAI), precios de planes, parámetros de trial |
+| `sesiones_usuario` | Sesiones activas por dispositivo (para el límite de dispositivos simultáneos) |
+| `tokens_recuperacion` | Códigos de recuperación de contraseña |
+| `clientes`, `movimientos_clientes` | Clientes y su historial de fiados/pagos (con vínculo opcional a producto) |
+| `proveedores`, `movimientos_proveedores`, `detalles_compra` | Proveedores, sus compras/pagos y líneas de producto |
+| `productos`, `categorias`, `kardex` | Inventario y su historial de movimientos de stock |
+| `ventas`, `detalles_venta` | Ventas y sus líneas |
+| `suscripciones`, `pagos_suscripcion`, `operaciones_diarias` | Estado del plan, historial de pagos, contador de uso en trial |
+
+Fuera de Postgres: la tabla DynamoDB `caseritoai-ws-connections` (conexiones activas de WebSocket, `connection_id` → `negocio_id`) y la caché de Redis/Upstash (sesiones, rate limiting).
+
+---
+
+## 7. API — endpoints principales
+
+Prefijo base: `/api/v1`
+
+| Recurso | Endpoints clave |
+|---|---|
+| Auth | `POST /auth/register`, `POST /auth/login`, `GET /auth/me`, `GET /auth/sesiones`, `POST /auth/recuperar-password` |
+| Ventas | `GET/POST /ventas`, `POST /ventas/voz/interpretar` |
+| Clientes | `GET/POST /clientes`, `POST /clientes/{id}/movimientos`, `POST /clientes/voz/interpretar`, `GET /clientes/{id}/reporte-pdf` |
+| Proveedores | `GET/POST /proveedores`, `POST /proveedores/{id}/movimientos`, `POST /proveedores/voz/interpretar` |
+| Inventario | `GET/POST /inventario/productos`, `POST /inventario/productos/{id}/ajuste`, `GET /inventario/productos/{id}/kardex`, `GET /inventario/alertas` |
+| Suscripción | `GET /suscripcion/planes`, `GET /suscripcion/estado`, `POST /suscripcion/pagar`, `POST /suscripcion/cancelar` |
+| Negocio | `GET/PATCH /negocio/personalizacion`, `GET/PATCH /negocio/configuracion` |
+| Admin | `GET/POST /admin/usuarios`, `GET /admin/sesiones` |
+| Reportes | `GET /reportes/general?periodo=&formato=` (incluye la sección CxC vs CxP) |
+| Cron | `POST /cron/revisar-suscripciones` (solo con header `X-Cron-Secret`, sin sesión de usuario) |
+
+Todos los recursos salvo Auth, Suscripción y Cron se bloquean por completo (`403`) cuando el plan del negocio está `VENCIDA`/`CANCELADA` — ver §5.7.
+
+Documentación interactiva disponible en `/docs` cuando `DEBUG=true`.
+
+---
+
+## 8. Costos de IA y modelo de precios
+
+Cada operación de voz cuesta dinero real (Whisper + GPT). Con precios de OpenAI vigentes: Whisper ≈ US$0.006/min, GPT-4o-mini ≈ US$0.15/US$0.60 por millón de tokens (entrada/salida), GPT-4o ≈ US$2.50/US$10.00. A volúmenes reales de bodega (300–500 ventas/día por dispositivo), el costo de IA por dispositivo puede superar ampliamente lo que cobra el plan más barato si el uso de voz es intensivo — por eso los planes actuales están calibrados con margen, pero **siguen siendo de uso ilimitado sin un tope real todavía**. El siguiente paso recomendado (no implementado aún) es un modelo híbrido de cuota incluida + paquetes adicionales medidos, y ofrecer clave OpenAI propia con descuento para las cuentas más pesadas.
+
+El costo de la infraestructura (Lambda, Neon, Upstash, DynamoDB, CloudFront) está desglosado en `README_DEPLOY.md` §12 — en resumen, prácticamente $0 en reposo y centavos con tráfico real a este volumen de piloto.
+
+---
+
+## 9. Seguridad
+
+- Contraseñas con hash (bcrypt), nunca en texto plano.
+- JWT + registro de sesiones en base de datos, con expulsión del dispositivo más antiguo al superar el límite del plan.
+- Aislamiento estricto por `negocio_id` en cada consulta — sin excepciones.
+- Pagos: los datos de tarjeta nunca tocan el backend ni el JS de la app (Culqi Checkout Custom en WebView); la clave secreta de Culqi vive solo en el servidor; el monto de cada cargo se calcula en el servidor, nunca se confía en el del cliente.
+- Recuperación de contraseña sin enumeración de usuarios (mismo mensaje genérico exista o no la cuenta).
+- Los códigos de recuperación se almacenan hasheados (SHA-256), nunca en claro.
+- Secretos de infraestructura (`.env`, `infra/aws/caseritoai-lambda-env.json`, `infra/aws/caseritoai-ws-*-policy.json`, keystores `.jks`) están en `.gitignore` — nunca se commitean; solo sus `.example` con placeholders se versionan.
+
+> **Punto a corregir (no bloqueante, detectado durante esta revisión):** `infra/docker/docker-compose.yml` tiene un `NGROK_AUTHTOKEN` real escrito en texto plano en el repo (para el túnel de desarrollo). Como es un token de una cuenta personal de ngrok y no de la infraestructura de producción, el impacto es acotado, pero igual conviene rotarlo (ngrok dashboard → Auth → regenerar) y moverlo a una variable de entorno local no versionada.
+
+---
+
+## 10. Variables de entorno (backend)
+
+En producción (Lambda) estas variables viven en `infra/aws/caseritoai-lambda-env.json` (nunca commiteado — copiar desde `.example`) y se aplican con el comando del paso 7 de `README_DEPLOY.md`. En desarrollo local viven en `backend/.env` (copiar desde `backend/.env.example`).
+
+| Variable | Uso |
+|---|---|
+| `DEBUG` | `true` habilita `/docs` y `create_all()` de tablas nuevas; `false` en producción |
+| `DATABASE_URL` | Conexión a Neon — **pooled** (host con `-pooler`), formato `postgresql+asyncpg://...?ssl=require` |
+| `REDIS_URL` | Conexión a Upstash — `rediss://` (TLS), no `redis://` |
+| `SECRET_KEY` | Firma de JWT — generar con `secrets.token_urlsafe(32)` |
+| `ENABLE_INTERNAL_SCHEDULER` | `false` en producción (el cron lo dispara GitHub Actions vía HTTP); `true` solo en un servidor siempre encendido |
+| `CRON_SECRET` | Header `X-Cron-Secret` que exige `POST /cron/revisar-suscripciones` — mismo valor que el secret `CRON_SECRET` de GitHub Actions |
+| `OPENAI_API_KEY` | Clave global de respaldo para voz (si el negocio no configuró la suya) |
+| `CULQI_PUBLIC_KEY` / `CULQI_SECRET_KEY` | Credenciales de Culqi (también configurables desde `configuracion_sistema` en BD) |
+| `RESEND_API_KEY` | Envío de emails (recuperación de contraseña, avisos de vencimiento) |
+| `WS_MANAGEMENT_ENDPOINT` | Endpoint HTTPS de la API Gateway WebSocket, para que `realtime_service.py` empuje eventos — vacío = tiempo real desactivado, sin romper nada |
+| `TRIAL_DAYS` / `TRIAL_OPERATIONS_PER_DAY` | Parámetros del período de prueba |
+| `AWS_S3_BUCKET` | Reservado — **no usado hoy**, los reportes se generan al vuelo y se devuelven directo en la respuesta HTTP, no se guardan en S3 |
+
+---
+
+## 11. Desarrollo local
+
+El backend de desarrollo **no** levanta Postgres ni Redis locales — se conecta directo a un branch/base separada de **desarrollo** en Neon y Upstash (nunca a la de producción).
+
+```bash
+# Backend (conecta a Neon/Upstash de desarrollo vía backend/.env)
+cd infra/docker
+docker compose up -d
+docker compose exec api alembic upgrade head   # aplicar migraciones
+
+# Frontend
+cd frontend
+npm install
+npx expo start
+```
+
+Cambios nativos (permisos, íconos, nuevas dependencias nativas) requieren:
+
+```bash
+npx expo prebuild --clean
+npx expo run:android
+```
+
+Para desplegar a producción o hacer soporte/operaciones sobre lo ya desplegado, ver `README_DEPLOY.md` y `OPERACIONES.md` — este README solo cubre desarrollo.
+
+---
+
+## 12. Migraciones de base de datos
+
+El proyecto usa Alembic (`backend/alembic/versions/`). **Importante:** el backend también corre `Base.metadata.create_all()` en modo `DEBUG` al arrancar, lo que crea tablas nuevas pero nunca altera columnas de tablas existentes — cualquier campo nuevo agregado a un modelo sin su migración correspondiente queda "invisible" para la base de datos real hasta que se escribe y aplica la migración. Esto ya causó varios bugs de producción durante el desarrollo (columnas inexistentes); se recomienda eventualmente desactivar `create_all` y depender 100% de Alembic.
+
+En producción, las migraciones corren automáticamente en cada deploy (`deploy-caseritoai.yml`, paso "Migraciones Alembic contra Neon") — no hace falta correrlas a mano salvo para debug puntual (ver `OPERACIONES.md`).
+
+---
+
+## 13. Limitaciones conocidas
+
+- **Solo Android** — ver [`LIMITANTES_ANDROID.md`](./LIMITANTES_ANDROID.md) para el detalle completo (sin modo offline, fragmentación de fabricantes, dependencia de WhatsApp instalado, etc.). La limitante más crítica ahí señalada es la ausencia de modo offline.
+- **Sin facturación electrónica SUNAT** — la app no emite boletas/facturas electrónicas; solo lleva registro interno.
+- **Sin cobro recurrente automático** — el pago de suscripción es manual cada 30 días, no hay auto-charge de la tarjeta guardada.
+- **Sin autenticación 3D Secure** en el flujo de pago — algunos bancos podrían exigirla para aprobar el cargo.
+- **Planes de uso ilimitado sin tope real** — riesgo de costo de IA no cubierto en cuentas muy intensivas (ver §8).
+- Yape/PagoEfectivo como método de pago de la suscripción (vs. tarjeta) no está implementado, solo se acepta tarjeta.
+- **EAS Update (OTA)** fue retirado del pipeline (commit `c16bc97`) — todo cambio, incluso de solo JS, se distribuye hoy vía build nativo + Play Store (`deploy-frontend-build.yml`), no vía actualización OTA instantánea.
+
+---
+
+## 14. Empresa desarrolladora
+
+**Hamer AI & Data** — consultoría de ingeniería de datos, arquitectura de datos, LLM/RAG y automatización de procesos, Lima, Perú.
+Sitio web: [hameraidata.com](https://hameraidata.com/) · [LinkedIn](https://www.linkedin.com/company/hamer-ai-data)
