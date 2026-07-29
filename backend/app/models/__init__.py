@@ -10,6 +10,10 @@ from app.models.inventario import (
 )
 from app.models.venta import Venta, DetalleVenta, TipoPago, MetodoPago, EstadoVenta
 from app.models.recuperacion import TokenRecuperacion
+from app.models.reporte import (
+    ReporteVentasDiario, ReporteVentasHora, ReporteVentasDiaSemana,
+    ReporteProductoResumen, ReporteClienteResumen, ReporteFinancieroMensual,
+)
 
 __all__ = [
     "Negocio", "Usuario",
