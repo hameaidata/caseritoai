@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, HTTPException
 from fastapi.responses import Response
 from sqlalchemy.ext.asyncio import AsyncSession
 from typing import Literal
@@ -6,7 +6,7 @@ from typing import Literal
 from app.db.base import get_db
 from app.models.usuario import Usuario
 from app.api.v1.deps import get_current_usuario
-from app.services.reporte_service import generar_reporte_general
+from app.services.reporte_service import generar_reporte_general, GENERADORES_DASHBOARD
 
 router = APIRouter(prefix="/reportes", tags=["Reportes"])
 
@@ -31,3 +31,37 @@ async def reporte_general(
             media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             headers={"Content-Disposition": f"attachment; filename=reporte_{periodo}.xlsx"},
         )
+
+
+# ── Dashboards de la pestaña Reportes: Resumen / Fiados / Inventario / Resultados ──
+# Endpoint nuevo y aditivo — no modifica /reportes/general de arriba. Cada
+# "tipo" tiene su propio calculador en reporte_service.GENERADORES_DASHBOARD,
+# todos calculan en vivo y aceptan periodo (dia/semana/mes) y formato
+# (json para la vista en la app, pdf/excel para descarga).
+@router.get("/dashboard/{tipo}")
+async def reporte_dashboard(
+    tipo: Literal["resumen", "fiados", "inventario", "resultados"],
+    periodo: Literal["hoy", "semana", "mes"] = Query("hoy"),
+    formato: Literal["json", "pdf", "excel"] = Query("json"),
+    current_user: Usuario = Depends(get_current_usuario),
+    db: AsyncSession = Depends(get_db),
+):
+    generador = GENERADORES_DASHBOARD.get(tipo)
+    if not generador:
+        raise HTTPException(status_code=404, detail="Tipo de reporte no encontrado")
+
+    data = await generador(current_user.negocio_id, periodo, db, formato)
+
+    if formato == "pdf":
+        return Response(
+            content=data,
+            media_type="application/pdf",
+            headers={"Content-Disposition": f"attachment; filename=reporte_{tipo}_{periodo}.pdf"},
+        )
+    if formato == "excel":
+        return Response(
+            content=data,
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers={"Content-Disposition": f"attachment; filename=reporte_{tipo}_{periodo}.xlsx"},
+        )
+    return data

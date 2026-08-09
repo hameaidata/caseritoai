@@ -200,9 +200,18 @@ export const negocioApi = {
 };
 
 // -- Reportes ----------------------------------------------------------------------
+export type TipoDashboard = 'resumen' | 'fiados' | 'inventario' | 'resultados';
+
 export const reportesApi = {
   general: (periodo: 'hoy' | 'semana' | 'mes', formato: 'pdf' | 'excel') =>
     api.get('/reportes/general', { params: { periodo, formato }, responseType: 'blob' }),
+  // Dashboards de la pestaña Reportes (Resumen/Fiados/Inventario/Resultados).
+  // JSON para pintar la vista en pantalla — no usa blob.
+  dashboard: (tipo: TipoDashboard, periodo: 'hoy' | 'semana' | 'mes') =>
+    api.get(`/reportes/dashboard/${tipo}`, { params: { periodo, formato: 'json' } }),
+  // Mismo endpoint, pero pidiendo el archivo para descargar/compartir.
+  dashboardArchivo: (tipo: TipoDashboard, periodo: 'hoy' | 'semana' | 'mes', formato: 'pdf' | 'excel') =>
+    api.get(`/reportes/dashboard/${tipo}`, { params: { periodo, formato }, responseType: 'blob' }),
 };
 
 // -- Inventario ----------------------------------------------------------------
