@@ -6,7 +6,7 @@ import io
 from datetime import date, timedelta, datetime
 from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func, and_, desc
+from sqlalchemy import select, func, and_, desc, exists
 
 from app.models.cliente import Cliente, MovimientoCliente, EstadoCliente, TipoMovimiento
 from app.models.proveedor import Proveedor, MovimientoProveedor, TipoMovimientoProveedor
@@ -1056,6 +1056,47 @@ async def _nombre_negocio(negocio_id: UUID, db: AsyncSession) -> str:
 
 # ── 1. Resumen diario ──────────────────────────────────────────────────────
 
+def _fiado_directo_filtro():
+    """True cuando el MovimientoCliente FIADO NO está vinculado a ninguna Venta.
+
+    Pedido explícito del negocio: un fiado registrado directo desde la ficha
+    del cliente (pantalla Fiados/Clientes, sin pasar por Ventas) es una venta
+    igual — antes NO se contaba en Resumen porque solo se miraba la tabla
+    Venta, y para un negocio que fía todo por Clientes eso hacía que
+    venta_total saliera en S/0.00 aunque sí hubiera actividad real.
+    Se excluyen los fiados que SÍ vienen de Ventas → Crédito (Venta.
+    movimiento_fiado_id apunta a ellos) para no contarlos dos veces: esos ya
+    están sumados en Venta.total.
+    """
+    return ~(
+        select(Venta.id).where(Venta.movimiento_fiado_id == MovimientoCliente.id).exists()
+    )
+
+
+async def _fiados_directos(negocio_id: UUID, d1: datetime, d2: datetime, db: AsyncSession):
+    """(cantidad, monto_total, set(cliente_id)) de fiados directos en [d1, d2)."""
+    r = await db.execute(
+        select(func.count(), func.sum(MovimientoCliente.monto))
+        .where(MovimientoCliente.negocio_id == negocio_id, MovimientoCliente.tipo == TipoMovimiento.FIADO,
+               MovimientoCliente.eliminado == False,
+               MovimientoCliente.created_at >= d1, MovimientoCliente.created_at < d2,
+               _fiado_directo_filtro())
+    )
+    cant, monto = r.first()
+    cant = cant or 0
+    monto = float(monto or 0)
+
+    r_cli = await db.execute(
+        select(func.distinct(MovimientoCliente.cliente_id))
+        .where(MovimientoCliente.negocio_id == negocio_id, MovimientoCliente.tipo == TipoMovimiento.FIADO,
+               MovimientoCliente.eliminado == False,
+               MovimientoCliente.created_at >= d1, MovimientoCliente.created_at < d2,
+               _fiado_directo_filtro())
+    )
+    clientes = {c for c in r_cli.scalars().all() if c is not None}
+    return cant, monto, clientes
+
+
 async def datos_resumen(negocio_id: UUID, periodo: str, db: AsyncSession) -> dict:
     desde, hasta, desde_ant, hasta_ant, label = _rango_periodo(periodo)
     nombre_negocio = await _nombre_negocio(negocio_id, db)
@@ -1065,9 +1106,14 @@ async def datos_resumen(negocio_id: UUID, periodo: str, db: AsyncSession) -> dic
         .where(Venta.negocio_id == negocio_id, Venta.estado == EstadoVenta.ACTIVA,
                Venta.created_at >= desde, Venta.created_at < hasta)
     )
-    cant, venta_total = r.first()
-    cant = cant or 0
-    venta_total = float(venta_total or 0)
+    cant_venta, venta_total_venta = r.first()
+    cant_venta = cant_venta or 0
+    venta_total_venta = float(venta_total_venta or 0)
+
+    cant_fd, monto_fd, clientes_fd = await _fiados_directos(negocio_id, desde, hasta, db)
+
+    cant = cant_venta + cant_fd
+    venta_total = venta_total_venta + monto_fd
     ticket_prom = round(venta_total / cant, 2) if cant else 0.0
 
     r_ant = await db.execute(
@@ -1075,26 +1121,35 @@ async def datos_resumen(negocio_id: UUID, periodo: str, db: AsyncSession) -> dic
         .where(Venta.negocio_id == negocio_id, Venta.estado == EstadoVenta.ACTIVA,
                Venta.created_at >= desde_ant, Venta.created_at < hasta_ant)
     )
-    venta_total_ant = float(r_ant.scalar() or 0)
+    venta_total_ant_venta = float(r_ant.scalar() or 0)
+    _, monto_fd_ant, _ = await _fiados_directos(negocio_id, desde_ant, hasta_ant, db)
+    venta_total_ant = venta_total_ant_venta + monto_fd_ant
     variacion_pct = round(((venta_total - venta_total_ant) / venta_total_ant) * 100, 1) if venta_total_ant > 0 else None
 
     r_cli = await db.execute(
-        select(func.count(func.distinct(Venta.cliente_id)))
+        select(func.distinct(Venta.cliente_id))
         .where(Venta.negocio_id == negocio_id, Venta.estado == EstadoVenta.ACTIVA,
                Venta.created_at >= desde, Venta.created_at < hasta, Venta.cliente_id.isnot(None))
     )
-    clientes_atendidos = r_cli.scalar() or 0
+    clientes_venta = {c for c in r_cli.scalars().all() if c is not None}
+    clientes_atendidos = len(clientes_venta | clientes_fd)
 
     r_mp = await db.execute(
-        select(Venta.metodo_pago, func.sum(Venta.total))
+        select(Venta.tipo_pago, Venta.metodo_pago, func.sum(Venta.total))
         .where(Venta.negocio_id == negocio_id, Venta.estado == EstadoVenta.ACTIVA,
-               Venta.tipo_pago == TipoPago.CONTADO,
                Venta.created_at >= desde, Venta.created_at < hasta)
-        .group_by(Venta.metodo_pago)
+        .group_by(Venta.tipo_pago, Venta.metodo_pago)
     )
-    baldes = {"Efectivo": 0.0, "Yape / Plin": 0.0, "Tarjeta": 0.0, "Mixto": 0.0}
-    for metodo, monto in r_mp.all():
+    # "Fiado (crédito)" agrupa TODO lo que no se cobra al momento: ventas a
+    # crédito hechas desde Ventas + fiados directos desde Clientes. Así el
+    # desglose de métodos de pago siempre suma 100% de venta_total, sin
+    # importar por cuál pantalla se haya registrado el fiado.
+    baldes = {"Efectivo": 0.0, "Yape / Plin": 0.0, "Tarjeta": 0.0, "Mixto": 0.0, "Fiado (crédito)": 0.0}
+    for tipo_pago, metodo, monto in r_mp.all():
         monto = float(monto or 0)
+        if tipo_pago == TipoPago.CREDITO:
+            baldes["Fiado (crédito)"] += monto
+            continue
         if metodo == MetodoPago.EFECTIVO:
             baldes["Efectivo"] += monto
         elif metodo in (MetodoPago.YAPE, MetodoPago.PLIN):
@@ -1103,14 +1158,18 @@ async def datos_resumen(negocio_id: UUID, periodo: str, db: AsyncSession) -> dic
             baldes["Tarjeta"] += monto
         elif metodo == MetodoPago.MIXTO:
             baldes["Mixto"] += monto
+    baldes["Fiado (crédito)"] += monto_fd
     total_metodos = sum(baldes.values()) or 1
     metodos_pago = [
         {"metodo": k, "monto": round(v, 2), "pct": round(v * 100 / total_metodos, 1)}
         for k, v in baldes.items()
+        if v > 0 or k != "Fiado (crédito)" or monto_fd > 0
     ]
 
     hoy = date.today()
     hace_7 = hoy - timedelta(days=6)
+    desde_7 = datetime.combine(hace_7, datetime.min.time())
+    hasta_7 = datetime.combine(hoy, datetime.min.time()) + timedelta(days=1)
     r_serie = await db.execute(
         select(func.date(Venta.created_at), func.sum(Venta.total))
         .where(Venta.negocio_id == negocio_id, Venta.estado == EstadoVenta.ACTIVA,
@@ -1118,11 +1177,31 @@ async def datos_resumen(negocio_id: UUID, periodo: str, db: AsyncSession) -> dic
         .group_by(func.date(Venta.created_at))
     )
     mapa_serie = {d: float(v or 0) for d, v in r_serie.all()}
+
+    r_serie_fd = await db.execute(
+        select(func.date(MovimientoCliente.created_at), func.sum(MovimientoCliente.monto))
+        .where(MovimientoCliente.negocio_id == negocio_id, MovimientoCliente.tipo == TipoMovimiento.FIADO,
+               MovimientoCliente.eliminado == False,
+               MovimientoCliente.created_at >= desde_7, MovimientoCliente.created_at < hasta_7,
+               _fiado_directo_filtro())
+        .group_by(func.date(MovimientoCliente.created_at))
+    )
+    mapa_serie_fd = {d: float(v or 0) for d, v in r_serie_fd.all()}
+
     serie_7dias = [
-        {"fecha": (hace_7 + timedelta(days=i)).isoformat(), "venta": round(mapa_serie.get(hace_7 + timedelta(days=i), 0.0), 2)}
+        {
+            "fecha": (hace_7 + timedelta(days=i)).isoformat(),
+            "venta": round(
+                mapa_serie.get(hace_7 + timedelta(days=i), 0.0) + mapa_serie_fd.get(hace_7 + timedelta(days=i), 0.0), 2
+            ),
+        }
         for i in range(7)
     ]
 
+    # Producto estrella: solo mira DetalleVenta (líneas de producto) porque un
+    # fiado directo desde Clientes no siempre tiene un producto/cantidad
+    # asociado (ver clientes.py: producto_id es opcional). Es una limitación
+    # conocida — el monto total de venta sí incluye los fiados directos.
     r_prod = await db.execute(
         select(DetalleVenta.descripcion, func.sum(DetalleVenta.cantidad), func.sum(DetalleVenta.subtotal))
         .join(Venta, Venta.id == DetalleVenta.venta_id)
@@ -1348,11 +1427,19 @@ async def datos_resultados(negocio_id: UUID, periodo: str, db: AsyncSession) -> 
         month += 12
         year -= 1
     primer_mes = date(year, month, 1)
+    # BUG corregido: Venta.created_at es TIMESTAMP WITH TIME ZONE. Comparar esa
+    # columna directamente contra un objeto `date` (no `datetime`) hace que
+    # asyncpg rechace el parámetro antes de ejecutar la query (DataError), lo
+    # que tumbaba TODO el endpoint de Resultados con cualquier período — por
+    # eso la pestaña mostraba "no se pudo cargar" siempre. `func.date()` en
+    # datos_resumen()/datos_inventario() no tenía este problema porque ahí se
+    # compara contra la columna ya truncada a DATE, no contra la columna cruda.
+    primer_mes_dt = datetime.combine(primer_mes, datetime.min.time())
 
     r_ing = await db.execute(
         select(func.date_trunc('month', Venta.created_at), func.sum(Venta.total))
         .where(Venta.negocio_id == negocio_id, Venta.estado == EstadoVenta.ACTIVA,
-               Venta.tipo_pago == TipoPago.CONTADO, Venta.created_at >= primer_mes)
+               Venta.tipo_pago == TipoPago.CONTADO, Venta.created_at >= primer_mes_dt)
         .group_by(func.date_trunc('month', Venta.created_at))
     )
     ingresos_mes = {m.date(): float(v or 0) for m, v in r_ing.all()}
@@ -1361,7 +1448,7 @@ async def datos_resultados(negocio_id: UUID, periodo: str, db: AsyncSession) -> 
         select(func.date_trunc('month', Venta.created_at), func.sum(DetalleVenta.cantidad * DetalleVenta.costo_unitario))
         .join(Venta, Venta.id == DetalleVenta.venta_id)
         .where(DetalleVenta.negocio_id == negocio_id, Venta.estado == EstadoVenta.ACTIVA,
-               Venta.tipo_pago == TipoPago.CONTADO, Venta.created_at >= primer_mes)
+               Venta.tipo_pago == TipoPago.CONTADO, Venta.created_at >= primer_mes_dt)
         .group_by(func.date_trunc('month', Venta.created_at))
     )
     costo_mes = {m.date(): float(v or 0) for m, v in r_costo.all()}

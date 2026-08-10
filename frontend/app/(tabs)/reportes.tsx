@@ -331,6 +331,7 @@ function VistaResumen({ data }: { data: ResumenData }) {
   const maxSerie = Math.max(...serie.map((d) => num(d.venta)), 1);
   const colorMetodo: Record<string, string> = {
     'Efectivo': Colors.secondary, 'Yape / Plin': PURPURA, 'Tarjeta': AMBAR, 'Mixto': Colors.gray400,
+    'Fiado (crédito)': Colors.danger,
   };
 
   return (
@@ -344,6 +345,15 @@ function VistaResumen({ data }: { data: ResumenData }) {
         </View>
         <Text style={styles.heroSub}>{num(data.cantidad_transacciones)} transacciones</Text>
       </Card>
+
+      {num(data.cantidad_transacciones) === 0 && (
+        <Card style={{ backgroundColor: Colors.primaryLight }}>
+          <Text style={{ fontSize: Typography.xs, color: Colors.primary }}>
+            No hay ventas ni fiados registrados en este período (incluye lo vendido desde Ventas y lo fiado
+            directo desde la ficha del cliente).
+          </Text>
+        </Card>
+      )}
 
       <View style={{ flexDirection: 'row', gap: Spacing.md }}>
         <Card style={{ flex: 1 }}><Kpi valor={money(data.ticket_promedio)} label="Ticket promedio" color={Colors.primary} /></Card>
@@ -417,15 +427,18 @@ function VistaFiados({ data }: { data: FiadosData }) {
   return (
     <View style={{ gap: Spacing.base }}>
       <Card style={styles.hero}>
-        <Text style={styles.heroLabel}>TOTAL POR COBRAR</Text>
+        <Text style={styles.heroLabel}>TOTAL POR COBRAR · SALDO ACTUAL</Text>
         <Text style={styles.heroValor}>{money(data.total_por_cobrar)}</Text>
-        <Text style={styles.heroSub}>{num(data.num_deudores)} clientes con deuda</Text>
+        <Text style={styles.heroSub}>{num(data.num_deudores)} clientes con deuda — no cambia con el filtro de período</Text>
       </Card>
 
       <View style={{ flexDirection: 'row', gap: Spacing.md }}>
-        <Card style={{ flex: 1 }}><Kpi valor={String(num(data.en_riesgo))} label="En riesgo (+30 días)" color={Colors.danger} /></Card>
+        <Card style={{ flex: 1 }}><Kpi valor={String(num(data.en_riesgo))} label="En riesgo (+30 días) — actual" color={Colors.danger} /></Card>
         <Card style={{ flex: 1 }}><Kpi valor={money(data.cobrado_periodo)} label="Cobrado en el período" color={Colors.secondary} /></Card>
       </View>
+      <Text style={{ fontSize: Typography.xs, color: Colors.textSecondary, marginTop: -Spacing.sm }}>
+        El filtro Día/Semana/Mes solo afecta "Cobrado en el período". El saldo por cobrar y el semáforo son la situación de hoy.
+      </Text>
 
       <Card>
         <Text style={styles.cardTitle}>Semáforo de riesgo</Text>
@@ -464,9 +477,9 @@ function VistaInventario({ data }: { data: InventarioData }) {
   return (
     <View style={{ gap: Spacing.base }}>
       <Card style={styles.hero}>
-        <Text style={styles.heroLabel}>VALOR TOTAL EN STOCK</Text>
+        <Text style={styles.heroLabel}>VALOR TOTAL EN STOCK · SNAPSHOT ACTUAL</Text>
         <Text style={styles.heroValor}>{money(data.valor_total_stock)}</Text>
-        <Text style={styles.heroSub}>{num(data.total_productos)} productos activos</Text>
+        <Text style={styles.heroSub}>{num(data.total_productos)} productos activos — no cambia con el filtro de período</Text>
       </Card>
 
       {num(data.productos_criticos) > 0 && (
@@ -541,6 +554,16 @@ function VistaResultados({ data }: { data: ResultadosData }) {
         </View>
         <Text style={styles.heroSub}>Margen bruto: {data.margen_pct !== null && data.margen_pct !== undefined ? `${data.margen_pct}%` : '—'}</Text>
       </Card>
+
+      {num(data.ingresos) === 0 && (
+        <Card style={{ backgroundColor: Colors.primaryLight }}>
+          <Text style={{ fontSize: Typography.xs, color: Colors.primary }}>
+            Los ingresos y el costo de ventas solo se calculan a partir de ventas al contado registradas en la
+            pantalla Ventas. Los fiados directos desde Clientes no tienen costo asociado, así que no entran a
+            este cálculo de margen.
+          </Text>
+        </Card>
+      )}
 
       <Card>
         <Text style={styles.cardTitle}>Estado de resultados</Text>
