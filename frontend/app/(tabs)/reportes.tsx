@@ -12,6 +12,7 @@ import Toast from 'react-native-toast-message';
 import { reportesApi, TipoDashboard } from '../../src/services/api';
 import { Card } from '../../src/components/common/Card';
 import { ErrorBoundary } from '../../src/components/common/ErrorBoundary';
+import { useAuthStore } from '../../src/store/authStore';
 import { Colors, Typography, Spacing, Radius, moderateScale } from '../../src/theme';
 
 type Periodo = 'hoy' | 'semana' | 'mes';
@@ -91,6 +92,18 @@ const PERIODOS: { key: Periodo; label: string }[] = [
 ];
 
 export default function ReportesScreen() {
+  // Pedido explícito: Reportes solo para el administrador de CADA negocio.
+  // La pestaña ya está oculta para no-admins (ver (tabs)/_layout.tsx,
+  // href: null) — esto es la segunda capa, por si alguien llega igual por
+  // deep link (expo-router no bloquea rutas por completo solo con href).
+  // La tercera y verdadera capa de seguridad es el backend (reportes.py,
+  // _solo_admin): sin ella, cualquiera con el token podría llamar a la API
+  // directo sin pasar por esta pantalla. usuario.negocio_id ya aísla los
+  // datos por negocio en cada query del backend — esto solo agrega la
+  // restricción de ROL encima de esa restricción de TENANT.
+  const usuario = useAuthStore((s) => s.usuario);
+  const esAdmin = !!usuario?.es_admin;
+
   const [tab, setTab] = useState<TipoDashboard>('resumen');
   const [periodo, setPeriodo] = useState<Periodo>('hoy');
   const [data, setData] = useState<any>(null);
@@ -113,8 +126,8 @@ export default function ReportesScreen() {
 
   useFocusEffect(
     useCallback(() => {
-      cargar(tab, periodo);
-    }, [tab, periodo, cargar])
+      if (esAdmin) cargar(tab, periodo);
+    }, [tab, periodo, cargar, esAdmin])
   );
 
   const compartirArchivo = async (blob: Blob, fileName: string) => {
@@ -153,6 +166,25 @@ export default function ReportesScreen() {
       setLoadingGeneral(false);
     }
   };
+
+  if (!esAdmin) {
+    return (
+      <SafeAreaView style={styles.safe} edges={['top']}>
+        <View style={styles.header}>
+          <Text style={styles.title}>Reportes</Text>
+        </View>
+        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: Spacing.xl, gap: Spacing.sm }}>
+          <Ionicons name="lock-closed-outline" size={moderateScale(40)} color={Colors.textSecondary} />
+          <Text style={{ fontSize: Typography.base, fontWeight: Typography.bold, color: Colors.textPrimary, textAlign: 'center' }}>
+            Solo el administrador del negocio puede ver los reportes
+          </Text>
+          <Text style={{ fontSize: Typography.sm, color: Colors.textSecondary, textAlign: 'center' }}>
+            Si necesitas acceso, pídele a tu administrador que te dé permisos de administrador desde su panel de usuarios.
+          </Text>
+        </View>
+      </SafeAreaView>
+    );
+  }
 
   return (
     <SafeAreaView style={styles.safe} edges={['top']}>

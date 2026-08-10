@@ -11,6 +11,18 @@ from app.services.reporte_service import generar_reporte_general, GENERADORES_DA
 router = APIRouter(prefix="/reportes", tags=["Reportes"])
 
 
+def _solo_admin(current_user: Usuario):
+    # Mismo criterio que admin.py: es_admin es "administrador de SU negocio"
+    # (el dueño de la bodega/tienda, no el superadmin de la plataforma).
+    # Pedido explícito: solo el admin de cada negocio ve sus reportes —
+    # empleados/vendedores del mismo negocio no. current_user.negocio_id ya
+    # aisla los datos por negocio en cada query de reporte_service.py, así
+    # que esto solo agrega la restricción de ROL encima de esa restricción
+    # de TENANT que ya existía.
+    if not current_user.es_admin:
+        raise HTTPException(status_code=403, detail="Solo el administrador del negocio puede ver los reportes")
+
+
 @router.get("/general")
 async def reporte_general(
     periodo: Literal["hoy", "semana", "mes"] = Query("mes"),
@@ -18,6 +30,7 @@ async def reporte_general(
     current_user: Usuario = Depends(get_current_usuario),
     db: AsyncSession = Depends(get_db),
 ):
+    _solo_admin(current_user)
     data = await generar_reporte_general(current_user.negocio_id, periodo, db, formato)
     if formato == "pdf":
         return Response(
@@ -46,6 +59,7 @@ async def reporte_dashboard(
     current_user: Usuario = Depends(get_current_usuario),
     db: AsyncSession = Depends(get_db),
 ):
+    _solo_admin(current_user)
     generador = GENERADORES_DASHBOARD.get(tipo)
     if not generador:
         raise HTTPException(status_code=404, detail="Tipo de reporte no encontrado")

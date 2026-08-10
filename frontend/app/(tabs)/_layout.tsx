@@ -1,8 +1,20 @@
 import { Tabs } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { Colors, moderateScale } from '../../src/theme';
+import { useAuthStore } from '../../src/store/authStore';
 
 export default function TabLayout() {
+  // Pedido explícito: Reportes solo lo ve el administrador de CADA negocio
+  // (usuario.es_admin) — un empleado/vendedor del mismo negocio no debe ver
+  // ni siquiera el ícono de la pestaña. `href: null` es la forma soportada
+  // por Expo Router para ocultar un Tabs.Screen del tab bar Y bloquear la
+  // navegación directa a esa ruta (no solo esconder el ícono). El backend
+  // (reportes.py, _solo_admin) es la verificación real — esto es UX, no
+  // seguridad: sin el chequeo del backend, un empleado podría igual llamar
+  // a la API a mano.
+  const usuario = useAuthStore((s) => s.usuario);
+  const esAdminDelNegocio = !!usuario?.es_admin;
+
   return (
     <Tabs
       screenOptions={{
@@ -66,6 +78,7 @@ export default function TabLayout() {
         options={{
           title: 'Reportes',
           tabBarIcon: ({ color, size }) => <Ionicons name="bar-chart" size={size} color={color} />,
+          href: esAdminDelNegocio ? undefined : null,
         }}
       />
     </Tabs>
