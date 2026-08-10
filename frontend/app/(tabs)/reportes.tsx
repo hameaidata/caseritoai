@@ -11,10 +11,7 @@ import Toast from 'react-native-toast-message';
 
 import { reportesApi, TipoDashboard } from '../../src/services/api';
 import { Card } from '../../src/components/common/Card';
-<<<<<<< HEAD
 import { ErrorBoundary } from '../../src/components/common/ErrorBoundary';
-=======
->>>>>>> 19d86d21e4f5081d28e5fc0021d73312c508d0b4
 import { Colors, Typography, Spacing, Radius, moderateScale } from '../../src/theme';
 
 type Periodo = 'hoy' | 'semana' | 'mes';
@@ -29,7 +26,6 @@ const PURPURA_LIGHT = '#EEF0FD';
 const AMBAR = '#B45309';
 const AMBAR_LIGHT = '#FBF0DE';
 
-<<<<<<< HEAD
 // Helpers defensivos: `data` llega tipado `any` desde el backend (JSON),
 // así que TypeScript no puede garantizar en tiempo de compilación que la
 // forma real coincida con las interfaces de abajo. Sin un Error Boundary
@@ -41,9 +37,6 @@ const AMBAR_LIGHT = '#FBF0DE';
 const arr = <T,>(x: T[] | undefined | null): T[] => (Array.isArray(x) ? x : []);
 const num = (x: any): number => (typeof x === 'number' && !isNaN(x) ? x : 0);
 const money = (n: any) => `S/ ${num(n).toFixed(2)}`;
-=======
-const money = (n: number) => `S/ ${n.toFixed(2)}`;
->>>>>>> 19d86d21e4f5081d28e5fc0021d73312c508d0b4
 
 // ── Tipos de las respuestas JSON del backend (ver reporte_service.py) ──────
 interface ResumenData {
@@ -203,7 +196,6 @@ export default function ReportesScreen() {
           </Card>
         ) : (
           <>
-<<<<<<< HEAD
             {/* key={tab}: si el error boundary atrapa algo, cambiar de
                 pestaña vuelve a montar un boundary limpio en vez de quedar
                 pegado en el estado de error de la pestaña anterior. */}
@@ -213,12 +205,6 @@ export default function ReportesScreen() {
               {tab === 'inventario' && <VistaInventario data={data as InventarioData} />}
               {tab === 'resultados' && <VistaResultados data={data as ResultadosData} />}
             </ErrorBoundary>
-=======
-            {tab === 'resumen' && <VistaResumen data={data as ResumenData} />}
-            {tab === 'fiados' && <VistaFiados data={data as FiadosData} />}
-            {tab === 'inventario' && <VistaInventario data={data as InventarioData} />}
-            {tab === 'resultados' && <VistaResultados data={data as ResultadosData} />}
->>>>>>> 19d86d21e4f5081d28e5fc0021d73312c508d0b4
 
             {/* Descargar este dashboard */}
             <Card style={styles.descargaCard}>
@@ -304,7 +290,6 @@ const kpiStyles = StyleSheet.create({
 });
 
 function VistaResumen({ data }: { data: ResumenData }) {
-<<<<<<< HEAD
   const variacion = data.variacion_pct ?? null;
   const variacionColor = variacion === null ? Colors.textSecondary : variacion >= 0 ? Colors.secondary : Colors.danger;
   const variacionTxt = variacion === null ? 'Sin datos del período anterior' : `${variacion >= 0 ? '+' : ''}${variacion}% vs. período anterior`;
@@ -312,13 +297,6 @@ function VistaResumen({ data }: { data: ResumenData }) {
   const serie = arr(data.serie_7dias);
   const metodos = arr(data.metodos_pago);
   const maxSerie = Math.max(...serie.map((d) => num(d.venta)), 1);
-=======
-  const variacion = data.variacion_pct;
-  const variacionColor = variacion === null ? Colors.textSecondary : variacion >= 0 ? Colors.secondary : Colors.danger;
-  const variacionTxt = variacion === null ? 'Sin datos del período anterior' : `${variacion >= 0 ? '+' : ''}${variacion}% vs. período anterior`;
-
-  const maxSerie = Math.max(...data.serie_7dias.map((d) => d.venta), 1);
->>>>>>> 19d86d21e4f5081d28e5fc0021d73312c508d0b4
   const colorMetodo: Record<string, string> = {
     'Efectivo': Colors.secondary, 'Yape / Plin': PURPURA, 'Tarjeta': AMBAR, 'Mixto': Colors.gray400,
   };
@@ -327,56 +305,33 @@ function VistaResumen({ data }: { data: ResumenData }) {
     <View style={{ gap: Spacing.base }}>
       {/* Hero */}
       <Card style={[styles.hero]}>
-<<<<<<< HEAD
         <Text style={styles.heroLabel}>VENTA TOTAL · {(data.periodo_label || '').split('—')[0].trim().toUpperCase()}</Text>
-=======
-        <Text style={styles.heroLabel}>VENTA TOTAL · {data.periodo_label.split('—')[0].trim().toUpperCase()}</Text>
->>>>>>> 19d86d21e4f5081d28e5fc0021d73312c508d0b4
         <Text style={styles.heroValor}>{money(data.venta_total)}</Text>
         <View style={[styles.pill, { backgroundColor: 'rgba(255,255,255,0.12)', alignSelf: 'flex-start' }]}>
           <Text style={[styles.pillTxt, { color: variacion !== null && variacion >= 0 ? '#6EE7B7' : '#FCA5A5' }]}>{variacionTxt}</Text>
         </View>
-<<<<<<< HEAD
         <Text style={styles.heroSub}>{num(data.cantidad_transacciones)} transacciones</Text>
-=======
-        <Text style={styles.heroSub}>{data.cantidad_transacciones} transacciones</Text>
->>>>>>> 19d86d21e4f5081d28e5fc0021d73312c508d0b4
       </Card>
 
       <View style={{ flexDirection: 'row', gap: Spacing.md }}>
         <Card style={{ flex: 1 }}><Kpi valor={money(data.ticket_promedio)} label="Ticket promedio" color={Colors.primary} /></Card>
-<<<<<<< HEAD
         <Card style={{ flex: 1 }}><Kpi valor={String(num(data.clientes_atendidos))} label="Clientes atendidos" color={Colors.primary} /></Card>
-=======
-        <Card style={{ flex: 1 }}><Kpi valor={String(data.clientes_atendidos)} label="Clientes atendidos" color={Colors.primary} /></Card>
->>>>>>> 19d86d21e4f5081d28e5fc0021d73312c508d0b4
       </View>
 
       <Card>
         <Text style={styles.cardTitle}>Métodos de pago</Text>
         <View style={{ gap: Spacing.sm, marginTop: Spacing.sm }}>
-<<<<<<< HEAD
           {metodos.map((m) => (
-=======
-          {data.metodos_pago.map((m) => (
->>>>>>> 19d86d21e4f5081d28e5fc0021d73312c508d0b4
             <View key={m.metodo}>
               <View style={styles.metodoRow}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: Spacing.xs }}>
                   <View style={[styles.dot, { backgroundColor: colorMetodo[m.metodo] || Colors.gray400 }]} />
                   <Text style={styles.metodoNombre}>{m.metodo}</Text>
                 </View>
-<<<<<<< HEAD
                 <Text style={styles.metodoMonto}>{money(m.monto)} · {num(m.pct)}%</Text>
               </View>
               <View style={styles.barTrack}>
                 <View style={[styles.barFill, { width: `${num(m.pct)}%`, backgroundColor: colorMetodo[m.metodo] || Colors.gray400 }]} />
-=======
-                <Text style={styles.metodoMonto}>{money(m.monto)} · {m.pct}%</Text>
-              </View>
-              <View style={styles.barTrack}>
-                <View style={[styles.barFill, { width: `${m.pct}%`, backgroundColor: colorMetodo[m.metodo] || Colors.gray400 }]} />
->>>>>>> 19d86d21e4f5081d28e5fc0021d73312c508d0b4
               </View>
             </View>
           ))}
@@ -386,7 +341,6 @@ function VistaResumen({ data }: { data: ResumenData }) {
       <Card>
         <Text style={styles.cardTitle}>Últimos 7 días</Text>
         <View style={styles.chartRow}>
-<<<<<<< HEAD
           {serie.map((d, i) => {
             const h = Math.max((num(d.venta) / maxSerie) * 70, 3);
             const esHoy = i === serie.length - 1;
@@ -400,15 +354,6 @@ function VistaResumen({ data }: { data: ResumenData }) {
               <View key={d.fecha || i} style={styles.chartCol}>
                 <View style={[styles.chartBar, { height: h, backgroundColor: esHoy ? PURPURA : Colors.gray200 }]} />
                 <Text style={styles.chartLabel}>{etiqueta}</Text>
-=======
-          {data.serie_7dias.map((d) => {
-            const h = Math.max((d.venta / maxSerie) * 70, 3);
-            const esHoy = d.fecha === data.serie_7dias[data.serie_7dias.length - 1].fecha;
-            return (
-              <View key={d.fecha} style={styles.chartCol}>
-                <View style={[styles.chartBar, { height: h, backgroundColor: esHoy ? PURPURA : Colors.gray200 }]} />
-                <Text style={styles.chartLabel}>{new Date(d.fecha + 'T00:00:00').toLocaleDateString('es-PE', { weekday: 'short' }).slice(0, 2)}</Text>
->>>>>>> 19d86d21e4f5081d28e5fc0021d73312c508d0b4
               </View>
             );
           })}
@@ -420,19 +365,11 @@ function VistaResumen({ data }: { data: ResumenData }) {
           <Text style={styles.cardTitle}>Producto estrella del período</Text>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: Spacing.sm, marginTop: Spacing.sm }}>
             <View style={styles.badge}>
-<<<<<<< HEAD
               <Text style={styles.badgeTxt}>{(data.producto_estrella.nombre || '?').slice(0, 2).toUpperCase()}</Text>
             </View>
             <View style={{ flex: 1 }}>
               <Text style={styles.metodoNombre}>{data.producto_estrella.nombre}</Text>
               <Text style={{ fontSize: Typography.xs, color: Colors.textSecondary }}>{num(data.producto_estrella.unidades).toFixed(0)} unidades vendidas</Text>
-=======
-              <Text style={styles.badgeTxt}>{data.producto_estrella.nombre.slice(0, 2).toUpperCase()}</Text>
-            </View>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.metodoNombre}>{data.producto_estrella.nombre}</Text>
-              <Text style={{ fontSize: Typography.xs, color: Colors.textSecondary }}>{data.producto_estrella.unidades.toFixed(0)} unidades vendidas</Text>
->>>>>>> 19d86d21e4f5081d28e5fc0021d73312c508d0b4
             </View>
             <Text style={{ color: Colors.secondary, fontWeight: Typography.bold }}>{money(data.producto_estrella.ingresos)}</Text>
           </View>
@@ -444,28 +381,17 @@ function VistaResumen({ data }: { data: ResumenData }) {
 
 function VistaFiados({ data }: { data: FiadosData }) {
   const semaforoColor: Record<string, string> = { VERDE: Colors.secondary, AMARILLO: AMBAR, ROJO: Colors.danger };
-<<<<<<< HEAD
   const clientes = arr(data.clientes);
-=======
->>>>>>> 19d86d21e4f5081d28e5fc0021d73312c508d0b4
   return (
     <View style={{ gap: Spacing.base }}>
       <Card style={styles.hero}>
         <Text style={styles.heroLabel}>TOTAL POR COBRAR</Text>
         <Text style={styles.heroValor}>{money(data.total_por_cobrar)}</Text>
-<<<<<<< HEAD
         <Text style={styles.heroSub}>{num(data.num_deudores)} clientes con deuda</Text>
       </Card>
 
       <View style={{ flexDirection: 'row', gap: Spacing.md }}>
         <Card style={{ flex: 1 }}><Kpi valor={String(num(data.en_riesgo))} label="En riesgo (+30 días)" color={Colors.danger} /></Card>
-=======
-        <Text style={styles.heroSub}>{data.num_deudores} clientes con deuda</Text>
-      </Card>
-
-      <View style={{ flexDirection: 'row', gap: Spacing.md }}>
-        <Card style={{ flex: 1 }}><Kpi valor={String(data.en_riesgo)} label="En riesgo (+30 días)" color={Colors.danger} /></Card>
->>>>>>> 19d86d21e4f5081d28e5fc0021d73312c508d0b4
         <Card style={{ flex: 1 }}><Kpi valor={money(data.cobrado_periodo)} label="Cobrado en el período" color={Colors.secondary} /></Card>
       </View>
 
@@ -479,7 +405,6 @@ function VistaFiados({ data }: { data: FiadosData }) {
       </Card>
 
       <Card padding="none">
-<<<<<<< HEAD
         {clientes.length === 0 ? (
           <Text style={{ padding: Spacing.base, color: Colors.textSecondary }}>No hay clientes con deuda pendiente.</Text>
         ) : (
@@ -492,20 +417,6 @@ function VistaFiados({ data }: { data: FiadosData }) {
               </View>
               <Text style={{ fontWeight: Typography.bold, color: Colors.textPrimary, marginRight: Spacing.sm }}>{money(c.monto)}</Text>
               <View style={[styles.dot, { backgroundColor: semaforoColor[c.semaforo] || Colors.gray400, width: 12, height: 12, borderRadius: 6 }]} />
-=======
-        {data.clientes.length === 0 ? (
-          <Text style={{ padding: Spacing.base, color: Colors.textSecondary }}>No hay clientes con deuda pendiente.</Text>
-        ) : (
-          data.clientes.map((c, i) => (
-            <View key={c.id} style={[styles.clienteRow, i < data.clientes.length - 1 && styles.clienteRowBorder]}>
-              <View style={styles.badge}><Text style={styles.badgeTxt}>{c.nombre.slice(0, 2).toUpperCase()}</Text></View>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.metodoNombre}>{c.nombre}</Text>
-                <Text style={{ fontSize: Typography.xs, color: Colors.textSecondary }}>{c.dias_antiguedad} días sin abonos</Text>
-              </View>
-              <Text style={{ fontWeight: Typography.bold, color: Colors.textPrimary, marginRight: Spacing.sm }}>{money(c.monto)}</Text>
-              <View style={[styles.dot, { backgroundColor: semaforoColor[c.semaforo], width: 12, height: 12, borderRadius: 6 }]} />
->>>>>>> 19d86d21e4f5081d28e5fc0021d73312c508d0b4
             </View>
           ))
         )}
@@ -516,43 +427,28 @@ function VistaFiados({ data }: { data: FiadosData }) {
 
 function VistaInventario({ data }: { data: InventarioData }) {
   const abcColor: Record<string, string> = { A: Colors.secondary, B: AMBAR, C: Colors.gray300 };
-<<<<<<< HEAD
   const abc = arr(data.abc);
   const alertas = arr(data.alertas);
-=======
->>>>>>> 19d86d21e4f5081d28e5fc0021d73312c508d0b4
   return (
     <View style={{ gap: Spacing.base }}>
       <Card style={styles.hero}>
         <Text style={styles.heroLabel}>VALOR TOTAL EN STOCK</Text>
         <Text style={styles.heroValor}>{money(data.valor_total_stock)}</Text>
-<<<<<<< HEAD
         <Text style={styles.heroSub}>{num(data.total_productos)} productos activos</Text>
       </Card>
 
       {num(data.productos_criticos) > 0 && (
-=======
-        <Text style={styles.heroSub}>{data.total_productos} productos activos</Text>
-      </Card>
-
-      {data.productos_criticos > 0 && (
->>>>>>> 19d86d21e4f5081d28e5fc0021d73312c508d0b4
         <Card style={{ backgroundColor: Colors.dangerLight, borderColor: Colors.danger }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: Spacing.sm }}>
             <Ionicons name="alert-circle" size={moderateScale(28)} color={Colors.danger} />
             <View style={{ flex: 1 }}>
-<<<<<<< HEAD
               <Text style={[styles.metodoNombre, { color: Colors.danger }]}>{num(data.productos_criticos)} producto(s) en stock crítico</Text>
-=======
-              <Text style={[styles.metodoNombre, { color: Colors.danger }]}>{data.productos_criticos} producto(s) en stock crítico</Text>
->>>>>>> 19d86d21e4f5081d28e5fc0021d73312c508d0b4
               <Text style={{ fontSize: Typography.xs, color: Colors.danger }}>Requieren reposición urgente</Text>
             </View>
           </View>
         </Card>
       )}
 
-<<<<<<< HEAD
       {abc.length > 0 && (
         <Card>
           <Text style={styles.cardTitle}>Clasificación ABC</Text>
@@ -583,36 +479,6 @@ function VistaInventario({ data }: { data: InventarioData }) {
               <View style={{ flex: 1 }}>
                 <Text style={styles.metodoNombre}>{a.nombre}</Text>
                 <Text style={{ fontSize: Typography.xs, color: Colors.textSecondary }}>Quedan {num(a.stock).toFixed(1)} · mínimo {num(a.minimo).toFixed(1)}</Text>
-=======
-      <Card>
-        <Text style={styles.cardTitle}>Clasificación ABC</Text>
-        <Text style={{ fontSize: Typography.xs, color: Colors.textSecondary, marginBottom: Spacing.sm }}>Por aporte a la venta del período</Text>
-        <View style={styles.abcBar}>
-          {data.abc.map((c) => (
-            <View key={c.clase} style={{ width: `${Math.max(c.pct_productos, 2)}%`, backgroundColor: abcColor[c.clase], height: '100%' }} />
-          ))}
-        </View>
-        <View style={{ gap: Spacing.xs, marginTop: Spacing.sm }}>
-          {data.abc.map((c) => (
-            <View key={c.clase} style={styles.leyendaRow}>
-              <View style={[styles.dot, { backgroundColor: abcColor[c.clase] }]} />
-              <Text style={styles.leyendaTxt}>{c.clase}: {c.pct_productos}% de productos = {c.pct_venta}% de venta</Text>
-            </View>
-          ))}
-        </View>
-      </Card>
-
-      <Card padding="none">
-        <Text style={[styles.cardTitle, { padding: Spacing.base, paddingBottom: 0 }]}>Alertas de stock</Text>
-        {data.alertas.length === 0 ? (
-          <Text style={{ padding: Spacing.base, color: Colors.textSecondary }}>Sin alertas de stock por ahora.</Text>
-        ) : (
-          data.alertas.map((a, i) => (
-            <View key={a.nombre + i} style={[styles.clienteRow, i < data.alertas.length - 1 && styles.clienteRowBorder]}>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.metodoNombre}>{a.nombre}</Text>
-                <Text style={{ fontSize: Typography.xs, color: Colors.textSecondary }}>Quedan {a.stock.toFixed(1)} · mínimo {a.minimo.toFixed(1)}</Text>
->>>>>>> 19d86d21e4f5081d28e5fc0021d73312c508d0b4
               </View>
               <View style={[styles.pill, { backgroundColor: a.estado === 'CRITICO' ? Colors.dangerLight : AMBAR_LIGHT }]}>
                 <Text style={[styles.pillTxt, { color: a.estado === 'CRITICO' ? Colors.danger : AMBAR }]}>{a.estado}</Text>
@@ -626,38 +492,22 @@ function VistaInventario({ data }: { data: InventarioData }) {
 }
 
 function VistaResultados({ data }: { data: ResultadosData }) {
-<<<<<<< HEAD
   const variacion = data.variacion_pct ?? null;
   const variacionColor = variacion === null ? '#CBD5E1' : variacion >= 0 ? '#6EE7B7' : '#FCA5A5';
   const variacionTxt = variacion === null ? 'Sin datos del período anterior' : `${variacion >= 0 ? '+' : ''}${variacion}% vs. período anterior`;
   const tendencia = arr(data.tendencia_6meses);
   const maxTendencia = Math.max(...tendencia.map((t) => Math.abs(num(t.utilidad))), 1);
   const utilidadBruta = num(data.utilidad_bruta);
-=======
-  const variacion = data.variacion_pct;
-  const variacionColor = variacion === null ? '#CBD5E1' : variacion >= 0 ? '#6EE7B7' : '#FCA5A5';
-  const variacionTxt = variacion === null ? 'Sin datos del período anterior' : `${variacion >= 0 ? '+' : ''}${variacion}% vs. período anterior`;
-  const maxTendencia = Math.max(...data.tendencia_6meses.map((t) => Math.abs(t.utilidad)), 1);
->>>>>>> 19d86d21e4f5081d28e5fc0021d73312c508d0b4
 
   return (
     <View style={{ gap: Spacing.base }}>
       <Card style={styles.hero}>
-<<<<<<< HEAD
         <Text style={styles.heroLabel}>UTILIDAD NETA · {(data.periodo_label || '').split('—')[0].trim().toUpperCase()}</Text>
         <Text style={[styles.heroValor, { color: utilidadBruta >= 0 ? '#6EE7B7' : '#FCA5A5' }]}>{money(data.utilidad_bruta)}</Text>
         <View style={[styles.pill, { backgroundColor: 'rgba(255,255,255,0.12)', alignSelf: 'flex-start' }]}>
           <Text style={[styles.pillTxt, { color: variacionColor }]}>{variacionTxt}</Text>
         </View>
         <Text style={styles.heroSub}>Margen bruto: {data.margen_pct !== null && data.margen_pct !== undefined ? `${data.margen_pct}%` : '—'}</Text>
-=======
-        <Text style={styles.heroLabel}>UTILIDAD NETA · {data.periodo_label.split('—')[0].trim().toUpperCase()}</Text>
-        <Text style={[styles.heroValor, { color: data.utilidad_bruta >= 0 ? '#6EE7B7' : '#FCA5A5' }]}>{money(data.utilidad_bruta)}</Text>
-        <View style={[styles.pill, { backgroundColor: 'rgba(255,255,255,0.12)', alignSelf: 'flex-start' }]}>
-          <Text style={[styles.pillTxt, { color: variacionColor }]}>{variacionTxt}</Text>
-        </View>
-        <Text style={styles.heroSub}>Margen bruto: {data.margen_pct !== null ? `${data.margen_pct}%` : '—'}</Text>
->>>>>>> 19d86d21e4f5081d28e5fc0021d73312c508d0b4
       </Card>
 
       <Card>
@@ -673,11 +523,7 @@ function VistaResultados({ data }: { data: ResultadosData }) {
           </View>
           <View style={[styles.resultadoRow, { borderTopWidth: 1, borderTopColor: Colors.border, paddingTop: Spacing.sm }]}>
             <Text style={[styles.metodoNombre, { fontWeight: Typography.bold }]}>Utilidad bruta</Text>
-<<<<<<< HEAD
             <Text style={{ color: utilidadBruta >= 0 ? Colors.secondary : Colors.danger, fontWeight: Typography.bold }}>{money(data.utilidad_bruta)}</Text>
-=======
-            <Text style={{ color: data.utilidad_bruta >= 0 ? Colors.secondary : Colors.danger, fontWeight: Typography.bold }}>{money(data.utilidad_bruta)}</Text>
->>>>>>> 19d86d21e4f5081d28e5fc0021d73312c508d0b4
           </View>
         </View>
       </Card>
@@ -686,19 +532,11 @@ function VistaResultados({ data }: { data: ResultadosData }) {
         <Text style={styles.cardTitle}>Tendencia de utilidad</Text>
         <Text style={{ fontSize: Typography.xs, color: Colors.textSecondary, marginBottom: Spacing.sm }}>Últimos 6 meses</Text>
         <View style={styles.chartRow}>
-<<<<<<< HEAD
           {tendencia.map((t, i) => {
             const h = Math.max((Math.abs(num(t.utilidad)) / maxTendencia) * 70, 3);
             const esUltimo = i === tendencia.length - 1;
             return (
               <View key={(t.mes || '') + i} style={styles.chartCol}>
-=======
-          {data.tendencia_6meses.map((t, i) => {
-            const h = Math.max((Math.abs(t.utilidad) / maxTendencia) * 70, 3);
-            const esUltimo = i === data.tendencia_6meses.length - 1;
-            return (
-              <View key={t.mes + i} style={styles.chartCol}>
->>>>>>> 19d86d21e4f5081d28e5fc0021d73312c508d0b4
                 <View style={[styles.chartBar, { height: h, backgroundColor: esUltimo ? PURPURA : Colors.gray200 }]} />
                 <Text style={styles.chartLabel}>{t.mes}</Text>
               </View>
