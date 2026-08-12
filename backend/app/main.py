@@ -117,3 +117,18 @@ app.include_router(api_router)
 @app.get("/health")
 async def health():
     return {"status": "ok", "version": settings.APP_VERSION}
+
+
+@app.get("/")
+async def raiz():
+    # Antes no existía ninguna ruta en "/" — la API respondía 404 en la raíz
+    # del dominio aunque el resto de endpoints (incluido /health) funcionaran
+    # bien. Esto solo da una respuesta amistosa para quien visite el dominio
+    # directo desde el navegador, no reemplaza a /health (que es el que usan
+    # los healthchecks automatizados).
+    return {
+        "app": settings.APP_NAME,
+        "version": settings.APP_VERSION,
+        "status": "ok",
+        "docs": "/docs" if settings.DEBUG else None,
+    }
