@@ -59,6 +59,19 @@ jobs:
     defaults:
       run:
         working-directory: backend
+    # [v2.1] PostgreSQL real y desechable para los tests de integración
+    # (eliminación de cuenta y recuperación de contraseña). Vive solo mientras
+    # dura el job; NUNCA toca Neon. Sin esto, esos tests se saltaban en CI.
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: caseritoai_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -79,7 +92,16 @@ jobs:
         env:
           DEBUG: "false"
           SECRET_KEY: ci-solo-para-tests-no-es-la-clave-real-0123456789
-        run: python -m pytest -q tests
+          # [v2.1] BD de pruebas (el service de arriba). Las migraciones se aplican
+          # aquí primero: así también se prueba que 0001→última corren limpias.
+          TEST_DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/caseritoai_test
+          DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/caseritoai_test
+          AWS_LAMBDA_FUNCTION_NAME: ci-tests   # activa NullPool, igual que en Lambda
+          CRON_SECRET: ci-solo-para-tests-cron-secret-0123456789
+          REDIS_URL: ""
+        run: |
+          alembic upgrade head
+          python -m pytest -q tests
 
   build-and-deploy:
     needs: tests

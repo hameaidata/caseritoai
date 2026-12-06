@@ -119,6 +119,30 @@ Guía completa en **`infra/INTEGRACIONES.md`**.
 
 **Verificación:** `test_cuenta_v2.py` corre contra un Postgres real (se salta sin `TEST_DATABASE_URL`). Cubre el flujo completo del dueño (programar, token viejo → 401, login → 403, cancelar, purgar a cero sin tocar otro negocio), el del empleado y el bloqueo del superadmin. Resultado de la suite: 48 pasan, 4 se saltan sin base de datos; con base de datos pasan 4 de 4, estable en 3 corridas.
 
+## 1.5 Recuperación de contraseña: pruebas y blindaje — v2.1
+
+Nuevo `tests/test_recuperacion_v2.py`: 6 pruebas contra un Postgres real, con un buzón falso (monkeypatch) para leer el código que llegaría por correo.
+
+| Prueba | Antes de v2.1 | Ahora |
+|---|---|---|
+| Flujo completo: cambia la contraseña, cierra todas las sesiones, el código es de un solo uso y se guarda en BD solo como hash | ✅ | ✅ |
+| Anti-enumeración: correo inexistente, empleado o admin inactivo reciben la misma respuesta y no se envía nada | ✅ | ✅ |
+| Código incorrecto, vencido (más de 15 min), contraseña corta o código usado con otro correo → rechazados | ✅ | ✅ |
+| **Fuerza bruta:** tras 5 códigos fallidos, el correcto ya no sirve | ❌ intentos ilimitados | ✅ |
+| **Pedir un código nuevo invalida el anterior** | ❌ todos seguían valiendo | ✅ |
+| **Máximo 3 correos por usuario cada 15 minutos** | ❌ sin límite | ✅ |
+
+| # | Archivo | Cambio | Por qué |
+|---|---|---|---|
+| R1 | `alembic/versions/0010_intentos_recuperacion.py`, `models/recuperacion.py` | Columna `tokens_recuperacion.intentos` (por defecto 0). | Contar los intentos fallidos de cada código. |
+| R2 | `endpoints/auth.py` `confirmar_recuperacion` | Busca el código vigente del usuario (con `FOR UPDATE`), lo compara con `hmac.compare_digest` y suma 1 por cada fallo. Al quinto fallo invalida el código y responde *"Demasiados intentos. Solicita un código nuevo."* | Con 1.000.000 de combinaciones y 15 min de vigencia, un atacante que conociera el correo podía adivinar el código. Ahora su probabilidad es de 5 en 1.000.000. |
+| R3 | `endpoints/auth.py` `recuperar_password` | Usa `secrets` en vez de `random` para generar el código. Invalida los códigos pendientes. Tope de 3 correos cada 15 min, con la misma respuesta genérica. | `random` es predecible. Varios códigos vivos multiplicaban las chances del atacante. Sin el tope, se podía inundar la bandeja de alguien y gastar la cuota de Gmail. |
+| R4 | `tests/test_cache_v2.py` | Fixture que restaura la BD real después de cada test. | **Bug de los tests:** la BD falsa se quedaba puesta y rompía los tests de integración que corrían después. |
+| R5 | `deploy-caseritoai.yml` (job `tests`) | Servicio `postgres:16` desechable + `alembic upgrade head` antes de pytest. | Los 10 tests de integración ahora corren en CI (antes se saltaban), y de paso se prueba que todas las migraciones aplican desde cero. |
+
+**Resultado:** 58 de 58 con BD (estable en 2 corridas); sin BD, 48 pasan y 10 se saltan.
+La app no necesita cambios: ya muestra el `detail` del servidor en la alerta.
+
 ## 2. Pipeline backend (`.github/workflows/deploy-caseritoai.yml`)
 
 | # | Cambio | Por qué |

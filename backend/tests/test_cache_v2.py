@@ -9,6 +9,7 @@ import base64
 import gzip
 import json
 from types import SimpleNamespace
+import pytest
 
 from fastapi.testclient import TestClient
 from mangum import Mangum
@@ -29,6 +30,14 @@ async def _db_falsa():
 def _cliente():
     app.dependency_overrides[get_db] = _db_falsa
     return TestClient(app)
+
+
+@pytest.fixture(autouse=True)
+def _restaurar_db_real():
+    # [v2.1] La BD falsa se quita al terminar cada test: si no, los tests que
+    # corren después (test_cuenta_v2, test_recuperacion_v2) heredaban la BD falsa.
+    yield
+    app.dependency_overrides.pop(get_db, None)
 
 
 # Ruta de prueba con una respuesta grande (simula una lista de clientes)

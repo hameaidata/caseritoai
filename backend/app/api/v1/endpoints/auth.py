@@ -1,10 +1,10 @@
 import hashlib
-import random
-import string
+import hmac
+import secrets
 from datetime import date, datetime, timezone, timedelta
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 
 from app.db.base import get_db
 from app.core.security import get_password_hash, verify_password, create_access_token, hash_token
@@ -21,6 +21,11 @@ from app.schemas.auth import (
 from app.api.v1.deps import get_current_usuario
 from app.services.email_service import enviar_codigo_recuperacion
 from app.services import sesion_cache, cuenta_service
+
+# [v2.1] Límites anti-abuso de la recuperación de contraseña
+RECUPERACION_VIGENCIA_MIN = 15      # minutos que vale un código
+RECUPERACION_MAX_INTENTOS = 5       # intentos fallidos antes de invalidar el código
+RECUPERACION_MAX_CORREOS = 3        # correos por usuario dentro de la ventana de vigencia
 
 router = APIRouter(prefix="/auth", tags=["Auth"])
 
@@ -381,11 +386,32 @@ async def recuperar_password(
     if not usuario.activo:
         return MSG_GENERICO
 
+    ahora = datetime.now(timezone.utc)
+
+    # [v2.1] Tope de correos: evita inundar la bandeja de alguien (y gastar la
+    # cuota de Gmail). Responde igual, para no revelar nada.
+    recientes = (await db.execute(
+        select(func.count(TokenRecuperacion.id)).where(
+            TokenRecuperacion.usuario_id == usuario.id,
+            TokenRecuperacion.created_at > ahora - timedelta(minutes=RECUPERACION_VIGENCIA_MIN),
+        )
+    )).scalar_one()
+    if recientes >= RECUPERACION_MAX_CORREOS:
+        return MSG_GENERICO
+
+    # [v2.1] Solo vale el último código: se invalidan los anteriores pendientes
+    await db.execute(
+        update(TokenRecuperacion)
+        .where(TokenRecuperacion.usuario_id == usuario.id, TokenRecuperacion.usado == False)
+        .values(usado=True)
+    )
+
     # Generar código de 6 dígitos
-    codigo = "".join(random.choices(string.digits, k=6))
+    # [v2.1] `secrets` (criptográficamente seguro) en vez de `random`, que es predecible
+    codigo = f"{secrets.randbelow(1_000_000):06d}"
     codigo_hash = hashlib.sha256(codigo.encode()).hexdigest()
 
-    expires_at = datetime.now(timezone.utc) + timedelta(minutes=15)
+    expires_at = ahora + timedelta(minutes=RECUPERACION_VIGENCIA_MIN)
 
     token = TokenRecuperacion(
         usuario_id=usuario.id,
@@ -439,24 +465,39 @@ async def confirmar_recuperacion(
     if not usuario or not usuario.es_admin or not usuario.activo:
         raise ERROR_INVALIDO
 
-    # Buscar el token más reciente no-usado no-vencido de este usuario
-    codigo_hash = hashlib.sha256(data.codigo.encode()).hexdigest()
+    # [v2.1] Se busca el código VIGENTE del usuario (el último no usado y no
+    # vencido) SIN filtrar por el código ingresado: así cada intento fallido se
+    # puede contar contra ese código y bloquearlo tras 5 errores.
+    codigo_hash = hashlib.sha256(data.codigo.strip().encode()).hexdigest()
     ahora = datetime.now(timezone.utc)
 
     result_token = await db.execute(
         select(TokenRecuperacion)
         .where(
             TokenRecuperacion.usuario_id == usuario.id,
-            TokenRecuperacion.codigo_hash == codigo_hash,
             TokenRecuperacion.usado == False,
             TokenRecuperacion.expires_at > ahora,
         )
         .order_by(TokenRecuperacion.created_at.desc())
         .limit(1)
+        .with_for_update()  # dos intentos simultáneos no pueden contar como uno
     )
     token_rec = result_token.scalar_one_or_none()
 
     if not token_rec:
+        raise ERROR_INVALIDO
+
+    # compare_digest: comparación en tiempo constante (no filtra pistas por timing)
+    if not hmac.compare_digest(token_rec.codigo_hash, codigo_hash):
+        intentos = (token_rec.intentos or 0) + 1
+        await db.execute(
+            update(TokenRecuperacion)
+            .where(TokenRecuperacion.id == token_rec.id)
+            .values(intentos=intentos, usado=intentos >= RECUPERACION_MAX_INTENTOS)
+        )
+        await db.commit()
+        if intentos >= RECUPERACION_MAX_INTENTOS:
+            raise HTTPException(status_code=400, detail="Demasiados intentos. Solicita un código nuevo.")
         raise ERROR_INVALIDO
 
     nuevo_hash = get_password_hash(data.password_nuevo)

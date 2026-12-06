@@ -1,6 +1,6 @@
 import uuid
 from datetime import datetime
-from sqlalchemy import String, DateTime, Boolean, ForeignKey, func, text, Index
+from sqlalchemy import String, DateTime, Boolean, ForeignKey, Integer, func, text, Index
 from sqlalchemy.orm import Mapped, mapped_column
 from app.db.base import Base
 
@@ -19,7 +19,9 @@ class TokenRecuperacion(Base):
       - El código se almacena hasheado (SHA-256), nunca en texto plano
       - Expira a los 15 minutos
       - Solo puede usarse una vez (usado=True)
-      - Se pueden crear varios tokens; solo el más reciente no-usado es válido
+      - [v2.1] Solo vale el ÚLTIMO código: pedir uno nuevo invalida los anteriores
+      - [v2.1] Máximo 5 intentos fallidos por código (columna `intentos`), luego se invalida
+      - [v2.1] Máximo 3 correos de recuperación por usuario cada 15 minutos
     """
     __tablename__ = "tokens_recuperacion"
 
@@ -32,6 +34,8 @@ class TokenRecuperacion(Base):
 
     # Estado
     usado: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
+    # [v2.1] intentos fallidos con este código (anti fuerza bruta) — migración 0010
+    intentos: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"))
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
