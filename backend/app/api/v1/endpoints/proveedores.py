@@ -460,7 +460,8 @@ async def interpretar_voz(
             db=db,
         )
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Error al procesar voz: {str(e)}")
+        from app.services.voz_service import error_voz_http
+        raise error_voz_http(e) from None  # [v2.1] mensaje claro (sin saldo, clave inválida...)
 
     if resultado.get("error"):
         raise HTTPException(status_code=422, detail=resultado["error"])

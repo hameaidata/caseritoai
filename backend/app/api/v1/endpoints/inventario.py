@@ -9,6 +9,7 @@ from datetime import date, timedelta
 from app.db.base import get_db
 from app.models.usuario import Usuario
 from app.models.inventario import Categoria, Producto, MovimientoKardex, TipoKardex
+from app.models.proveedor import Proveedor
 from app.schemas.inventario import (
     CategoriaCreate, CategoriaUpdate, CategoriaResponse,
     ProductoCreate, ProductoUpdate, ProductoResponse,
@@ -21,6 +22,21 @@ from app.services.inventario_excel_service import (
 from app.services.realtime_service import notificar_negocio
 
 router = APIRouter(prefix="/inventario", tags=["Inventario"])
+
+
+async def _validar_referencias(db: AsyncSession, negocio_id: UUID, categoria_id, proveedor_id) -> None:
+    """[v2.1] La categoría y el proveedor de un producto deben ser DEL MISMO negocio.
+
+    [APRENDE] Sin esta validación, la Bodega A podía crear un producto con el
+    categoria_id/proveedor_id de la Bodega B (la FK solo exige que el id exista,
+    no que sea del mismo negocio). Lo detectó tests/test_aislamiento_v2.py.
+    """
+    for modelo, valor, nombre in ((Categoria, categoria_id, "Categoría"), (Proveedor, proveedor_id, "Proveedor")):
+        if valor is None:
+            continue
+        existe = await db.scalar(select(modelo.id).where(modelo.id == valor, modelo.negocio_id == negocio_id))
+        if not existe:
+            raise HTTPException(404, f"{nombre} no encontrado")
 
 
 def _producto_to_response(p: Producto) -> ProductoResponse:
@@ -136,6 +152,7 @@ async def crear_producto(
     current_user: Usuario = Depends(get_current_usuario),
     db: AsyncSession = Depends(get_db),
 ):
+    await _validar_referencias(db, current_user.negocio_id, data.categoria_id, data.proveedor_id)
     producto = Producto(
         negocio_id=current_user.negocio_id,
         **data.model_dump(),
@@ -244,7 +261,9 @@ async def actualizar_producto(
     p = result.scalar_one_or_none()
     if not p:
         raise HTTPException(404, "Producto no encontrado")
-    for field, value in data.model_dump(exclude_none=True).items():
+    cambios = data.model_dump(exclude_none=True)
+    await _validar_referencias(db, current_user.negocio_id, cambios.get("categoria_id"), cambios.get("proveedor_id"))
+    for field, value in cambios.items():
         setattr(p, field, value)
     await db.commit()
     await db.refresh(p)

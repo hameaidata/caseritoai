@@ -5,6 +5,7 @@ Garantizan que: (1) ninguna respuesta privada salga cacheable, (2) /planes
 sí lo sea, (3) las respuestas grandes salgan comprimidas, y (4) la compresión
 funcione a través de Mangum + Function URL (el camino real en Lambda).
 """
+import asyncio
 import base64
 import gzip
 import json
@@ -84,6 +85,9 @@ def test_gzip_atraviesa_mangum_como_en_lambda():
                                  "apiId": "a", "domainName": "x", "domainPrefix": "x", "time": "t", "timeEpoch": 0},
               "isBase64Encoded": False}
     app.dependency_overrides[get_db] = _db_falsa
+    # [v2.1] Mangum usa el event loop "actual" (como en Lambda). Si antes corrió un
+    # test con asyncio.run(), no queda loop actual: se crea uno nuevo.
+    asyncio.set_event_loop(asyncio.new_event_loop())
     res = Mangum(app, lifespan="off")(evento, None)
     assert res["statusCode"] == 200
     assert res["headers"]["content-encoding"] == "gzip"

@@ -412,11 +412,18 @@ async def probar_correo(env, inf: Informe):
             def _login():
                 with smtplib.SMTP(env["SMTP_HOST"], int(env.get("SMTP_PORT") or 587), timeout=TIMEOUT) as s:
                     s.starttls(context=ssl.create_default_context())
-                    s.login(env.get("SMTP_USER", "").strip(), env.get("SMTP_PASSWORD", "").strip())
+                    s.ehlo()
+                    # [v2.1] un solo AUTH PLAIN: muestra el 535 real en vez de "Connection closed"
+                    s.user, s.password = env.get("SMTP_USER", "").strip(), env.get("SMTP_PASSWORD", "").strip()
+                    s.auth("PLAIN", s.auth_plain)
             await asyncio.to_thread(_login)  # solo autentica, NO envía ningún correo
             inf.add("ok", "Correo · SMTP", f"login correcto en {env['SMTP_HOST']} (no se envió correo)", t())
         except Exception as e:
-            inf.add("error", "Correo · SMTP", f"{type(e).__name__}: {str(e)[:120]}", t())
+            detalle = f"{type(e).__name__}: {str(e)[:120]}"
+            if isinstance(e, smtplib.SMTPAuthenticationError):
+                detalle = (f"{e.smtp_code}: Gmail rechazó SMTP_PASSWORD — usa una CONTRASEÑA DE APLICACIÓN "
+                           "nueva (myaccount.google.com → Seguridad), no la contraseña normal")
+            inf.add("error", "Correo · SMTP", detalle, t())
 
 
 def probar_aws(env, inf: Informe):

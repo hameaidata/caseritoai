@@ -372,7 +372,8 @@ async def interpretar_voz_venta(
         try:
             texto = await transcribir_audio(client, data.audio_base64)
         except Exception as e:
-            raise HTTPException(500, f"Error al transcribir audio: {str(e)}")
+            from app.services.voz_service import error_voz_http
+            raise error_voz_http(e, "transcribir el audio") from None  # [v2.1]
     else:
         texto = (data.texto or "").strip()
 
@@ -411,7 +412,8 @@ Reglas:
         import json
         result = json.loads(response.choices[0].message.content)
     except Exception as e:
-        raise HTTPException(500, f"Error al interpretar voz: {str(e)}")
+        from app.services.voz_service import error_voz_http
+        raise error_voz_http(e, "interpretar la voz") from None  # [v2.1]
 
     # Cada item se valida por separado: si uno viene mal formado (ej. el modelo
     # devuelve un campo inesperado) se descarta ese item en vez de tirar toda

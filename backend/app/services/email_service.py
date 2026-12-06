@@ -84,7 +84,13 @@ def _send_smtp(to_email: str, subject: str, html_body: str, text_body: str) -> N
     with smtplib.SMTP(settings.SMTP_HOST, settings.SMTP_PORT, timeout=10) as server:
         server.ehlo()
         server.starttls(context=context)
-        server.login(usuario_smtp, password_smtp)
+        # [v2.1] Un solo intento AUTH PLAIN en vez de server.login(): login()
+        # prueba varios métodos y, tras el primer rechazo, Gmail corta la
+        # conexión — el log mostraba "Connection unexpectedly closed" y ocultaba
+        # el error real (535 = contraseña de aplicación inválida o revocada).
+        server.ehlo()
+        server.user, server.password = usuario_smtp, password_smtp
+        server.auth("PLAIN", server.auth_plain)
         server.sendmail(usuario_smtp, to_email, msg.as_string())
         log.info(f"[SMTP] Email enviado a {to_email}")
 

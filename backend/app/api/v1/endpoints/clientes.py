@@ -244,6 +244,18 @@ async def registrar_movimiento(
 
     # Solo FIADO consume stock (un PAGO es solo abono de deuda, no vende nada)
     producto_id = data.producto_id if data.tipo == TipoMovimiento.FIADO else None
+    producto = None
+    if producto_id:
+        # [v2.1] El producto se busca ANTES de guardar el movimiento y solo dentro
+        # del negocio: si no es suyo (o no existe), el fiado se registra igual
+        # pero SIN vínculo a producto — antes guardaba el producto_id de otro
+        # negocio en el movimiento (lo detectó tests/test_aislamiento_v2.py).
+        producto = await db.scalar(select(Producto).where(
+            Producto.id == producto_id,
+            Producto.negocio_id == current_user.negocio_id,
+        ))
+        if not producto:
+            producto_id = None
     cantidad = data.cantidad if producto_id else None
 
     movimiento = MovimientoCliente(
@@ -262,13 +274,6 @@ async def registrar_movimiento(
     await db.flush()
 
     if producto_id and cantidad:
-        prod_result = await db.execute(
-            select(Producto).where(
-                Producto.id == producto_id,
-                Producto.negocio_id == current_user.negocio_id,
-            )
-        )
-        producto = prod_result.scalar_one_or_none()
         if producto:
             nuevo_stock = producto.stock_actual - cantidad
             producto.stock_actual = nuevo_stock
@@ -313,7 +318,8 @@ async def interpretar_voz(
             db=db,
         )
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Error al procesar voz: {str(e)}")
+        from app.services.voz_service import error_voz_http
+        raise error_voz_http(e) from None  # [v2.1] mensaje claro (sin saldo, clave inválida...)
 
     if resultado.get("error"):
         raise HTTPException(status_code=422, detail=resultado["error"])
@@ -352,7 +358,12 @@ async def reporte_pdf(
     current_user: Usuario = Depends(get_current_usuario),
     db: AsyncSession = Depends(get_db),
 ):
-    pdf_bytes = await generar_pdf_cliente(cliente_id, current_user.negocio_id, db)
+    try:
+        pdf_bytes = await generar_pdf_cliente(cliente_id, current_user.negocio_id, db)
+    except ValueError:
+        # [v2.1] Cliente inexistente o de OTRO negocio: antes salía 500 (error no
+        # manejado); ahora 404, igual que el resto de rutas de clientes.
+        raise HTTPException(status_code=404, detail="Cliente no encontrado") from None
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",

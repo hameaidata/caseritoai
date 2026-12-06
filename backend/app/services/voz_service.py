@@ -12,6 +12,10 @@ Clave OpenAI → ConfiguracionNegocio → ConfiguracionSistema → .env
 import base64
 import io
 import json
+import logging
+
+import openai
+from fastapi import HTTPException
 from openai import AsyncOpenAI
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
@@ -100,6 +104,31 @@ async def get_openai_api_key(negocio_id: UUID | None, db: AsyncSession | None) -
 def get_openai_client(api_key: str) -> AsyncOpenAI:
     """Crea un cliente AsyncOpenAI a partir de la clave resuelta (negocio → sistema → .env)."""
     return AsyncOpenAI(api_key=api_key)
+
+
+def error_voz_http(e: Exception, accion: str = "procesar la voz") -> HTTPException:
+    """[v2.1] Traduce un error de OpenAI a un mensaje que el bodeguero entienda.
+
+    [APRENDE] Antes todo salía como 500 "Error al procesar voz: <texto técnico
+    en inglés>". OpenAI distingue los casos y conviene separarlos:
+      - 429 insufficient_quota → la CUENTA no tiene saldo (lo arregla el dueño
+        de CaseritoAI recargando en platform.openai.com → Billing)
+      - 429 rate limit         → demasiadas solicitudes seguidas: reintentar
+      - 401                    → la clave está mal o fue revocada
+    El detalle técnico va al log (CloudWatch), no a la pantalla del cliente.
+    """
+    logging.getLogger("voz").warning("OpenAI falló al %s: %s: %s", accion, type(e).__name__, str(e)[:300])
+    if isinstance(e, openai.RateLimitError):
+        if "insufficient_quota" in str(e):
+            return HTTPException(503, "El servicio de voz no está disponible: la cuenta de OpenAI no tiene saldo. "
+                                      "Avisa al administrador de CaseritoAI. Mientras tanto, registra a mano.")
+        return HTTPException(429, "Hay muchas solicitudes de voz en este momento. Intenta de nuevo en unos segundos.")
+    if isinstance(e, openai.AuthenticationError):
+        return HTTPException(503, "El servicio de voz no está disponible: la clave de OpenAI no es válida. "
+                                  "Avisa al administrador de CaseritoAI.")
+    if isinstance(e, (openai.APITimeoutError, openai.APIConnectionError)):
+        return HTTPException(504, "El servicio de voz tardó demasiado. Revisa tu conexión e intenta de nuevo.")
+    return HTTPException(500, f"No se pudo {accion}. Intenta de nuevo o registra a mano.")
 
 
 async def transcribir_audio(client: AsyncOpenAI, audio_base64: str) -> str:
