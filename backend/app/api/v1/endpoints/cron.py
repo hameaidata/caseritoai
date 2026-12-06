@@ -21,6 +21,8 @@ from fastapi import APIRouter, Header, HTTPException, status
 
 from app.core.config import settings
 from app.services.scheduler_service import revisar_suscripciones
+from app.db.base import AsyncSessionLocal
+from app.services.cuenta_service import purgar_negocios_vencidos
 
 router = APIRouter(prefix="/cron", tags=["cron"])
 
@@ -44,4 +46,8 @@ async def endpoint_revisar_suscripciones(x_cron_secret: str | None = Header(defa
     """
     _verificar_secreto(x_cron_secret)
     await revisar_suscripciones()
-    return {"status": "ok"}
+    # [v2] Google Play: borrado definitivo de los negocios cuyo plazo de 30
+    # días de gracia ya venció (ver app/services/cuenta_service.py).
+    async with AsyncSessionLocal() as db:
+        purgados = await purgar_negocios_vencidos(db)
+    return {"status": "ok", "negocios_eliminados": purgados}

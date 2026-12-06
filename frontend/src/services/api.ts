@@ -71,6 +71,15 @@ api.interceptors.response.use(
 );
 
 // -- Auth --------------------------------------------------------------------
+// [v2] Eliminación de cuenta (política de Google Play) — ver backend cuenta.py
+export const cuentaApi = {
+  eliminar: (password: string, confirmacion: string) =>
+    api.post('/cuenta/eliminar', { password, confirmacion }),
+};
+
+// [v2] Páginas públicas exigidas por Google Play (las sirve la misma API)
+export const URL_WEB_PUBLICA = BASE_URL;
+
 export const authApi = {
   register: (data: { negocio: { nombre: string; celular: string }; usuario: { nombre: string; email: string; password: string } }) =>
     api.post('/auth/register', data),

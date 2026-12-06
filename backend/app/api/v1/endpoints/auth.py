@@ -20,7 +20,7 @@ from app.schemas.auth import (
 )
 from app.api.v1.deps import get_current_usuario
 from app.services.email_service import enviar_codigo_recuperacion
-from app.services import sesion_cache
+from app.services import sesion_cache, cuenta_service
 
 router = APIRouter(prefix="/auth", tags=["Auth"])
 
@@ -85,7 +85,10 @@ async def _get_max_dispositivos(db: AsyncSession, negocio_id, config: Configurac
     conf_negocio = result.scalar_one_or_none()
     if conf_negocio and conf_negocio.max_dispositivos is not None:
         return conf_negocio.max_dispositivos
-    return config.max_dispositivos_por_negocio
+    # [v2] `or 3`: si la fila de configuracion_sistema aún no existe, _get_config
+    # devuelve un objeto sin guardar y el default de la columna (3) no se aplica
+    # (SQLAlchemy lo pone recién al INSERT) → None → TypeError en el registro.
+    return config.max_dispositivos_por_negocio or 3
 
 
 async def _registrar_sesion(
@@ -211,6 +214,15 @@ async def login(data: LoginRequest, request: Request, db: AsyncSession = Depends
     usuario = result.scalar_one_or_none()
 
     if not usuario or not verify_password(data.password, usuario.hashed_password):
+        # [v2] Si es el dueño de un negocio en periodo de eliminación, decírselo
+        # (en vez de un "credenciales incorrectas" que lo confundiría).
+        inactivo = (await db.execute(select(Usuario).where(Usuario.email == data.email))).scalar_one_or_none()
+        if inactivo and not inactivo.activo and verify_password(data.password, inactivo.hashed_password):
+            pendiente = await cuenta_service.negocio_en_eliminacion(db, inactivo.negocio_id)
+            if pendiente:
+                raise HTTPException(status_code=403, detail=(
+                    f"Este negocio se eliminará el {pendiente.eliminacion_programada_para.date().isoformat()}. "
+                    "Para recuperarlo usa 'Recuperar mi cuenta'."))
         raise HTTPException(status_code=401, detail="Credenciales incorrectas")
 
     result2 = await db.execute(select(Negocio).where(Negocio.id == usuario.negocio_id))

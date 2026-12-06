@@ -6,7 +6,7 @@ import React, { useState, useRef, memo, useEffect } from 'react';
 import { View, TouchableOpacity, Text, StyleSheet, Animated } from 'react-native';
 import { Audio } from 'expo-av';
 import { Ionicons } from '@expo/vector-icons';
-import * as FileSystem from 'expo-file-system';
+import * as FileSystem from 'expo-file-system/legacy'; // [v2] SDK 54: la API clásica pasó a /legacy
 import { Colors, Typography, Spacing, Radius, moderateScale } from '../../theme';
 import { solicitarPermisoMicrofono } from '../../services/permisos';
 import { errorLogger } from '../../services/errorLogger';

@@ -19,6 +19,7 @@ from datetime import date, datetime, timedelta
 from sqlalchemy import select
 
 from app.db.base import AsyncSessionLocal
+from app.models.negocio import Negocio
 from app.models.suscripcion import Suscripcion, EstadoSuscripcion
 from app.models.usuario import Usuario
 from app.services.email_service import enviar_recordatorio_vencimiento, enviar_aviso_plan_vencido
@@ -54,6 +55,8 @@ async def revisar_suscripciones() -> None:
         result = await db.execute(
             select(Suscripcion).where(
                 Suscripcion.estado == EstadoSuscripcion.ACTIVA,
+                # [v2] no recordar ni cobrar a negocios en proceso de eliminación
+                Suscripcion.negocio_id.in_(select(Negocio.id).where(Negocio.activo == True)),
                 Suscripcion.fecha_vencimiento == hoy + timedelta(days=2),
                 Suscripcion.recordatorio_2d_enviado == False,
             )
@@ -75,6 +78,8 @@ async def revisar_suscripciones() -> None:
         result = await db.execute(
             select(Suscripcion).where(
                 Suscripcion.estado == EstadoSuscripcion.ACTIVA,
+                # [v2] no recordar ni cobrar a negocios en proceso de eliminación
+                Suscripcion.negocio_id.in_(select(Negocio.id).where(Negocio.activo == True)),
                 Suscripcion.fecha_vencimiento == hoy + timedelta(days=1),
                 Suscripcion.recordatorio_1d_enviado == False,
             )
@@ -96,6 +101,8 @@ async def revisar_suscripciones() -> None:
         result = await db.execute(
             select(Suscripcion).where(
                 Suscripcion.estado == EstadoSuscripcion.ACTIVA,
+                # [v2] no recordar ni cobrar a negocios en proceso de eliminación
+                Suscripcion.negocio_id.in_(select(Negocio.id).where(Negocio.activo == True)),
                 Suscripcion.fecha_vencimiento < hoy,
             )
         )

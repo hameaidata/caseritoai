@@ -103,6 +103,22 @@ Guía completa en **`infra/INTEGRACIONES.md`**.
 
 **Lo que sí sería contenido estático cacheable** (pendiente, ver §6): el logo y los QR de Yape y Plin hoy viajan en base64 dentro de un JSON privado. Moverlos a S3, con URLs que incluyan un hash, permitiría servirlos desde CloudFront con caché de largo plazo.
 
+## 1.4 Eliminación de cuenta (política de Google Play) — v2.1
+
+| # | Archivo | Cambio | Por qué |
+|---|---|---|---|
+| E1 | `alembic/versions/0009_eliminacion_cuenta.py`, `models/negocio.py` | Columna `negocios.eliminacion_programada_para` (nullable + índice). | Guarda la fecha del borrado definitivo. |
+| E2 | `services/cuenta_service.py` | **Dueño:** desactiva el negocio y a todos sus usuarios, revoca sesiones y programa el borrado a 30 días. **Empleado:** se anonimiza y desactiva. **Superadmin:** no se puede eliminar. `purgar_negocios_vencidos` borra las 24 tablas de hijo a padre, en una transacción por negocio. | Play exige poder borrar la cuenta desde la app y desde la web. Los 30 días evitan pérdidas por error. |
+| E3 | `endpoints/cuenta.py` | `POST /cuenta/eliminar` (con sesión), `POST /cuenta/eliminar-web` y `POST /cuenta/cancelar-eliminacion` (públicos, con email y contraseña). | App y web usan la misma lógica. |
+| E4 | `app/web_publica.py` | `GET /privacidad` y `GET /eliminar-cuenta`: páginas HTML públicas con caché de 1 h en CloudFront. | Son las dos URLs que pide el formulario de Play Console. |
+| E5 | `endpoints/cron.py` | El cron diario, después de revisar suscripciones, purga los negocios vencidos. | El borrado definitivo no depende de nadie. |
+| E6 | `scheduler_service.py` | Las suscripciones de negocios inactivos ya no generan avisos ni cobros. | Un negocio en eliminación no debe recibir correos. |
+| E7 | `auth.py` | El login de un negocio en eliminación responde 403 con la fecha y cómo recuperarlo. | Mensaje claro en vez de "credenciales inválidas". |
+| B1 | `auth.py` `_get_max_dispositivos` | `... or 3` | **Bug previo:** si la configuración tenía `NULL`, el login daba 500 (TypeError). |
+| B2 | `core/security.py` | Cada token lleva un `jti` aleatorio. | **Bug previo:** dos logins en el mismo segundo generaban el mismo token, lo que causaba UniqueViolation y un 500. |
+
+**Verificación:** `test_cuenta_v2.py` corre contra un Postgres real (se salta sin `TEST_DATABASE_URL`). Cubre el flujo completo del dueño (programar, token viejo → 401, login → 403, cancelar, purgar a cero sin tocar otro negocio), el del empleado y el bloqueo del superadmin. Resultado de la suite: 48 pasan, 4 se saltan sin base de datos; con base de datos pasan 4 de 4, estable en 3 corridas.
+
 ## 2. Pipeline backend (`.github/workflows/deploy-caseritoai.yml`)
 
 | # | Cambio | Por qué |
@@ -134,6 +150,31 @@ Guía completa en **`infra/INTEGRACIONES.md`**.
 
 **Verificación:** `tsc --noEmit` pasa sin errores.
 
+## 3.1 Cumplimiento de Google Play y migración a Expo SDK 54 — app v2.1.0
+
+Objetivo: que la app no vuelva a quedar observada por Play. Cada cambio responde a una política concreta.
+
+| # | Archivo | Cambio | Política / motivo |
+|---|---|---|---|
+| P1 | `package.json` | **Expo SDK 51 → 54** (RN 0.81.5, React 19.1, expo-router 6, React Navigation 7, TypeScript 5.9). | **Target API 36** obligatorio para subir actualizaciones desde el 31-ago-2026. SDK 54 compila con `compileSdk/targetSdk 36` y NDK r27, que alinea las librerías a **16 KB** (exigido desde el 1-feb-2027). |
+| P2 | `app.json` | Plugin `expo-build-properties` fija `compileSdkVersion/targetSdkVersion 36` y `buildTools 36.0.0`. | El target queda explícito en el repo y no depende del valor por defecto del SDK. |
+| P3 | `app.json`, manifest | Se quita `READ_MEDIA_IMAGES` y se bloquean `READ_EXTERNAL_STORAGE`, `SYSTEM_ALERT_WINDOW` y `CAMERA`. El logo y los QR se eligen con el **selector de fotos del sistema** (no pide permiso). | **Política de fotos y videos:** apps sin uso central de la galería no pueden pedir `READ_MEDIA_IMAGES`. |
+| P4 | `app.json` | `expo-image-picker` con `photosPermission:false, cameraPermission:false`. Ya **no** se usa `microphonePermission:false`. | Ese flag habría bloqueado `RECORD_AUDIO` en toda la app y roto la voz. |
+| P5 | `app/eliminar-cuenta.tsx`, `acerca.tsx`, `LoginScreen.tsx` | Pantalla "Eliminar mi cuenta" (contraseña + escribir ELIMINAR), enlace a la política web y "Recuperar mi cuenta". | **Política de eliminación de cuentas**: debe poder hacerse dentro de la app. |
+| P6 | `plugins/withCaseritoaiAndroid.js` + `plugins/android-src/*.kt` | **Config plugin**: vuelve a aplicar en cada `expo prebuild` el módulo nativo `RecreateActivity`, el `versionCode/versionName` por `-P` y la firma de release por variables de entorno. | Antes eran ediciones a mano en `android/` que se perdían al regenerar. Ahora la próxima migración de SDK es `npx expo prebuild -p android --clean`. |
+| P7 | `patches/expo-modules-core+3.0.30.patch` | Se recrea para la versión nueva el parche de null-safety (`requestedPermissions?.contains(...) == true`). El de 1.12.26 se retira. | El bug sigue sin corregirse upstream en 3.0.30 (verificado en el código fuente). |
+| P8 | 5 archivos con `expo-file-system` | El import pasa a `'expo-file-system/legacy'`. | En SDK 54 la API clásica se movió a `/legacy`. |
+| P9 | `app/admin.tsx` | `MediaTypeOptions.Images` → `['images']`. | API obsoleta en image-picker 17. |
+| P10 | `android/` | Se regenera con el template de SDK 54: íconos `.webp`, `splashscreen_logo`, Gradle 8.14.3, AGP 8.11 y `edgeToEdgeEnabled=true`. | El template viejo de SDK 51 no compila con API 36. |
+| P11 | `deploy-frontend-build.yml` | Node 22, `platforms;android-36`, `build-tools;36.0.0` y `ndk;27.1.12297006`. | Las versiones que pide RN 0.81. |
+| P12 | `app.json` | `newArchEnabled: false`. | SDK 54 es el **último** que permite la arquitectura antigua. Se mantiene para no mezclar dos migraciones; la Nueva Arquitectura queda pendiente para SDK 55. |
+
+**Retirado por no usarse (0 imports en el código):** `react-native-reanimated` (y su plugin de babel), `react-native-paper`, `react-native-vector-icons` (ya incluido en `@expo/vector-icons`), `@react-navigation/bottom-tabs`, `@react-navigation/native-stack` y `expo-status-bar`. Menos peso en el `.aab` y menos librerías nativas que auditar.
+
+**Verificación (local):** `tsc --noEmit` da 0 errores; `expo prebuild --clean` aplica el plugin (RecreateActivity registrado, versión y firma presentes, `targetSdk 36`); `expo export --platform android` genera el bundle Hermes de 5,8 MB sin errores. **Falta:** compilar el `.aab` en GitHub Actions y probarlo en un teléfono físico vía Internal testing.
+
+**A tener en cuenta:** con edge-to-edge, el contenido llega debajo de la barra de estado. Todas las pantallas usan `SafeAreaView` de `react-native-safe-area-context`, que lo maneja, pero conviene revisarlo visualmente. `expo-av` está *deprecated* en SDK 54 (funciona, pero se elimina en SDK 55): migrar la grabación de voz a `expo-audio` antes del próximo SDK.
+
 ## 4. Cron de suscripciones (`cron-suscripciones.yml`)
 
 | # | Cambio | Por qué |
@@ -144,7 +185,9 @@ Guía completa en **`infra/INTEGRACIONES.md`**.
 
 ## 5. Documentación
 
-- `infra/aws/arquitectura.md` e `infra/prod/DEPLOY.md` quedan marcados como **OBSOLETOS** (ECS/RDS/Hetzner nunca fueron la producción actual).
+- **[v2.1] Retirados** (movidos a `_to_delete/`, ignorado por git): `infra/prod/` (plan Hetzner), `infra/aws/arquitectura.md` y `ecs-task-definition.json` (plan ECS/RDS), `frontend/%ProgramData%/` (basura de Windows) y el parche de `expo-modules-core` 1.12.26.
+- **[v2.1] Seguridad:** `infra/docker/docker-compose.yml` ya no contiene el `NGROK_AUTHTOKEN`; lo lee del entorno. **Hay que rotar el token viejo**, porque quedó en el historial público.
+- `PLAY_CONSOLE.md`: guía paso a paso del formulario de Play (seguridad de datos, URLs, contactos, testers).
 - `README_DEPLOY.md` §14.2: se agrega el paso **[v2]** para configurar `SECRET_KEY` en `caseritoai-ws`.
 - `DIAGNOSTICO_DEPLOY.md`: se elimina la sugerencia de forzar deploys con `echo >> backend/main.py`.
 
@@ -152,13 +195,13 @@ Guía completa en **`infra/INTEGRACIONES.md`**.
 
 ## 6. Pendientes (no incluidos en v2.0.0, en orden de prioridad)
 
-1. 🔴 **Migrar a Expo SDK 53+ / RN 0.79+ (requisito de 16 KB de Google Play).** Es el único bloqueo real para publicar. Requiere regenerar `android/`, revisar `patches/expo-modules-core+1.12.26.patch` y el módulo nativo `RecreateActivityModule.kt`, y probar en un dispositivo físico. Debe ir en una rama propia (`v2-sdk`), con pruebas en Internal testing.
+1. ✅ ~~Migrar a Expo SDK 54~~: hecho en 3.1. Queda **probar el `.aab` en un teléfono físico** (Internal testing) antes de promoverlo. Para SDK 55: Nueva Arquitectura y `expo-av` → `expo-audio`.
 2. 🟠 **OIDC en lugar de access keys** (`aws-actions/configure-aws-credentials` con `role-to-assume`). Requiere crear un proveedor OIDC y un rol en IAM. Después se borran las keys `AWS_ACCESS_KEY_ID`/`SECRET`.
 3. 🟠 **Cron en AWS EventBridge Scheduler** apuntando a `/api/v1/cron/revisar-suscripciones` (gratis y no depende de la actividad del repo).
 4. 🟡 Branch o backup de Neon antes de cada migración.
 5. 🟡 Proteger la Function URL detrás de CloudFront (OAC + `AuthType AWS_IAM`) y restringir CORS.
 6. 🟡 DNS en Hostinger: borrar `A api → 18.204.164.70` y `A backend → 54.174.82.130` (restos sin uso, riesgo de *subdomain takeover*).
-7. 🟡 Limpieza: `git rm` de `frontend/%ProgramData%/…`, archivar `infra/prod/`, `infra/docker/` y `ecs-task-definition.json`, mover los `.md` sueltos a `docs/` y revisar `SYSTEM_ALERT_WINDOW` en el manifest principal.
+7. ✅ ~~Limpieza~~: hecha en 3.1 y §5 (`SYSTEM_ALERT_WINDOW` está bloqueado). Opcional: mover los `.md` sueltos a `docs/`.
 8. 🟡 OTA con EAS Update (o documentar que no se usará).
 9. Play Console: verificación de desarrollador (vencía el 30-sep-2026) y prueba cerrada con 12 testers durante 14 días.
 10. 🟡 Siguientes usos de Redis: estado de la suscripción por negocio (hoy se consulta en cada request), límite diario de operaciones y *rate limiting* de la voz.

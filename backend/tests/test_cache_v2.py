@@ -84,3 +84,19 @@ def test_gzip_atraviesa_mangum_como_en_lambda():
     original = len(json.dumps(cuerpo).encode())
     comprimido = len(base64.b64decode(res["body"]))
     print(f"\n  JSON de 300 clientes: {original} B → {comprimido} B gzip ({100 - comprimido * 100 // original}% menos)")
+
+
+# ── [v2] Páginas públicas de Google Play ─────────────────────────────────────
+
+def test_paginas_publicas_de_play_responden_y_son_cacheables():
+    c = _cliente()
+    for ruta, texto in (("/privacidad", "Política de privacidad"), ("/eliminar-cuenta", "Eliminar tu cuenta")):
+        r = c.get(ruta)
+        assert r.status_code == 200 and "text/html" in r.headers["content-type"]
+        assert texto in r.text
+        assert r.headers["cache-control"].startswith("public")
+    pol = c.get("/privacidad").text
+    for obligatorio in ("OpenAI", "Culqi", "30 días", "/eliminar-cuenta", "No guardamos las grabaciones"):
+        assert obligatorio in pol, obligatorio
+    elim = c.get("/eliminar-cuenta").text
+    assert "/api/v1/cuenta/eliminar-web" in elim and "/api/v1/cuenta/cancelar-eliminacion" in elim

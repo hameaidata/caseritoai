@@ -76,23 +76,16 @@ export const solicitarPermisoMicrofono = async (): Promise<boolean> => {
   });
 };
 
-export const solicitarPermisoGaleria = async (): Promise<boolean> => {
-  const actual = await ImagePicker.getMediaLibraryPermissionsAsync();
-  if (actual.granted) return true;
-
-  // Android, tras la primera negativa, ya no vuelve a mostrar el diálogo del
-  // sistema al pedirlo de nuevo — hay que mandar al usuario a Configuración.
-  if (!actual.canAskAgain) {
-    mostrarDialogoNegado('galería de fotos');
-    return false;
-  }
-
-  const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
-  if (status === 'granted') return true;
-
-  mostrarDialogoNegado('galería de fotos');
-  return false;
-};
+/**
+ * [v2] Política de Google Play "Photo and Video Permissions": una app cuyo
+ * uso de fotos es ocasional (aquí: subir el logo y los QR de Yape/Plin) NO
+ * puede pedir READ_MEDIA_IMAGES; debe usar el selector de fotos del sistema.
+ * ImagePicker.launchImageLibraryAsync ya abre ese selector en Android 13+ y
+ * un selector equivalente en versiones anteriores, SIN permiso de galería:
+ * la app solo recibe la imagen que el usuario elige. Por eso ya no se pide
+ * nada aquí (la función se conserva para no tocar a quienes la llaman).
+ */
+export const solicitarPermisoGaleria = async (): Promise<boolean> => true;
 
 export const solicitarPermisoContactos = async (): Promise<boolean> => {
   const { status: actual } = await Contacts.getPermissionsAsync();

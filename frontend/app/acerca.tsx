@@ -1,4 +1,6 @@
 import React, { memo } from 'react';
+import Constants from 'expo-constants';
+import { URL_WEB_PUBLICA } from '../src/services/api';
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity, Linking, Alert, Image,
 } from 'react-native';
@@ -8,40 +10,14 @@ import { Ionicons } from '@expo/vector-icons';
 import { Colors, Typography, Spacing, Radius, moderateScale, Shadow } from '../src/theme';
 import { useAuthStore } from '../src/store/authStore';
 
-const VERSION = '1.0.0';
+// [v2] La versión sale de app.json (antes estaba fija en '1.0.0' y quedaba desactualizada)
+const VERSION = Constants.expoConfig?.version ?? '';
 const SOPORTE_WS = '51975682160';
 const EMAIL_SOPORTE = 'info@hameraidata.com';
 const SITIO_WEB = 'https://hameraidata.com/';
 const LINKEDIN = 'https://www.linkedin.com/company/hamer-ai-data';
 
-const POLITICA_PRIVACIDAD = `POLÍTICA DE PRIVACIDAD — CaseritoAI
-Desarrollado por hamer ai & data
-Última actualización: junio 2025
-
-1. DATOS QUE RECOPILAMOS
-• Datos de registro: nombre, correo electrónico y nombre del negocio.
-• Datos operativos: clientes, proveedores y movimientos que tú ingresas.
-• Datos de voz: grabaciones de audio procesadas en tiempo real para interpretar montos y descripciones. No almacenamos grabaciones de audio.
-
-2. CÓMO USAMOS TUS DATOS
-• Para operar la app y sincronizar tus registros en la nube.
-• Para enviarte notificaciones de recordatorio de deuda (solo si activas este permiso).
-• Para mejorar la precisión del reconocimiento de voz.
-Nunca vendemos ni compartimos tus datos con terceros con fines publicitarios.
-
-3. PERMISOS QUE SOLICITAMOS
-• Micrófono: para registrar fiados y pagos por voz. Opcional.
-• Contactos: para importar nombre y número al crear clientes. Solo cuando tú lo solicitas. No leemos ni almacenamos tu lista de contactos.
-• Notificaciones: para recordatorios de deuda. Opcional.
-
-4. ALMACENAMIENTO Y SEGURIDAD
-Todos los datos se almacenan en servidores seguros. La app no guarda información sensible en el dispositivo. Los tokens de sesión se protegen con Android Keystore.
-
-5. TUS DERECHOS
-Puedes solicitar la eliminación total de tus datos escribiendo a ${EMAIL_SOPORTE}.
-
-6. CONTACTO
-hamer ai & data — ${EMAIL_SOPORTE} — +${SOPORTE_WS}`;
+// [v2] La política de privacidad vive en la web (/privacidad), única fuente de verdad.
 
 const TERMINOS = `TÉRMINOS Y CONDICIONES — CaseritoAI
 Desarrollado por hamer ai & data
@@ -180,6 +156,17 @@ export default function AcercaScreen() {
           </>
         )}
 
+        {/* [v2] Tu cuenta — eliminación exigida por Google Play */}
+        <Text style={styles.grupoTitulo}>Tu cuenta</Text>
+        <View style={styles.grupo}>
+          <Seccion
+            titulo="Eliminar mi cuenta"
+            icono="trash-outline"
+            color={Colors.danger}
+            onPress={() => router.push('/eliminar-cuenta')}
+          />
+        </View>
+
         {/* Legal */}
         <Text style={styles.grupoTitulo}>Legal</Text>
         <View style={styles.grupo}>
@@ -187,7 +174,9 @@ export default function AcercaScreen() {
             titulo="Política de privacidad"
             icono="shield-checkmark-outline"
             color={Colors.primary}
-            onPress={() => abrirPolitica('Política de privacidad', POLITICA_PRIVACIDAD)}
+            // [v2] Abre la política completa publicada en la web (la misma URL
+            // que se declara en Google Play), así nunca quedan dos versiones distintas.
+            onPress={() => Linking.openURL(`${URL_WEB_PUBLICA}/privacidad`)}
           />
           <Seccion
             titulo="Términos y condiciones"

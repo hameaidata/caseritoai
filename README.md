@@ -82,7 +82,7 @@ CaseritoAI corre en producción sobre AWS con un modelo **pago por uso** (nada c
 
 **Job de fondo:** `scheduler_service.py` puede correr como tarea interna del proceso (`ENABLE_INTERNAL_SCHEDULER=true`, solo tiene sentido en un servidor siempre encendido) o, como corre hoy en producción sobre Lambda, ser disparado externamente por el cron de GitHub Actions (`cron-suscripciones.yml`) contra `POST /api/v1/cron/revisar-suscripciones` — necesario porque una función Lambda no puede "quedarse corriendo" esperando la medianoche.
 
-> **Nota sobre rutas de infraestructura alternativas presentes en el repo, no usadas en producción:** `infra/aws/arquitectura.md` describe un plan anterior sobre ECS Fargate + RDS + ElastiCache, e `infra/prod/` (Caddy + Docker Compose + Hetzner) describe un plan alternativo de VPS de bajo costo. Ninguno de los dos es el que está desplegado hoy — la arquitectura real y vigente es la de Lambda descrita arriba y en `README_DEPLOY.md`. Se dejan en el repo como referencia histórica/alternativa, no como documentación activa.
+> **[v2] Limpieza:** los planes alternativos que nunca llegaron a producción (`infra/aws/arquitectura.md` + `ecs-task-definition.json` con ECS/RDS, e `infra/prod/` con Caddy/Hetzner) se retiraron del repo. La única arquitectura vigente es la de Lambda descrita arriba y en `README_DEPLOY.md`.
 
 ---
 
@@ -297,7 +297,7 @@ El costo de la infraestructura (Lambda, Neon, Upstash, DynamoDB, CloudFront) est
 - Los códigos de recuperación se almacenan hasheados (SHA-256), nunca en claro.
 - Secretos de infraestructura (`.env`, `infra/aws/caseritoai-lambda-env.json`, `infra/aws/caseritoai-ws-*-policy.json`, keystores `.jks`) están en `.gitignore` — nunca se commitean; solo sus `.example` con placeholders se versionan.
 
-> **Punto a corregir (no bloqueante, detectado durante esta revisión):** `infra/docker/docker-compose.yml` tiene un `NGROK_AUTHTOKEN` real escrito en texto plano en el repo (para el túnel de desarrollo). Como es un token de una cuenta personal de ngrok y no de la infraestructura de producción, el impacto es acotado, pero igual conviene rotarlo (ngrok dashboard → Auth → regenerar) y moverlo a una variable de entorno local no versionada.
+> **[v2] Corregido:** `infra/docker/docker-compose.yml` ya no lleva el `NGROK_AUTHTOKEN` escrito; lo lee de tu entorno (`export NGROK_AUTHTOKEN=...` antes de `docker compose up`). Como el token anterior quedó en el historial de git de un repo público, hay que **rotarlo** en el dashboard de ngrok (Auth → regenerar).
 
 ---
 
