@@ -34,7 +34,9 @@ class RecreateActivityModule(reactContext: ReactApplicationContext) :
 
   @ReactMethod
   fun recreate() {
-    val activity = currentActivity
+    // [v2.1] RN 0.80+: getCurrentActivity() del modulo quedo deprecated y Kotlin ya no lo expone
+    // como propiedad `currentActivity`; se lee desde el contexto de la app (API recomendada).
+    val activity = reactApplicationContext.currentActivity
     if (activity == null) {
       Log.w("RecreateActivity", "recreate() llamado sin Activity actual - se ignora")
       return
