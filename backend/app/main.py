@@ -9,6 +9,7 @@ from sqlalchemy import select, text
 from app.core.config import settings
 from app.db.base import engine, Base, AsyncSessionLocal
 from app.api.v1.router import api_router
+from app import web_publica
 import app.models  # noqa: F401 — necesario para que create_all registre todas las tablas
 from app.models.configuracion import ConfiguracionSistema
 from app.services.scheduler_service import iniciar_scheduler_suscripciones
@@ -142,6 +143,8 @@ async def _cache_control_por_defecto(request, call_next):
 
 
 app.include_router(api_router)
+# [v2] Páginas públicas que exige Google Play (/privacidad, /eliminar-cuenta)
+app.include_router(web_publica.router)
 
 
 @app.get("/health")

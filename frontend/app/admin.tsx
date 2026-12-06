@@ -179,7 +179,7 @@ function TabCobroQR() {
     const concedido = await solicitarPermisoGaleria();
     if (!concedido) return;
     const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ImagePicker.MediaTypeOptions.Images,
+      mediaTypes: ['images'], // [v2] SDK 54: MediaTypeOptions quedó obsoleto
       allowsEditing: false,
       quality: 0.9,
       base64: true,
@@ -327,7 +327,7 @@ function TabPersonalizacion() {
     const concedido = await solicitarPermisoGaleria();
     if (!concedido) return;
     const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ImagePicker.MediaTypeOptions.Images,
+      mediaTypes: ['images'], // [v2] SDK 54: MediaTypeOptions quedó obsoleto
       allowsEditing: true,
       aspect: [1, 1],
       quality: 0.5,        // comprimir al 50% para que no sea muy grande en la DB

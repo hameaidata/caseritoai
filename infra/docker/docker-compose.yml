@@ -24,7 +24,7 @@ services:
     image: ngrok/ngrok:latest
     restart: unless-stopped
     environment:
-      - NGROK_AUTHTOKEN=3EZPSbwzYRzilRvD2NGvHu0Hi8z_2PfKYaVRgsx4DgytPJiAS
+      - NGROK_AUTHTOKEN=${NGROK_AUTHTOKEN:?Define NGROK_AUTHTOKEN en tu entorno (no lo escribas aqui, el repo es publico)}
     command: http api:8000 --url=curing-blurry-unroasted.ngrok-free.dev
     depends_on:
       - api

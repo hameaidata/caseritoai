@@ -3,6 +3,8 @@ import {
   View, Text, StyleSheet, ScrollView, KeyboardAvoidingView,
   Platform, TouchableOpacity, Image,
 } from 'react-native';
+import { Linking } from 'react-native';
+import { URL_WEB_PUBLICA } from '../../services/api';
 import { useForm, Controller } from 'react-hook-form';
 import { z } from 'zod';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -119,6 +121,14 @@ export default function LoginScreen() {
             onPress={() => router.push('/recuperar-password')}
           >
             <Text style={styles.forgotText}>¿Olvidaste tu contraseña?</Text>
+          </TouchableOpacity>
+
+          {/* [v2] Dueño con eliminación pendiente (30 días): recupera su cuenta en la web */}
+          <TouchableOpacity
+            style={styles.forgotBtn}
+            onPress={() => Linking.openURL(`${URL_WEB_PUBLICA}/eliminar-cuenta`)}
+          >
+            <Text style={styles.forgotText}>Recuperar mi cuenta</Text>
           </TouchableOpacity>
 
           {/* Pie */}

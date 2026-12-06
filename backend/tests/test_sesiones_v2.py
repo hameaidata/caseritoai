@@ -147,3 +147,13 @@ def test_sin_redis_funciona_solo_con_postgres(sin_redis):
     uid = uuid4()
     assert run(deps._sesion_vigente(DBFalsa(_fila(uid)), "h1", str(uid))) is True
     assert run(deps._sesion_vigente(DBFalsa(None), "h1", str(uid))) is False
+
+
+def test_dos_tokens_del_mismo_usuario_en_el_mismo_segundo_son_distintos():
+    # [v2] Regresión: sin jti, un doble login en el mismo segundo daba el
+    # mismo token → misma fila en sesiones_usuario → error 500.
+    from app.core.security import create_access_token, decode_token
+    datos = {"sub": "u1", "negocio_id": "n1"}
+    t1, t2 = create_access_token(datos), create_access_token(datos)
+    assert t1 != t2
+    assert decode_token(t1)["sub"] == "u1" and decode_token(t1)["jti"] != decode_token(t2)["jti"]

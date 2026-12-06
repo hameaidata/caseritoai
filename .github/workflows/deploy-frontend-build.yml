@@ -33,7 +33,8 @@ on:
       - "frontend/src/**"          # [v2]
       - "frontend/assets/**"       # [v2]
       - "frontend/babel.config.js" # [v2]
-      - "frontend/patches/**"      # [v2]
+      - "frontend/patches/**"
+      - "frontend/plugins/**"      # [v2]
       - "frontend/app.json"
       - "frontend/package.json"
       - "frontend/package-lock.json"
@@ -58,7 +59,7 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22  # [v2] SDK 54 exige Node >= 20.19.4
           cache: npm
           cache-dependency-path: frontend/package-lock.json
 
@@ -80,7 +81,7 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22  # [v2] SDK 54 exige Node >= 20.19.4
           cache: npm
           cache-dependency-path: frontend/package-lock.json
 
@@ -92,11 +93,21 @@ jobs:
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
+        # [v2] Fix: por defecto esta acción instala "tools platform-tools",
+        # pero Google dejó de publicar el paquete "tools" y sdkmanager falla
+        # con "Failed to find package 'tools'". Lo que antes traía "tools"
+        # ya viene en cmdline-tools, que la acción instala siempre. Las
+        # plataformas, build-tools y el NDK se instalan en el paso siguiente.
+        # log-accepted-android-sdk-licenses: false evita volcar cientos de
+        # líneas de licencias en el log.
+        with:
+          packages: "platform-tools"
+          log-accepted-android-sdk-licenses: false
 
       - name: Instalar platform/build-tools/NDK (compileSdk 35)
         run: |
           yes | sdkmanager --licenses > /dev/null || true
-          sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;26.1.10909125" "cmake;3.22.1"
+          sdkmanager "platforms;android-36" "build-tools;36.0.0" "ndk;27.1.12297006" "cmake;3.22.1"  # [v2] SDK 54 → API 36 (requisito Play desde 31-ago-2026)
 
       - name: Instalar dependencias (corre patch-package via postinstall)
         working-directory: frontend

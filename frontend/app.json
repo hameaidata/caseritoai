@@ -3,7 +3,7 @@
     "name": "CaseritoAI",
     "slug": "caseritoai",
     "owner": "hamerai",
-    "version": "2.0.0",
+    "version": "2.1.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
@@ -27,8 +27,7 @@
         "android.permission.VIBRATE",
         "android.permission.POST_NOTIFICATIONS",
         "android.permission.INTERNET",
-        "android.permission.ACCESS_NETWORK_STATE",
-        "android.permission.READ_MEDIA_IMAGES"
+        "android.permission.ACCESS_NETWORK_STATE"
       ],
       "blockedPermissions": [
         "android.permission.WRITE_EXTERNAL_STORAGE",
@@ -37,10 +36,23 @@
         "android.permission.CAMERA",
         "android.permission.WRITE_CONTACTS",
         "android.permission.ACCESS_FINE_LOCATION",
-        "android.permission.ACCESS_COARSE_LOCATION"
+        "android.permission.ACCESS_COARSE_LOCATION",
+        "android.permission.READ_MEDIA_IMAGES",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.SYSTEM_ALERT_WINDOW"
       ]
     },
     "plugins": [
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "compileSdkVersion": 36,
+            "targetSdkVersion": 36,
+            "buildToolsVersion": "36.0.0"
+          }
+        }
+      ],
       "expo-router",
       [
         "expo-av",
@@ -57,7 +69,8 @@
       [
         "expo-image-picker",
         {
-          "photosPermission": "CaseritoAI necesita acceder a tus fotos para que puedas subir el logo de tu negocio y los códigos QR de Yape/Plin."
+          "photosPermission": false,
+          "cameraPermission": false
         }
       ],
       [
@@ -68,7 +81,8 @@
           "sounds": []
         }
       ],
-      "expo-font"
+      "expo-font",
+      "./plugins/withCaseritoaiAndroid"
     ],
     "scheme": "caseritoai",
     "extra": {
@@ -78,6 +92,7 @@
       "eas": {
         "projectId": "67ff5dbf-d9fb-4ea8-a03c-0cfc24e910a8"
       }
-    }
+    },
+    "newArchEnabled": false
   }
 }

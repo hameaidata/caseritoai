@@ -18,7 +18,7 @@ import { useRouter } from 'expo-router';
 import { useFocusEffect } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import { Audio } from 'expo-av';
-import { readAsStringAsync, EncodingType } from 'expo-file-system';
+import { readAsStringAsync, EncodingType } from 'expo-file-system/legacy'; // [v2] SDK 54: la API clásica pasó a /legacy
 import Toast from 'react-native-toast-message';
 
 import { inventarioApi, ventasApi } from '../../services/api';

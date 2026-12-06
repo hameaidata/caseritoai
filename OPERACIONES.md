@@ -248,8 +248,7 @@ alembic downgrade -1
 cualquier segundo dentro de la ventana de retención de tu plan) desde su
 propio dashboard (console.neon.tech → proyecto → Backup/Restore) — no hace
 falta ni existe hoy un script de `pg_dump` propio corriendo en producción
-(`infra/prod/backup.sh` pertenece al plan alternativo de Hetzner, no
-desplegado, ver §2 del README).
+(el antiguo `infra/prod/backup.sh` del plan Hetzner se retiró en la v2).
 
 ---
 

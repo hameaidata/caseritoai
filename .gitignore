@@ -39,3 +39,6 @@ Thumbs.db
 
 # Docker
 infra/docker/postgres_data/
+
+# [v2] Archivos retirados en la limpieza de la v2 — borrar la carpeta a mano
+_to_delete/

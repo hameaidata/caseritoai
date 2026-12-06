@@ -1,4 +1,5 @@
 import hashlib
+import uuid
 from datetime import datetime, timedelta
 from typing import Optional
 from jose import JWTError, jwt
@@ -19,6 +20,11 @@ def get_password_hash(password: str) -> str:
 
 def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -> str:
     to_encode = data.copy()
+    # [v2] jti = identificador único del token. Sin él, dos logins del mismo
+    # usuario en el mismo segundo (doble toque en "Ingresar") producían
+    # EXACTAMENTE el mismo JWT → mismo token_hash → violación de unicidad en
+    # sesiones_usuario → error 500. Los tokens viejos sin jti siguen siendo válidos.
+    to_encode.setdefault("jti", uuid.uuid4().hex)
     expire = datetime.utcnow() + (expires_delta or timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES))
     to_encode.update({"exp": expire})
     return jwt.encode(to_encode, settings.SECRET_KEY, algorithm=ALGORITHM)
