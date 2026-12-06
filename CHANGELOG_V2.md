@@ -1,0 +1,165 @@
+# CaseritoAI — Changelog v2.0.0
+
+**Fecha:** 28-nov-2026 · **Alcance:** endurecimiento del despliegue (backend, pipelines y build de Android), sin cambiar funcionalidad de negocio.
+
+En el código, cada cambio está marcado con un comentario **`[v2]`**. Puedes encontrarlos todos con:
+
+```bash
+git grep -n "\[v2\]"
+```
+
+---
+
+## 0. Antes de hacer `git push` (obligatorio)
+
+> 📘 **La guía completa y actualizada es `infra/README_1_DESPLIEGUE.md`** (Parte A). Esta sección es un resumen.
+
+El pipeline v2 **bloquea el deploy** si la configuración de producción está mal, en vez de desplegar y romper. Por eso, antes del primer push haz esto:
+
+1. **`SECRET_KEY` en `caseritoai-ws`**: es muy probable que esa función no la tenga, porque `README_DEPLOY.md` §14.2 la creaba sin variables. Sigue el bloque **[v2]** de §14.2 para copiarla desde `caseritoai-api`.
+2. **Política IAM unificada**: vuelve a aplicarla al usuario de CI (agrega `caseritoai-ws` y `GetFunctionUrlConfig`, que el smoke test y el rollback necesitan):
+   ```powershell
+   aws iam put-user-policy --user-name caseritoai-ci-deploy --policy-name caseritoai-ci-deploy-policy --policy-document file://infra/aws/caseritoai-ci-policy.json
+   ```
+3. **Cron**: GitHub → Actions → *"Cron diario — revisar vencimientos de suscripción"*. Si aparece *"This scheduled workflow is disabled"*, pulsa **Enable workflow** y luego **Run workflow** para ponerte al día con los vencimientos pendientes.
+4. **Secret `API_URL`** de GitHub = `https://caseritoai.hameraidata.com`.
+5. *(Opcional)* Crea la Variable de Actions `EXPO_PUBLIC_WS_URL`. Si no existe, v2 usa el endpoint de producción conocido.
+
+> Ten en cuenta que el `push` a `main` dispara **los dos** pipelines (backend y build de Android), porque v2 toca `backend/**` y `frontend/app.json`. El build de Android va a generar el `.aab`, pero **la subida a Play fallará** hasta migrar a Expo SDK 53+ (requisito de 16 KB, ver Pendientes). Es lo esperado.
+
+---
+
+## 1. Backend
+
+| # | Archivo | Cambio | Por qué |
+|---|---|---|---|
+| B1 | `backend/app/core/config.py` | `SECRET_KEY` ya no tiene valor aleatorio por defecto. Con `DEBUG=false` la app **no arranca** sin una clave de ≥ 32 caracteres; con `DEBUG=true` se genera una temporal. | En Lambda, la clave aleatoria cambiaba en cada cold start (sesiones invalidadas al azar) y era distinta en `caseritoai-ws` (WebSocket siempre en 401). |
+| B2 | `config.py` | `class Config` (Pydantic v1, deprecado) pasa a `model_config = SettingsConfigDict(..., extra="ignore")`. | Quita el warning de deprecación. Las variables viejas en `.env` o en la Lambda ya no rompen el arranque. |
+| B3 | `config.py`, `requirements.txt` | ~~Eliminar Redis~~ → **Corregido: Redis se reincorpora y ahora sí se usa** para las sesiones (ver sección 1.1). Se revisaron las 64 versiones del historial: hasta v1, Redis solo existía como variable de configuración y nunca tuvo código que lo usara. | — |
+| B4 | `config.py` | `APP_VERSION` sube de `1.0.0` a **`2.0.0`**. | `/health` devuelve la versión, y el smoke test la usa para confirmar que corre el código nuevo. |
+| B5 | `backend/app/main.py` | CORS con `allow_credentials=False`. | La app usa JWT en el header, no cookies. `"*"` + `credentials=True` es una combinación insegura o inválida. |
+| B6 | `backend/tests/test_config_v2.py` (nuevo) | 7 tests de la validación de producción. | Evitan que alguien vuelva a introducir el default aleatorio. **Resultado: 27/27 tests OK** (40/40 con las sesiones). |
+
+## 1.1 Sesiones con Redis (corrección de seguridad + velocidad)
+
+**Problema encontrado en v1:** las sesiones se guardaban en Postgres (`sesiones_usuario`), pero **ningún request las verificaba**. Solo se validaba la firma del JWT, así que:
+
+- **Cerrar sesión** no invalidaba el token: seguía funcionando hasta 7 días.
+- **Cambiar o recuperar la contraseña** "cerraba todos los dispositivos" solo en la tabla.
+- **El admin** "expulsaba dispositivos" o "cerraba sesiones" de un usuario, pero esos celulares seguían operando.
+- **El límite de dispositivos por negocio** no se cumplía en la práctica.
+
+**Solución v2.** Postgres sigue siendo la fuente de verdad y Redis es la capa rápida:
+
+| # | Archivo | Cambio |
+|---|---|---|
+| S1 | `app/services/sesion_cache.py` (nuevo) | `cai:sess:{sha256(token)}` marca una sesión activa (TTL ≤ 15 min, así se reconfirma contra Postgres periódicamente). `cai:rev:{sha256(token)}` es la lápida de una sesión revocada (TTL = vida del token). Timeouts de 0,5 s: si Upstash falla, se cae a Postgres. El cliente async se crea por event loop (requisito de Mangum en Lambda) y **se reutiliza entre invocaciones** (verificado). |
+| S2 | `app/api/v1/deps.py` | `get_current_usuario` ahora **valida la sesión en cada request**. Si Redis dice que está activa, se acepta sin consultar `sesiones_usuario`. Si hay lápida, responde **401 inmediato**. Si Redis no la conoce o no responde, consulta Postgres (activa, sin vencer y del mismo usuario) y vuelve a cachearla. |
+| S3 | `app/api/v1/endpoints/auth.py` | Login y registro cachean la sesión nueva **después del commit**. Las sesiones expulsadas por el **límite de dispositivos** se revocan de verdad. **Logout**, **cambiar contraseña** y **confirmar recuperación** revocan en Redis. |
+| S4 | `app/api/v1/endpoints/admin.py` | **Expulsar dispositivo**, **cambiar la contraseña de un usuario** y **desactivar usuario** revocan en Redis. |
+| S5 | `app/websocket_handler.py` | En `$connect` se rechaza el token si tiene lápida en Redis. **No se abre conexión a Neon**, se mantiene la decisión original. Si no hay Redis, se permite la conexión (el WebSocket solo envía avisos de refresco; los datos los protege la API). |
+| S6 | `app/core/security.py` | `hash_token()` está centralizado (lo usan auth, deps y websocket). |
+| S7 | `config.py` | `REDIS_URL` (vacío = modo solo-Postgres), `REDIS_TIMEOUT_SECONDS=0.5`, `SESSION_CACHE_TTL_SECONDS=900` y `VALIDAR_SESIONES=true` (interruptor de emergencia: con `false` vuelve el comportamiento v1 sin redeploy). |
+| S8 | `tests/test_sesiones_v2.py` (nuevo) | 13 tests con `fakeredis`: camino rápido sin Postgres, lápida, cache miss y recalentado, sesión vencida, token de otro usuario, Redis caído (responde en menos de 3 s) y modo sin Redis. **Total: 40/40 OK.** |
+| S9 | Pipeline | Instala `fakeredis` para los tests. El pre-chequeo **avisa** si falta `REDIS_URL` y **falla** si no usa TLS (`rediss://`). |
+
+**Qué va a notar el usuario al desplegar:**
+
+- Cerrar sesión, cambiar la contraseña o ser expulsado desconecta **de verdad**. La app ya manejaba el 401: borra el token y lleva al login.
+- Si un negocio tiene más dispositivos conectados que su límite (`max_dispositivos_por_negocio`), los más antiguos que ya figuraban como expulsados en la tabla **van a tener que volver a iniciar sesión**. 🔎 Revisa ese valor en el panel de admin antes de desplegar.
+- Los tokens emitidos antes de v2 siguen funcionando, porque todos tienen su fila en `sesiones_usuario` desde el login.
+
+**Variables a configurar:** `REDIS_URL` (Upstash, `rediss://…`) en **las dos** Lambdas. Ver `README_DEPLOY.md` §14.2.
+
+## 1.2 Integraciones de infraestructura
+
+Guía completa en **`infra/INTEGRACIONES.md`**.
+
+| # | Archivo | Cambio |
+|---|---|---|
+| I1 | `infra/scripts/caseritoai_infra.py` (nuevo) | **`verificar`**: valida el formato de todas las variables y prueba la conexión real (con latencia) con Neon, Upstash, OpenAI, Culqi, correo, las dos Lambdas, DynamoDB, API Gateway y el dominio público. Informa las **claves efectivas** de Culqi y OpenAI (la BD tiene prioridad sobre el entorno) y cuántos negocios superan su límite de dispositivos. **`sincronizar`**: lleva `caseritoai-lambda-env.json` a las dos Lambdas (y con `--github` a los secrets de GitHub). Simula por defecto, hace merge, bloquea la rotación accidental de `SECRET_KEY`, no sube placeholders y nunca imprime secretos. |
+| I2 | `infra/scripts/test_caseritoai_infra.py` (nuevo) | Tests con AWS simulado (moto). **7/7 OK.** |
+| I3 | `infra/aws/caseritoai-operador-policy.json` (nuevo) | Permisos IAM mínimos para quien opera la herramienta (usuario `caseritoai-operador`). Son distintos de los de CI, que no puede modificar variables. |
+| I4 | `infra/aws/caseritoai-lambda-env.json.example` | Plantilla completa: agrega las variables de sesiones v2, `WS_MANAGEMENT_ENDPOINT` y correo SMTP. |
+| I5 | `caseritoai_infra.py inventario` (nuevo, solo lectura) | Lista todos los recursos de CaseritoAI en AWS con sus IDs (por nombre y por tag `Project=caseritoai`) y marca como **AJENA** la distribución de CloudFront de la landing. |
+| I6 | **Guías nuevas** | `infra/README_1_DESPLIEGUE.md` (paso a paso), `infra/README_2_VERIFICACION.md` (comprobación por niveles y diagnóstico por síntoma), `infra/README_3_ELIMINACION.md` (borrado solo de CaseritoAI, en orden de dependencias) y `infra/aws/LEEME_ARCHIVOS_AWS.md` (qué es cada JSON de IAM/CloudFront). |
+| I7 | **Comentarios `[APRENDE]`** | Explican qué es y por qué está así cada pieza: workflows, `Dockerfile.lambda`, `lambda_handler.py`, `websocket_handler.py`, `db/base.py`, `config.py`, `deps.py`, `realtime_service.py`, `sesion_cache.py` y `caseritoai_infra.py`. Buscar con `git grep -n "\[APRENDE\]"`. |
+
+⚠️ **Hallazgo:** en `infra/aws/caseritoai-lambda-env.json` (archivo local con los valores reales), las claves de Culqi son placeholders sin llenar. Ver `infra/INTEGRACIONES.md` §2.
+
+## 1.3 Caché y compresión
+
+**Por qué NO se cachea toda la API:** se revisaron los 30 endpoints GET. Todos, salvo `/health`, `/` y `/api/v1/suscripcion/planes`, requieren sesión y devuelven datos **privados de cada negocio** (clientes, ventas, inventario, reportes). Cachearlos en CloudFront sin la sesión en la clave haría que una bodega reciba los datos de otra. Con la sesión en la clave, el hit rate sería casi 0 % y los datos podrían quedar desactualizados, que es justo lo que el tiempo real evita. La app tampoco descarga archivos estáticos desde la API: imágenes, JavaScript y fuentes van dentro del APK.
+
+| # | Archivo | Cambio | Efecto |
+|---|---|---|---|
+| C1 | `backend/app/main.py` | `GZipMiddleware` (respuestas de 1 KB o más) | Una lista de 300 clientes pasa de 12.091 B a **1.483 B (88 % menos)**: respuestas más rápidas y menos datos móviles. CloudFront no comprime con CachingDisabled, por eso comprime el origen |
+| C2 | `backend/app/main.py` | Middleware: toda respuesta sin `Cache-Control` sale con **`no-store`** | Defensa en profundidad: aunque alguien cambie la caché de CloudFront por error, ningún dato privado queda guardado |
+| C3 | `backend/app/api/v1/endpoints/suscripcion.py` | `/planes` responde con `Cache-Control: public, max-age=300, s-maxage=300` | Es lo único público e igual para todos. Un cambio de precio tarda como máximo 5 min en verse |
+| C4 | `infra/scripts/cloudfront_cache.sh` (nuevo) | Crea la cache policy **`caseritoai-respeta-origen`** (DefaultTTL **0**, MaxTTL 3600, gzip y brotli, sin headers, cookies ni query en la clave) y un **behavior solo para `/api/v1/suscripcion/planes`**. Modos `plan` / `aplicar` / `verificar` / `revertir`, con respaldo | Con DefaultTTL 0, CloudFront **solo cachea lo que el backend marca** con `s-maxage`. El behavior por defecto de la API no cambia |
+| C5 | `backend/tests/test_cache_v2.py` (nuevo) | 6 tests: `no-store` por defecto (incluso en los 401), `/planes` cacheable, gzip en respuestas grandes y no en las chicas, y gzip a través de Mangum como en Lambda | **46/46 OK** |
+
+**Orden recomendado:** primero desplegar el backend v2 (C1–C3) y después correr `bash cloudfront_cache.sh aplicar` en CloudShell. Si se aplica antes, no pasa nada malo: con el backend v1, `/planes` no manda `s-maxage`, y CloudFront simplemente no cachea.
+
+**Lo que sí sería contenido estático cacheable** (pendiente, ver §6): el logo y los QR de Yape y Plin hoy viajan en base64 dentro de un JSON privado. Moverlos a S3, con URLs que incluyan un hash, permitiría servirlos desde CloudFront con caché de largo plazo.
+
+## 2. Pipeline backend (`.github/workflows/deploy-caseritoai.yml`)
+
+| # | Cambio | Por qué |
+|---|---|---|
+| P1 | Nuevo job **`tests`** (Python 3.12 + pytest) antes de construir. | Antes los tests nunca corrían. Si fallan, no se toca producción. |
+| P2 | `concurrency: deploy-backend-prod` (sin cancelar el que está en curso). | Dos pushes seguidos ya no migran ni despliegan en paralelo. |
+| P3 | **Pre-chequeo de variables de las Lambdas**: `SECRET_KEY` presente, de ≥ 32 caracteres e **idéntica** en api/ws (se compara por hash, sin imprimir valores); `DATABASE_URL` y `CRON_SECRET` presentes; `DEBUG` distinto de `true`. | Falla **antes** de migrar, con un mensaje que dice exactamente qué falta. |
+| P4 | Se guarda la imagen que estaba corriendo antes del deploy. | Es la base del rollback. |
+| P5 | Las migraciones y el seed reciben una `SECRET_KEY` efímera (`openssl rand`). | La config v2 la exige. Esos pasos no firman tokens. |
+| P6 | **Smoke test** a la Function URL `/health` (6 intentos): exige HTTP 200 y la versión de la imagen nueva. | Antes nadie verificaba que el deploy funcionara. |
+| P7 | Verificación del dominio público, **informativa** (no hace rollback). | Si falla el dominio pero la Function URL responde, el problema es DNS o CloudFront (como en el incidente del 20-sep), no el código. |
+| P8 | **Rollback automático** de las dos Lambdas a la imagen anterior si algo falla después de empezar a actualizarlas. | Deja de quedar producción a medias. ⚠️ Las migraciones **no** se revierten (ver regla abajo). |
+
+**Regla nueva para migraciones:** como el rollback no revierte la base de datos, toda migración tiene que ser **compatible hacia atrás**: agregar columnas nullable o tablas nuevas, sí; borrar o renombrar en el mismo deploy que el código que deja de usarlas, no.
+
+**IAM:** `infra/aws/caseritoai-ci-policy.json` y `backend/iam-policy-github-actions.json` ahora son **idénticas** (antes no coincidían y no estaba claro cuál estaba aplicada). Quedan en mínimo privilegio: se quita `UpdateFunctionConfiguration`, que no se usaba.
+
+## 3. Frontend / Android
+
+| # | Archivo | Cambio | Por qué |
+|---|---|---|---|
+| F1 | `frontend/src/services/api.ts` | La IP local `192.168.18.25` solo se usa con `__DEV__`. Un build release sin `EXPO_PUBLIC_API_URL` apunta a `https://caseritoai.hameraidata.com`. | Antes, un release compilado sin la variable intentaba conectarse por HTTP a tu laptop. |
+| F2 | `app.json`, `AndroidManifest.xml` | Se elimina `WRITE_CONTACTS` (bloqueado con `tools:node="remove"`). | La app solo **lee** contactos (`getContactsAsync`). Un permiso sensible menos para la revisión de Play. |
+| F3 | `app.json` | `version` sube de `1.1.0` a **`2.0.0`**. | Versión 2 de la app. El `versionCode` lo sigue calculando el workflow (100 + nº de corrida). |
+| F4 | `deploy-frontend-build.yml` | Los paths ahora incluyen `app/**`, `src/**`, `assets/**`, `babel.config.js` y `patches/**`. Se corrige el comentario que mencionaba un `deploy-frontend-ota.yml` inexistente. | Antes los cambios de pantallas nunca generaban build, así que los fixes no llegaban a los usuarios. |
+| F5 | `deploy-frontend-build.yml` | Nuevo paso **"Validar secrets de firma"**. | `build.gradle` firmaba con `debug.keystore` sin avisar si faltaba la keystore de release. |
+| F6 | `deploy-frontend-build.yml` | `EXPO_PUBLIC_WS_URL` cae al endpoint de producción si no existe la Variable, y se registra en el log a qué API y WS apunta el build. | Antes el `.aab` podía salir sin tiempo real sin que nadie se enterara. |
+| F7 | `deploy-frontend-build.yml` | `concurrency` con `cancel-in-progress`. | Solo se compila el último push (ahorra unos 15 minutos de runner por push repetido). |
+
+**Verificación:** `tsc --noEmit` pasa sin errores.
+
+## 4. Cron de suscripciones (`cron-suscripciones.yml`)
+
+| # | Cambio | Por qué |
+|---|---|---|
+| C1 | Valida que existan `API_URL` y `CRON_SECRET`, y hace 3 reintentos de 60 s (sin reintentar ante 401/503, que son errores de configuración). | Cubre el cold start de Lambda y la autosuspensión de Neon. |
+| C2 | Nuevo job **`keepalive`**: vuelve a habilitar el workflow vía la API de GitHub en cada corrida. | **El repo es público**: GitHub desactiva los crons tras 60 días sin actividad. Es una mitigación. La solución definitiva es EventBridge (ver Pendientes). |
+| C3 | Comentarios corregidos (ya no mencionan Cloud Run). | — |
+
+## 5. Documentación
+
+- `infra/aws/arquitectura.md` e `infra/prod/DEPLOY.md` quedan marcados como **OBSOLETOS** (ECS/RDS/Hetzner nunca fueron la producción actual).
+- `README_DEPLOY.md` §14.2: se agrega el paso **[v2]** para configurar `SECRET_KEY` en `caseritoai-ws`.
+- `DIAGNOSTICO_DEPLOY.md`: se elimina la sugerencia de forzar deploys con `echo >> backend/main.py`.
+
+---
+
+## 6. Pendientes (no incluidos en v2.0.0, en orden de prioridad)
+
+1. 🔴 **Migrar a Expo SDK 53+ / RN 0.79+ (requisito de 16 KB de Google Play).** Es el único bloqueo real para publicar. Requiere regenerar `android/`, revisar `patches/expo-modules-core+1.12.26.patch` y el módulo nativo `RecreateActivityModule.kt`, y probar en un dispositivo físico. Debe ir en una rama propia (`v2-sdk`), con pruebas en Internal testing.
+2. 🟠 **OIDC en lugar de access keys** (`aws-actions/configure-aws-credentials` con `role-to-assume`). Requiere crear un proveedor OIDC y un rol en IAM. Después se borran las keys `AWS_ACCESS_KEY_ID`/`SECRET`.
+3. 🟠 **Cron en AWS EventBridge Scheduler** apuntando a `/api/v1/cron/revisar-suscripciones` (gratis y no depende de la actividad del repo).
+4. 🟡 Branch o backup de Neon antes de cada migración.
+5. 🟡 Proteger la Function URL detrás de CloudFront (OAC + `AuthType AWS_IAM`) y restringir CORS.
+6. 🟡 DNS en Hostinger: borrar `A api → 18.204.164.70` y `A backend → 54.174.82.130` (restos sin uso, riesgo de *subdomain takeover*).
+7. 🟡 Limpieza: `git rm` de `frontend/%ProgramData%/…`, archivar `infra/prod/`, `infra/docker/` y `ecs-task-definition.json`, mover los `.md` sueltos a `docs/` y revisar `SYSTEM_ALERT_WINDOW` en el manifest principal.
+8. 🟡 OTA con EAS Update (o documentar que no se usará).
+9. Play Console: verificación de desarrollador (vencía el 30-sep-2026) y prueba cerrada con 12 testers durante 14 días.
+10. 🟡 Siguientes usos de Redis: estado de la suscripción por negocio (hoy se consulta en cada request), límite diario de operaciones y *rate limiting* de la voz.
+11. 🟡 **Imágenes a S3 + CloudFront:** mover `logo_base64`, `yape_qr_base64` y `plin_qr_base64` de Postgres a S3, servidos con una URL con hash, cachés de 1 año y OAC. Aligera la respuesta de personalización, la base de datos y la memoria de la app.

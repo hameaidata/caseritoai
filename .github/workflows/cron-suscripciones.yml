@@ -1,4 +1,9 @@
 name: Cron diario — revisar vencimientos de suscripción
+#
+# [APRENDE] 'schedule' con sintaxis cron: "0 14 * * *" = minuto 0, hora 14
+# (UTC), todos los días. Lambda no tiene procesos corriendo en segundo plano
+# (se apaga entre requests), así que un "reloj" externo debe llamar al
+# backend para tareas periódicas. Aquí el reloj es GitHub Actions.
 
 # Gratis: GitHub Actions da 2,000 minutos/mes gratis en repos privados (y
 # minutos ilimitados en repos públicos). Este job tarda segundos, así que no
@@ -10,7 +15,8 @@ name: Cron diario — revisar vencimientos de suscripción
 #
 # Configura estos secrets en GitHub: Settings → Secrets and variables →
 # Actions → New repository secret
-#   API_URL      → ej. https://api-caseritoai-xxxxx.run.app
+#   API_URL      → https://caseritoai.hameraidata.com   ([v2] antes decía Cloud Run;
+#                  el backend vive en AWS Lambda detrás de ese dominio)
 #   CRON_SECRET  → el mismo valor que CRON_SECRET en el entorno del backend
 
 on:
@@ -19,18 +25,61 @@ on:
     - cron: "0 14 * * *"
   workflow_dispatch: {}  # permite disparo manual desde la pestaña Actions
 
+#
+# [v2] IMPORTANTE — el repositorio es PÚBLICO: GitHub DESACTIVA los workflows
+# programados tras 60 días sin actividad en el repo. Si eso pasa, deja de
+# cortar suscripciones vencidas y de mandar recordatorios SIN avisar.
+#   - Reactivar: Actions → "Cron diario — revisar vencimientos" → "Enable workflow".
+#   - Prevención: el job `keepalive` de abajo llama a la API de GitHub para
+#     mantener el workflow habilitado (no hace commits).
+#   - Solución definitiva recomendada: mover el disparo a AWS EventBridge
+#     Scheduler (ver CHANGELOG_V2.md → Pendientes).
+
+permissions:
+  contents: read
+
 jobs:
   revisar-suscripciones:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: Llamar al endpoint de cron
+        env:
+          API_URL: ${{ secrets.API_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
         run: |
-          respuesta=$(curl -s -o /tmp/body.txt -w "%{http_code}" -X POST \
-            "${{ secrets.API_URL }}/api/v1/cron/revisar-suscripciones" \
-            -H "X-Cron-Secret: ${{ secrets.CRON_SECRET }}")
-          echo "HTTP $respuesta"
-          cat /tmp/body.txt
-          if [ "$respuesta" -ge 300 ]; then
-            echo "El job de vencimientos falló (HTTP $respuesta)"
-            exit 1
+          # [v2] Validación de secrets + reintentos ante cold start de Lambda /
+          # autosuspensión de Neon (el primer request puede tardar).
+          if [ -z "$API_URL" ] || [ -z "$CRON_SECRET" ]; then
+            echo "::error::Faltan los secrets API_URL y/o CRON_SECRET"; exit 1
           fi
+          URL="${API_URL%/}/api/v1/cron/revisar-suscripciones"
+          for intento in 1 2 3; do
+            respuesta=$(curl -s -m 60 -o /tmp/body.txt -w "%{http_code}" -X POST "$URL" \
+              -H "X-Cron-Secret: $CRON_SECRET" || echo 000)
+            echo "Intento $intento: HTTP $respuesta"
+            cat /tmp/body.txt 2>/dev/null || true; echo
+            if [ "$respuesta" -ge 200 ] && [ "$respuesta" -lt 300 ]; then exit 0; fi
+            # 401/503 = problema de configuración, reintentar no sirve
+            if [ "$respuesta" = "401" ] || [ "$respuesta" = "503" ]; then break; fi
+            sleep 20
+          done
+          echo "::error::El job de vencimientos falló (HTTP $respuesta)"
+          exit 1
+
+  # [v2] Nuevo: evita que GitHub deshabilite este cron por inactividad
+  # (repos públicos, 60 días). Re-habilitar un workflow ya habilitado es
+  # inofensivo y renueva su estado.
+  keepalive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      actions: write
+    steps:
+      - name: Mantener habilitado el workflow programado
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api -X PUT "repos/${{ github.repository }}/actions/workflows/cron-suscripciones.yml/enable" \
+            && echo "Workflow programado: habilitado" \
+            || echo "::warning::No se pudo renovar el estado del workflow (revisar permisos de Actions)"

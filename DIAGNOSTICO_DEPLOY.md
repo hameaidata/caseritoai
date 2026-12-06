@@ -104,8 +104,8 @@ Esto ejecuta el deploy manualmente sin necesidad de nuevo commit.
 ### Opción B: Hacer commit en backend
 
 ```bash
-# Agregar comentario en archivo de backend para trigger automático
-echo "# Deploy trigger" >> backend/main.py
+# [v2] NO hagas esto: ensucia el código (y la ruta correcta sería
+# backend/app/main.py). Usa la Opción A (Run workflow) para re-desplegar.
 
 git add .
 git commit -m "chore: trigger deploy with Culqi secrets"

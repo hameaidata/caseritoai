@@ -1,3 +1,7 @@
+# [APRENDE] Lado "emisor" del tiempo real: cuando la API guarda algo, busca en
+# DynamoDB qué celulares del mismo negocio están conectados y les envía un
+# aviso por API Gateway (post_to_connection). DynamoDB y no Postgres porque
+# son datos efímeros y de escritura muy frecuente (conectar/desconectar).
 """
 Notificaciones en tiempo real vía WebSocket (API Gateway WebSocket API).
 

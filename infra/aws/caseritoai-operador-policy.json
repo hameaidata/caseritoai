@@ -1,0 +1,56 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "CaseritoaiOperadorLambdaEnv",
+      "Effect": "Allow",
+      "Action": [
+        "lambda:GetFunctionConfiguration",
+        "lambda:UpdateFunctionConfiguration",
+        "lambda:GetFunction"
+      ],
+      "Resource": [
+        "arn:aws:lambda:*:*:function:caseritoai-api",
+        "arn:aws:lambda:*:*:function:caseritoai-ws"
+      ]
+    },
+    {
+      "Sid": "CaseritoaiOperadorLectura",
+      "Effect": "Allow",
+      "Action": [
+        "dynamodb:DescribeTable"
+      ],
+      "Resource": "arn:aws:dynamodb:*:*:table/caseritoai-ws-connections"
+    },
+    {
+      "Sid": "CaseritoaiOperadorApiGateway",
+      "Effect": "Allow",
+      "Action": [
+        "apigateway:GET"
+      ],
+      "Resource": "arn:aws:apigateway:*::/apis/*"
+    },
+    {
+      "Sid": "CaseritoaiOperadorInventario",
+      "Effect": "Allow",
+      "Action": [
+        "lambda:GetFunctionUrlConfig",
+        "ecr:DescribeRepositories",
+        "ecr:ListImages",
+        "iam:GetRole",
+        "iam:ListAttachedRolePolicies",
+        "iam:ListRolePolicies",
+        "iam:GetUser",
+        "iam:ListAccessKeys",
+        "iam:ListUserPolicies",
+        "cloudfront:ListDistributions",
+        "acm:ListCertificates",
+        "logs:DescribeLogGroups",
+        "s3:ListBucket",
+        "tag:GetResources",
+        "sts:GetCallerIdentity"
+      ],
+      "Resource": "*"
+    }
+  ]
+}

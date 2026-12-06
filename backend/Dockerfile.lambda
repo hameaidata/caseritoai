@@ -1,3 +1,11 @@
+# [APRENDE] Un Dockerfile es la receta para construir la imagen: cada línea
+# (FROM, RUN, COPY, CMD) crea una "capa". FROM parte de la imagen oficial de
+# AWS para Lambda Python 3.12, que ya trae el Runtime Interface Client: el
+# programa que recibe los eventos de Lambda y llama a tu handler.
+# CMD dice qué función se ejecuta: módulo app.lambda_handler, atributo handler.
+# La Lambda caseritoai-ws usa ESTA MISMA imagen, pero su configuración
+# sobrescribe el CMD (infra/aws/caseritoai-ws-image-config.json).
+#
 # Dockerfile.lambda — imagen para AWS Lambda (despliegue "pago por uso")
 #
 # Distinto del Dockerfile normal (ese es para docker-compose / EC2 con

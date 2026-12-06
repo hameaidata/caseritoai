@@ -25,6 +25,7 @@ from app.models.usuario import Usuario
 from app.models.configuracion import SesionUsuario, ConfiguracionSistema
 from app.core.security import get_password_hash, verify_password
 from app.api.v1.deps import get_current_usuario
+from app.services import sesion_cache
 
 router = APIRouter(prefix="/admin", tags=["Admin"])
 
@@ -217,10 +218,13 @@ async def cambiar_password_usuario(
             SesionUsuario.activo == True,
         )
     )
+    revocadas = []
     for s in sesiones.scalars().all():
         s.activo = False
+        revocadas.append(s.token_hash)
 
     await db.commit()
+    await sesion_cache.revocar(revocadas)  # [v2] cierre real, no solo en la tabla
 
 
 @router.delete("/usuarios/{usuario_id}", status_code=204)
@@ -254,10 +258,13 @@ async def desactivar_usuario(
             SesionUsuario.activo == True,
         )
     )
+    revocadas = []
     for s in sesiones.scalars().all():
         s.activo = False
+        revocadas.append(s.token_hash)
 
     await db.commit()
+    await sesion_cache.revocar(revocadas)  # [v2] cierre real, no solo en la tabla
 
 
 @router.get("/sesiones")
@@ -317,6 +324,9 @@ async def cerrar_sesion(
 
     sesion.activo = False
     await db.commit()
+    # [v2] "Expulsar dispositivo" ahora sí lo desconecta: en v1 el celular
+    # expulsado seguía operando hasta que su token venciera (7 días).
+    await sesion_cache.revocar([sesion.token_hash])
 
 
 async def _get_o_crear_config_sistema(db: AsyncSession) -> ConfiguracionSistema:

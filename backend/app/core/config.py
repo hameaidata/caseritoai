@@ -1,21 +1,47 @@
-from pydantic_settings import BaseSettings
-from typing import Optional
+# [APRENDE] Configuración central. pydantic-settings lee cada atributo de
+# Settings desde (1) variables de entorno — en Lambda vienen de
+# infra/aws/caseritoai-lambda-env.json vía infra/scripts/caseritoai_infra.py —
+# o (2) backend/.env en tu PC. Valida tipos al arrancar: si SMTP_PORT no es
+# un número, la app falla de inmediato con un error claro (fail fast).
+from pydantic import model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
 import secrets
 
 
 class Settings(BaseSettings):
     # App
     APP_NAME: str = "CaseritoAI"
-    APP_VERSION: str = "1.0.0"
+    # [v2] Versión 2.0.0 — /health la devuelve, y el smoke test del pipeline
+    # (.github/workflows/deploy-caseritoai.yml) la usa para confirmar que la
+    # Lambda ya está sirviendo el código nuevo.
+    APP_VERSION: str = "2.0.0"
     DEBUG: bool = False
-    SECRET_KEY: str = secrets.token_urlsafe(32)
+    # [v2] Antes: SECRET_KEY = secrets.token_urlsafe(32) por defecto. En Lambda
+    # eso generaba una clave DISTINTA en cada cold start (sesiones invalidadas
+    # al azar) y otra distinta en caseritoai-ws (WebSocket siempre 401) si la
+    # variable faltaba. Ahora: vacía por defecto; en producción (DEBUG=false)
+    # la app se niega a arrancar sin ella (ver _validar_produccion abajo). En
+    # desarrollo (DEBUG=true) se genera una temporal para no estorbar.
+    SECRET_KEY: str = ""
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24 * 7  # 7 days
 
     # Database
     DATABASE_URL: str = "postgresql+asyncpg://user:password@localhost:5432/caseritoai"
 
-    # Redis
-    REDIS_URL: str = "redis://localhost:6379/0"
+    # [v2] Redis (Upstash, siempre `rediss://` con TLS) — caché de sesiones.
+    # Hasta v1 REDIS_URL existía pero ningún módulo lo usaba. Desde v2 lo usa
+    # app/services/sesion_cache.py. Vacío = modo solo-Postgres (todo funciona,
+    # sin caché y sin revocación hacia el WebSocket).
+    REDIS_URL: str = ""
+    # Timeout corto: si Upstash se pone lento, se cae a Postgres en vez de
+    # demorar cada request.
+    REDIS_TIMEOUT_SECONDS: float = 0.5
+    # Cada cuánto, como máximo, se re-verifica una sesión contra Postgres.
+    SESSION_CACHE_TTL_SECONDS: int = 900
+    # Interruptor de emergencia: false = comportamiento v1 (solo firma JWT,
+    # sin verificar la tabla sesiones_usuario). Solo para un rollback rápido
+    # por variable de entorno, sin redeploy.
+    VALIDAR_SESIONES: bool = True
 
     # Scheduler de vencimientos de suscripción
     # False (recomendado en Cloud Run / cualquier plataforma que escala a
@@ -76,9 +102,27 @@ class Settings(BaseSettings):
     # CORS
     BACKEND_CORS_ORIGINS: list[str] = ["*"]
 
-    class Config:
-        env_file = ".env"
-        case_sensitive = True
+    # [v2] Migrado de `class Config` (estilo Pydantic v1, deprecado) a
+    # model_config. extra="ignore": variables viejas en .env (REDIS_URL, etc.)
+    # no rompen el arranque.
+    model_config = SettingsConfigDict(env_file=".env", case_sensitive=True, extra="ignore")
+
+    @model_validator(mode="after")
+    def _validar_produccion(self):
+        # [v2] Falla rápido y con mensaje claro en vez de arrancar con una
+        # clave de firma JWT aleatoria.
+        if not self.SECRET_KEY:
+            if self.DEBUG:
+                self.SECRET_KEY = secrets.token_urlsafe(32)
+            else:
+                raise ValueError(
+                    "SECRET_KEY es obligatoria cuando DEBUG=false. Configúrala en "
+                    "las variables de entorno de AMBAS Lambdas (caseritoai-api y "
+                    "caseritoai-ws) con el MISMO valor."
+                )
+        elif not self.DEBUG and len(self.SECRET_KEY) < 32:
+            raise ValueError("SECRET_KEY debe tener al menos 32 caracteres en producción.")
+        return self
 
 
 settings = Settings()

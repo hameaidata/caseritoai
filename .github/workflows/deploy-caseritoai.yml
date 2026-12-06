@@ -1,7 +1,33 @@
 name: Deploy CaseritoAI a AWS Lambda
+#
+# [APRENDE] ¿Qué es esto? Un workflow de GitHub Actions = una "receta" que
+# GitHub ejecuta en una máquina Linux temporal (runner) cada vez que pasa un
+# evento (aquí: push a main que toque backend/). Esto es CI/CD:
+#   CI (integración continua)  → probar el código automáticamente (job tests)
+#   CD (despliegue continuo)   → llevarlo a producción sin pasos manuales
+# Flujo: tests → revisar configuración de AWS → construir imagen Docker →
+# subirla a ECR (el "almacén" de imágenes de AWS) → migrar la BD (Neon) →
+# decirle a Lambda "usa esta imagen nueva" → comprobar que responde →
+# si algo falla, volver a la imagen anterior (rollback).
+# Los valores ${{ secrets.X }} se guardan cifrados en GitHub (Settings →
+# Secrets) y nunca aparecen en los logs.
 
 # Solo la rama main dispara despliegue a producción — cualquier otra rama o
 # pull request corre (si acaso) tests, nunca este workflow.
+#
+# [v2] Cambios respecto a v1 (ver CHANGELOG_V2.md, sección "Pipeline backend"):
+#   1. Job `tests`: pytest corre ANTES de construir/migrar. Si falla, no se
+#      toca producción.
+#   2. `concurrency`: dos pushes seguidos ya no migran/despliegan en paralelo.
+#   3. Pre-chequeo de variables de entorno de las Lambdas (SECRET_KEY presente,
+#      >= 32 caracteres e IDÉNTICA en caseritoai-api y caseritoai-ws; DEBUG no
+#      activo; CRON_SECRET y DATABASE_URL presentes) — sin imprimir valores.
+#   4. Se guarda la imagen que estaba corriendo antes del deploy.
+#   5. Smoke test contra la Function URL (/health debe responder 200 con la
+#      versión del código nuevo). Si falla → rollback automático de ambas
+#      Lambdas a la imagen anterior.
+#   6. Migraciones/seed reciben una SECRET_KEY efímera (la v2 de config.py ya
+#      no arranca sin ella; esos pasos no firman tokens).
 on:
   push:
     branches: [main]
@@ -10,14 +36,55 @@ on:
       - ".github/workflows/deploy-caseritoai.yml"
   workflow_dispatch: {}  # permite re-disparar manualmente desde la pestaña Actions
 
+# [v2] Un solo deploy a la vez; el siguiente espera (no se cancela el que
+# está en curso para no dejar una migración a medias).
+concurrency:
+  group: deploy-backend-prod
+  cancel-in-progress: false
+
 env:
   AWS_REGION: ${{ secrets.AWS_REGION }}
   ECR_REPOSITORY: caseritoai-api
   LAMBDA_FUNCTION: caseritoai-api
+  LAMBDA_WS_FUNCTION: caseritoai-ws
+  PUBLIC_DOMAIN: https://caseritoai.hameraidata.com
 
 jobs:
-  build-and-deploy:
+  # [v2] Nuevo: gate de calidad. Antes los 20 tests existentes nunca corrían.
+  tests:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.12 (misma versión que la imagen de Lambda)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Instalar dependencias
+        run: pip install -r requirements.txt pytest fakeredis
+
+      # [APRENDE] Los tests corren con una SECRET_KEY falsa: config.py v2 exige una
+      # para arrancar, y los tests no deben depender de secretos reales.
+      - name: Pytest
+        env:
+          DEBUG: "false"
+          SECRET_KEY: ci-solo-para-tests-no-es-la-clave-real-0123456789
+        run: python -m pytest -q tests
+
+  build-and-deploy:
+    needs: tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: read
 
@@ -25,6 +92,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      # [APRENDE] Le da al runner la identidad del usuario IAM caseritoai-ci-deploy.
+      # Ese usuario SOLO puede subir imágenes a ECR y actualizar el código de las 2
+      # Lambdas (ver infra/aws/caseritoai-ci-policy.json): principio de mínimo
+      # privilegio — si la clave se filtrara, el daño posible es limitado.
       - name: Configurar credenciales AWS
         uses: aws-actions/configure-aws-credentials@v4
         with:
@@ -32,10 +103,71 @@ jobs:
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           aws-region: ${{ secrets.AWS_REGION }}
 
+      # [v2] Nuevo. Falla ANTES de construir/migrar si la configuración de
+      # producción haría caer la app nueva (config.py v2 exige SECRET_KEY).
+      # Nunca imprime valores: solo presencia, longitud y si coinciden (hash).
+      # [APRENDE] 'Fail fast': es mejor que el deploy falle AQUÍ, antes de tocar
+      # nada, que desplegar código que se cae al arrancar por una variable faltante.
+      - name: Pre-chequeo de variables de entorno de las Lambdas
+        run: |
+          set -euo pipefail
+          leer() { aws lambda get-function-configuration --function-name "$1" \
+                     --query "Environment.Variables.$2" --output text 2>/dev/null || echo "None"; }
+          ok=true
+          for fn in "$LAMBDA_FUNCTION" "$LAMBDA_WS_FUNCTION"; do
+            k="$(leer "$fn" SECRET_KEY)"
+            if [ "$k" = "None" ] || [ -z "$k" ]; then
+              echo "::error::$fn no tiene SECRET_KEY configurada"; ok=false
+            elif [ "${#k}" -lt 32 ]; then
+              echo "::error::$fn tiene una SECRET_KEY de menos de 32 caracteres"; ok=false
+            fi
+            echo "$k" | sha256sum | cut -c1-64 > "/tmp/sk_$fn"
+          done
+          if ! cmp -s "/tmp/sk_$LAMBDA_FUNCTION" "/tmp/sk_$LAMBDA_WS_FUNCTION"; then
+            echo "::error::SECRET_KEY es DISTINTA entre $LAMBDA_FUNCTION y $LAMBDA_WS_FUNCTION — el WebSocket rechazaría todos los tokens"; ok=false
+          fi
+          for var in DATABASE_URL CRON_SECRET; do
+            v="$(leer "$LAMBDA_FUNCTION" "$var")"
+            if [ "$v" = "None" ] || [ -z "$v" ]; then echo "::error::$LAMBDA_FUNCTION no tiene $var"; ok=false; fi
+          done
+          # [v2] Sesiones con Redis: sin REDIS_URL la app funciona (modo solo
+          # Postgres), pero más lenta y sin revocación hacia el WebSocket.
+          for fn in "$LAMBDA_FUNCTION" "$LAMBDA_WS_FUNCTION"; do
+            r="$(leer "$fn" REDIS_URL)"
+            if [ "$r" = "None" ] || [ -z "$r" ]; then
+              echo "::warning::$fn no tiene REDIS_URL — sesiones en modo solo-Postgres"
+            elif [ "${r#rediss://}" = "$r" ]; then
+              echo "::error::$fn tiene REDIS_URL sin TLS (debe empezar con rediss://)"; ok=false
+            fi
+          done
+          dbg="$(leer "$LAMBDA_FUNCTION" DEBUG)"
+          if [ "$(echo "$dbg" | tr '[:upper:]' '[:lower:]')" = "true" ]; then
+            echo "::error::$LAMBDA_FUNCTION tiene DEBUG=true en producción (expone /docs y crea tablas sin Alembic)"; ok=false
+          fi
+          rm -f /tmp/sk_*
+          $ok && echo "Variables de entorno OK en ambas Lambdas."
+          $ok
+
+      # [v2] Nuevo: se guarda qué imagen corría antes, para el rollback.
+      # [APRENDE] Lambda guarda qué imagen está corriendo (Code.ImageUri). Anotarla
+      # antes de cambiarla es lo que permite el rollback automático del final.
+      - name: Guardar imagen actual (para rollback)
+        id: prev
+        run: |
+          api=$(aws lambda get-function --function-name "$LAMBDA_FUNCTION" --query 'Code.ImageUri' --output text)
+          ws=$(aws lambda get-function --function-name "$LAMBDA_WS_FUNCTION" --query 'Code.ImageUri' --output text)
+          echo "api=$api" >> "$GITHUB_OUTPUT"
+          echo "ws=$ws" >> "$GITHUB_OUTPUT"
+          echo "Imagen previa API: $api"
+          echo "Imagen previa WS:  $ws"
+
       - name: Login a Amazon ECR
         id: ecr-login
         uses: aws-actions/amazon-ecr-login@v2
 
+      # [APRENDE] Docker empaqueta Python + dependencias + código en una 'imagen'.
+      # El tag es el SHA del commit: cada versión desplegada queda identificada e
+      # inmutable en ECR, así se sabe exactamente qué código corre en producción.
       - name: Build y push de la imagen (backend/Dockerfile.lambda)
         id: build
         working-directory: backend
@@ -48,9 +180,23 @@ jobs:
           # Lambda rechaza ("image manifest ... not supported").
           docker build --provenance=false --sbom=false -f Dockerfile.lambda -t "$IMAGE_URI" -t "$ECR_REGISTRY/$ECR_REPOSITORY:latest" .
           docker push "$IMAGE_URI"
+          # `latest` se mantiene solo porque README_DEPLOY.md §14.2 lo usa al
+          # crear caseritoai-ws desde cero. Los deploys usan siempre el SHA.
           docker push "$ECR_REGISTRY/$ECR_REPOSITORY:latest"
           echo "image_uri=$IMAGE_URI" >> "$GITHUB_OUTPUT"
+          # [v2] Versión esperada en /health tras el deploy
+          VERSION=$(docker run --rm --entrypoint python -e DEBUG=true "$IMAGE_URI" \
+                    -c "from app.core.config import settings; print(settings.APP_VERSION)")
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Versión de la app en la imagen: $VERSION"
 
+      # IMPORTANTE: las migraciones NO se revierten en un rollback. Toda
+      # migración nueva debe ser compatible hacia atrás (agregar columnas
+      # nullable / tablas nuevas; nunca borrar o renombrar en el mismo deploy
+      # que el código que deja de usarlas). Ver CHANGELOG_V2.md.
+      # [APRENDE] Alembic aplica los cambios de esquema (tablas/columnas nuevas) en
+      # orden, registrando la versión en la tabla alembic_version. Se corre con la
+      # MISMA imagen que se va a desplegar, para que código y esquema coincidan.
       - name: Migraciones Alembic contra Neon
         working-directory: backend
         env:
@@ -58,6 +204,7 @@ jobs:
         run: |
           docker run --rm \
             -e DATABASE_URL="$DATABASE_URL" \
+            -e SECRET_KEY="$(openssl rand -hex 32)" \
             --entrypoint python \
             "${{ steps.build.outputs.image_uri }}" \
             -m alembic upgrade head
@@ -71,43 +218,86 @@ jobs:
         run: |
           docker run --rm \
             -e DATABASE_URL="$DATABASE_URL" \
+            -e SECRET_KEY="$(openssl rand -hex 32)" \
             -e CULQI_PUBLIC_KEY="$CULQI_PUBLIC_KEY" \
             -e CULQI_SECRET_KEY="$CULQI_SECRET_KEY" \
             --entrypoint python \
             "${{ steps.build.outputs.image_uri }}" \
             -c "import asyncio; from app.main import _seed_configuracion; asyncio.run(_seed_configuracion())"
 
+      # [APRENDE] update-function-code cambia la imagen; las VARIABLES de entorno no
+      # se tocan (esas se gestionan con infra/scripts/caseritoai_infra.py).
+      # --publish crea una versión numerada; 'wait' espera a que AWS termine.
       - name: Actualizar código de la función Lambda
+        id: update_api
         run: |
           aws lambda update-function-code \
             --function-name "$LAMBDA_FUNCTION" \
             --image-uri "${{ steps.build.outputs.image_uri }}" \
-            --publish
-
-      - name: Esperar a que el update termine
-        run: |
-          aws lambda wait function-updated \
-            --function-name "$LAMBDA_FUNCTION"
-
-      - name: URL de la función (para verificar)
-        run: |
-          aws lambda get-function-url-config \
-            --function-name "$LAMBDA_FUNCTION" \
-            --query 'FunctionUrl' --output text
+            --publish > /dev/null
+          aws lambda wait function-updated --function-name "$LAMBDA_FUNCTION"
 
       # Misma imagen que caseritoai-api, comando distinto (ya configurado en
       # la función vía --image-config al crearla, ver README_DEPLOY.md
-      # sección 14.2) — update-function-code no lo toca. La sección 14 ya
-      # está desplegada (caseritoai-ws existe) así que un fallo acá sí debe
-      # tumbar el workflow, sin continue-on-error.
+      # sección 14.2) — update-function-code no lo toca.
       - name: Actualizar código de la función Lambda de WebSocket
+        id: update_ws
         run: |
           aws lambda update-function-code \
-            --function-name caseritoai-ws \
+            --function-name "$LAMBDA_WS_FUNCTION" \
             --image-uri "${{ steps.build.outputs.image_uri }}" \
-            --publish
+            --publish > /dev/null
+          aws lambda wait function-updated --function-name "$LAMBDA_WS_FUNCTION"
 
-      - name: Esperar a que el update de WebSocket termine
+      # [v2] Nuevo: verificación real del deploy. Se prueba la Function URL
+      # directa (no pasa por la caché de CloudFront) — si no responde 200 con
+      # la versión nueva, el paso falla y se dispara el rollback.
+      # [APRENDE] 'Smoke test' = prueba mínima de que el sistema enciende ('¿sale
+      # humo?'). Si /health no responde con la versión nueva, se activa el rollback.
+      - name: Smoke test (/health en la Function URL)
+        id: smoke
         run: |
-          aws lambda wait function-updated \
-            --function-name caseritoai-ws
+          set -euo pipefail
+          URL=$(aws lambda get-function-url-config --function-name "$LAMBDA_FUNCTION" --query 'FunctionUrl' --output text)
+          URL="${URL%/}"
+          esperado="${{ steps.build.outputs.version }}"
+          for intento in 1 2 3 4 5 6; do
+            code=$(curl -s -m 15 -o /tmp/health.json -w '%{http_code}' "$URL/health?deploy=${{ github.sha }}" || echo 000)
+            if [ "$code" = "200" ] && grep -q "\"version\":\"$esperado\"" /tmp/health.json; then
+              echo "OK: $URL/health → $(cat /tmp/health.json)"; exit 0
+            fi
+            echo "Intento $intento: HTTP $code $(head -c 300 /tmp/health.json 2>/dev/null || true)"
+            sleep 10
+          done
+          echo "::error::La función no respondió /health con la versión $esperado"
+          exit 1
+
+      # [v2] Nuevo. Informativo: si el dominio público falla pero la Function
+      # URL sí responde, el problema es DNS/CloudFront (ver incidente del
+      # 20-sep-2026), no el código — por eso NO dispara rollback.
+      - name: Verificar dominio público (informativo)
+        continue-on-error: true
+        run: |
+          code=$(curl -s -m 15 -o /tmp/dom.json -w '%{http_code}' "$PUBLIC_DOMAIN/health?deploy=${{ github.sha }}" || echo 000)
+          if [ "$code" = "200" ]; then
+            echo "Dominio OK: $(cat /tmp/dom.json)"
+          else
+            echo "::warning::$PUBLIC_DOMAIN/health respondió HTTP $code — revisar DNS (Hostinger) / CloudFront"
+            exit 1
+          fi
+
+      # [v2] Nuevo: rollback automático si algo falló DESPUÉS de empezar a
+      # actualizar las Lambdas. La base de datos NO se revierte.
+      # [APRENDE] if: failure() → este paso SOLO corre si un paso anterior falló.
+      - name: Rollback automático a la imagen anterior
+        if: failure() && (steps.update_api.outcome != 'skipped' || steps.update_ws.outcome != 'skipped') && steps.prev.outputs.api != ''
+        run: |
+          echo "::error::Deploy fallido — revirtiendo a la imagen anterior"
+          aws lambda update-function-code --function-name "$LAMBDA_FUNCTION" \
+            --image-uri "${{ steps.prev.outputs.api }}" --publish > /dev/null
+          aws lambda wait function-updated --function-name "$LAMBDA_FUNCTION"
+          aws lambda update-function-code --function-name "$LAMBDA_WS_FUNCTION" \
+            --image-uri "${{ steps.prev.outputs.ws }}" --publish > /dev/null
+          aws lambda wait function-updated --function-name "$LAMBDA_WS_FUNCTION"
+          echo "Rollback completado: API → ${{ steps.prev.outputs.api }}"
+          echo "Recordatorio: las migraciones de Alembic ya aplicadas NO se revirtieron."

@@ -1,3 +1,5 @@
+> **[v2] OBSOLETO.** Despliegue antiguo en Hetzner/Caddy, ya no se usa. Producción corre en AWS Lambda (ver `README_DEPLOY.md`). Se conserva solo como referencia.
+
 # Guía de Despliegue — CaseritoAI en Hetzner
 
 **Costo total:** ~$5.50/mes  

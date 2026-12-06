@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, update
 
 from app.db.base import get_db
-from app.core.security import get_password_hash, verify_password, create_access_token
+from app.core.security import get_password_hash, verify_password, create_access_token, hash_token
 from app.core.config import settings
 from app.models.negocio import Negocio
 from app.models.usuario import Usuario
@@ -20,12 +20,13 @@ from app.schemas.auth import (
 )
 from app.api.v1.deps import get_current_usuario
 from app.services.email_service import enviar_codigo_recuperacion
+from app.services import sesion_cache
 
 router = APIRouter(prefix="/auth", tags=["Auth"])
 
 
-def _hash_token(token: str) -> str:
-    return hashlib.sha256(token.encode()).hexdigest()
+# [v2] Movido a app.core.security.hash_token (lo usa también deps.py)
+_hash_token = hash_token
 
 
 async def _resolver_estado_suscripcion(negocio_id, db: AsyncSession) -> str:
@@ -98,6 +99,11 @@ async def _registrar_sesion(
     Registra la nueva sesión.
     Permite hasta max_dispositivos sesiones simultáneas por negocio.
     Si se supera el límite, expulsa la sesión más antigua.
+
+    [v2] Devuelve (nueva_sesion, hashes_expulsados) para que el llamador, tras
+    el commit, cachee la nueva en Redis y revoque las expulsadas. Antes la
+    expulsión solo quedaba en la tabla y el dispositivo expulsado seguía
+    operando con su token.
     """
     max_disp = await _get_max_dispositivos(db, usuario.negocio_id, config)
 
@@ -113,10 +119,12 @@ async def _registrar_sesion(
     sesiones_activas = sesiones_result.scalars().all()
 
     # Si alcanzó el límite, expulsar las más antiguas para dejar espacio
+    expulsadas: list[str] = []
     if len(sesiones_activas) >= max_disp:
         a_expulsar = sesiones_activas[:len(sesiones_activas) - max_disp + 1]
         for sesion in a_expulsar:
             sesion.activo = False
+            expulsadas.append(sesion.token_hash)
 
     expires_at = datetime.utcnow() + timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
     nueva_sesion = SesionUsuario(
@@ -129,6 +137,13 @@ async def _registrar_sesion(
         expires_at=expires_at,
     )
     db.add(nueva_sesion)
+    return nueva_sesion, expulsadas
+
+
+async def _sincronizar_cache_login(usuario: Usuario, nueva_sesion, expulsadas: list[str]) -> None:
+    """[v2] Tras el commit: revoca en Redis las expulsadas y cachea la nueva."""
+    await sesion_cache.revocar(expulsadas)
+    await sesion_cache.registrar(nueva_sesion.token_hash, usuario.id, usuario.negocio_id, nueva_sesion.expires_at)
 
 
 @router.post("/register", response_model=TokenResponse, status_code=201)
@@ -176,8 +191,9 @@ async def register(data: RegisterRequest, request: Request, db: AsyncSession = D
     # ese Lambda se invoca en cada conexión/reconexión de cada
     # dispositivo, así que evitar el roundtrip a Neon ahí importa.
     token = create_access_token({"sub": str(usuario.id), "negocio_id": str(negocio.id)})
-    await _registrar_sesion(db, usuario, token, config, request)
+    nueva_sesion, expulsadas = await _registrar_sesion(db, usuario, token, config, request)
     await db.commit()
+    await _sincronizar_cache_login(usuario, nueva_sesion, expulsadas)  # [v2]
 
     return TokenResponse(
         access_token=token,
@@ -214,8 +230,9 @@ async def login(data: LoginRequest, request: Request, db: AsyncSession = Depends
 
     config = await _get_config(db)
     token = create_access_token({"sub": str(usuario.id), "negocio_id": str(negocio.id)})
-    await _registrar_sesion(db, usuario, token, config, request)
+    nueva_sesion, expulsadas = await _registrar_sesion(db, usuario, token, config, request)
     await db.commit()
+    await _sincronizar_cache_login(usuario, nueva_sesion, expulsadas)  # [v2]
 
     return TokenResponse(
         access_token=token,
@@ -252,6 +269,7 @@ async def logout(
         if sesion_obj:
             sesion_obj.activo = False
             await db.commit()
+        await sesion_cache.revocar([token_hash])  # [v2] el token deja de servir YA
 
 
 @router.get("/sesiones", summary="Ver dispositivos conectados al negocio")
@@ -314,10 +332,13 @@ async def cambiar_password(
             SesionUsuario.activo == True,
         )
     )
+    revocadas = []
     for sesion in sesiones.scalars().all():
         sesion.activo = False
+        revocadas.append(sesion.token_hash)
 
     await db.commit()
+    await sesion_cache.revocar(revocadas)  # [v2]
 
 
 @router.post("/recuperar-password", status_code=200)
@@ -443,6 +464,13 @@ async def confirmar_recuperacion(
     )
 
     # Cerrar TODAS las sesiones activas del usuario
+    # [v2] Se leen los hashes antes del UPDATE para revocarlos también en Redis
+    hashes_rev = (await db.execute(
+        select(SesionUsuario.token_hash).where(
+            SesionUsuario.usuario_id == usuario.id,
+            SesionUsuario.activo == True,
+        )
+    )).scalars().all()
     await db.execute(
         update(SesionUsuario)
         .where(
@@ -453,6 +481,7 @@ async def confirmar_recuperacion(
     )
 
     await db.commit()
+    await sesion_cache.revocar(hashes_rev)  # [v2]
     return {"message": "Contraseña actualizada correctamente. Inicia sesión con tu nueva contraseña."}
 
 

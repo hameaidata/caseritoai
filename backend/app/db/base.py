@@ -1,3 +1,7 @@
+# [APRENDE] Conexión a la base de datos (Neon PostgreSQL) con SQLAlchemy async.
+# engine = el "conector" a la BD; AsyncSessionLocal = fábrica de sesiones
+# (una por request, vía get_db); Base = clase madre de todos los modelos
+# (tablas). Lo importante aquí es la estrategia de conexiones: ver abajo.
 import os
 
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine, async_sessionmaker

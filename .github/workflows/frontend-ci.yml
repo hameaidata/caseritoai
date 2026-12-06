@@ -1,4 +1,7 @@
 name: CI Frontend (Android/Expo)
+#
+# [APRENDE] CI "liviano": en cada push/PR revisa que el TypeScript compile.
+# Atrapa errores de tipos antes de gastar ~15 min en un build de Android.
 
 # Corre en cada push y pull request que toquen el frontend.
 # Solo valida (tipos + configuración de Expo) — no construye ni publica nada.

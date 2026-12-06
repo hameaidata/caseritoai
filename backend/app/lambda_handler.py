@@ -1,3 +1,8 @@
+# [APRENDE] Lambda no "escucha" un puerto como un servidor web: AWS le pasa
+# cada request como un diccionario (evento) y espera otro diccionario de
+# respuesta. FastAPI, en cambio, habla ASGI (el estándar de apps web async de
+# Python). Mangum es el traductor entre ambos mundos: la misma app FastAPI
+# corre igual en tu PC (uvicorn) y en Lambda, sin cambiar código.
 """
 Punto de entrada para AWS Lambda.
 

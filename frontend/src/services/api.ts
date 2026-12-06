@@ -2,11 +2,17 @@ import axios from 'axios';
 import { tokenStorage } from './tokenStorage';
 import { errorLogger } from './errorLogger';
 
-// Usa la URL del tunel de Cloudflare (configurada en eas.json como EXPO_PUBLIC_API_URL)
-// En dev local tambien puede apuntar al tunel; asi el APK funciona igual en ambos modos
+// URL de la API: EXPO_PUBLIC_API_URL (la define el workflow de build y eas.json).
+// [v2] Antes, si faltaba, CUALQUIER build (incluido release) caía a la IP
+// local del laptop por HTTP plano — un .aab compilado sin la variable no
+// conectaba con nada. Ahora la IP local solo se usa en desarrollo (__DEV__);
+// un build release sin la variable apunta al dominio de producción.
+const API_PRODUCCION = 'https://caseritoai.hameraidata.com';
+const API_DESARROLLO_LOCAL = 'http://192.168.18.25:8000'; // IP del laptop - cambiar si cambia la red
+
 const BASE_URL =
   process.env.EXPO_PUBLIC_API_URL ||
-  'http://192.168.18.25:8000'; // IP local del laptop - cambiar si cambia la red
+  (__DEV__ ? API_DESARROLLO_LOCAL : API_PRODUCCION);
 
 export const api = axios.create({
   baseURL: `${BASE_URL}/api/v1`,

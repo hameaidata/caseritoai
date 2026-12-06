@@ -689,6 +689,23 @@ aws lambda create-function --function-name caseritoai-ws --package-type Image `
 aws lambda wait function-active --function-name caseritoai-ws
 ```
 
+**[v2] Obligatorio — variables de entorno de `caseritoai-ws`.** El comando
+de arriba crea la función SIN variables, así que `SECRET_KEY` quedaba
+aleatoria y distinta a la de `caseritoai-api` → todo WebSocket respondía 401.
+Desde v2 el backend no arranca sin `SECRET_KEY` y el pipeline verifica que
+sea idéntica en ambas funciones. Cópiala sin mostrarla en pantalla:
+
+```powershell
+# Ojo: --environment REEMPLAZA todas las variables de caseritoai-ws.
+# Revisa primero si ya tiene alguna:
+aws lambda get-function-configuration --function-name caseritoai-ws --query "keys(Environment.Variables)"
+$sk = aws lambda get-function-configuration --function-name caseritoai-api --query "Environment.Variables.SECRET_KEY" --output text
+$rd = aws lambda get-function-configuration --function-name caseritoai-api --query "Environment.Variables.REDIS_URL" --output text
+# [v2] REDIS_URL también: con ella el WebSocket rechaza dispositivos con sesión revocada
+aws lambda update-function-configuration --function-name caseritoai-ws --environment "Variables={SECRET_KEY=$sk,REDIS_URL=$rd}"
+Remove-Variable sk, rd
+```
+
 Memoria/timeout más chicos que `caseritoai-api` (10s/256MB en vez de
 30s/512MB): este handler solo escribe/borra una fila de DynamoDB, no
 interpreta audio ni llama a OpenAI.

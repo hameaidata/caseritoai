@@ -1,3 +1,8 @@
+# [APRENDE] Un WebSocket es una conexión que queda ABIERTA entre el celular y
+# el servidor, para que el servidor pueda "empujar" mensajes sin que la app
+# pregunte (polling). Como Lambda no puede mantener conexiones abiertas, API
+# Gateway WebSocket las sostiene por nosotros y solo invoca a esta Lambda en
+# tres momentos: $connect, $disconnect y $default (mensaje entrante).
 """
 Lambda SEPARADO para las rutas de WebSocket ($connect / $disconnect / por
 defecto) de la API de tiempo real. Se despliega como una función Lambda
@@ -23,7 +28,8 @@ from datetime import datetime, timezone
 import boto3
 
 from app.core.config import settings
-from app.core.security import decode_token
+from app.core.security import decode_token, hash_token
+from app.services import sesion_cache
 
 logger = logging.getLogger(__name__)
 
@@ -50,6 +56,16 @@ def _conectar(event: dict) -> dict:
     payload = decode_token(token)
     if not payload or "negocio_id" not in payload:
         return {"statusCode": 401, "body": "Token inválido o expirado"}
+
+    # [v2] Rechaza dispositivos cuya sesión fue revocada (logout, cambio de
+    # contraseña, expulsado por el admin o por el límite de dispositivos),
+    # consultando SOLO Redis (lápida cai:rev:*) — se mantiene la decisión de
+    # no abrir conexión a Neon desde este Lambda. Si Redis no está
+    # configurado o no responde, se permite la conexión (comportamiento v1):
+    # el WebSocket solo empuja avisos de "refrescar", los datos en sí los
+    # sigue protegiendo la API, que sí valida contra Postgres.
+    if sesion_cache.estado_sync(hash_token(token), payload.get("sub", "")) == sesion_cache.REVOCADA:
+        return {"statusCode": 401, "body": "Sesión cerrada"}
 
     _tabla_conexiones().put_item(Item={
         "connection_id": connection_id,

@@ -1,0 +1,406 @@
+{
+  "info": {
+    "name": "CaseritoAI API",
+    "description": "Colección completa de endpoints de CaseritoAI (backend FastAPI en AWS Lambda). Todas las rutas usan la variable {{base_url}} y el token guardado en {{token}}.\n\nFlujo recomendado:\n1. Corre 'Login' dentro de la carpeta Auth con tus credenciales reales.\n2. En la pestaña Tests de Login ya está el script que guarda el token automáticamente en {{token}}.\n3. El resto de las carpetas ya usan Bearer {{token}} automáticamente.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "base_url", "value": "https://caseritoai.hameraidata.com/api/v1" },
+    { "key": "token", "value": "" },
+    { "key": "id_ejemplo", "value": "00000000-0000-0000-0000-000000000000" }
+  ],
+  "auth": {
+    "type": "bearer",
+    "bearer": [{ "key": "token", "value": "{{token}}", "type": "string" }]
+  },
+  "item": [
+    {
+      "name": "Auth",
+      "item": [
+        {
+          "name": "Register (crear negocio + admin)",
+          "request": {
+            "method": "POST",
+            "auth": { "type": "noauth" },
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"negocio\": {\n    \"nombre\": \"Bodega de Prueba\",\n    \"celular\": \"999999999\"\n  },\n  \"usuario\": {\n    \"nombre\": \"Hamer Jara\",\n    \"email\": \"prueba@example.com\",\n    \"password\": \"claveSegura123\"\n  }\n}" },
+            "url": "{{base_url}}/auth/register"
+          }
+        },
+        {
+          "name": "Login",
+          "request": {
+            "method": "POST",
+            "auth": { "type": "noauth" },
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"email\": \"TU_EMAIL_AQUI\",\n  \"password\": \"TU_PASSWORD_AQUI\"\n}" },
+            "url": "{{base_url}}/auth/login"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "    const data = pm.response.json();",
+                  "    pm.collectionVariables.set('token', data.access_token);",
+                  "    console.log('Token guardado en {{token}}');",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        { "name": "Logout", "request": { "method": "POST", "url": "{{base_url}}/auth/logout" } },
+        { "name": "Ver sesiones (dispositivos conectados)", "request": { "method": "GET", "url": "{{base_url}}/auth/sesiones" } },
+        {
+          "name": "Cambiar password (logueado)",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"password_actual\": \"claveActual\",\n  \"password_nuevo\": \"claveNueva123\"\n}" },
+            "url": "{{base_url}}/auth/cambiar-password"
+          }
+        },
+        {
+          "name": "Recuperar password (paso 1 - envía código)",
+          "request": {
+            "method": "POST",
+            "auth": { "type": "noauth" },
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"email\": \"TU_EMAIL_AQUI\"\n}" },
+            "url": "{{base_url}}/auth/recuperar-password"
+          }
+        },
+        {
+          "name": "Confirmar recuperación (paso 2 - código + nueva password)",
+          "request": {
+            "method": "POST",
+            "auth": { "type": "noauth" },
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"email\": \"TU_EMAIL_AQUI\",\n  \"codigo\": \"123456\",\n  \"password_nuevo\": \"claveNueva123\"\n}" },
+            "url": "{{base_url}}/auth/confirmar-recuperacion"
+          }
+        },
+        { "name": "Me (usuario actual)", "request": { "method": "GET", "url": "{{base_url}}/auth/me" } }
+      ]
+    },
+    {
+      "name": "Suscripción",
+      "item": [
+        { "name": "Planes (público)", "request": { "method": "GET", "auth": { "type": "noauth" }, "url": "{{base_url}}/suscripcion/planes" } },
+        {
+          "name": "Solicitar contacto",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"plan\": \"familiar\",\n  \"nombre\": \"Hamer Jara\",\n  \"celular\": \"999999999\"\n}" },
+            "url": "{{base_url}}/suscripcion/solicitar-contacto"
+          }
+        },
+        { "name": "Estado de mi suscripción", "request": { "method": "GET", "url": "{{base_url}}/suscripcion/estado" } },
+        { "name": "Límite de operaciones", "request": { "method": "GET", "url": "{{base_url}}/suscripcion/limite" } },
+        {
+          "name": "Pagar (Culqi)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"culqi_token\": \"tkn_test_xxxxxxxxxxxx\",\n  \"num_dispositivos\": 1\n}" },
+            "url": "{{base_url}}/suscripcion/pagar"
+          }
+        },
+        { "name": "Cancelar suscripción", "request": { "method": "POST", "url": "{{base_url}}/suscripcion/cancelar" } },
+        { "name": "[Superadmin] Stats generales", "request": { "method": "GET", "url": "{{base_url}}/suscripcion/admin/stats" } },
+        { "name": "[Superadmin] Listar negocios", "request": { "method": "GET", "url": "{{base_url}}/suscripcion/admin/negocios" } },
+        { "name": "[Superadmin] Confirmar pago manual", "request": { "method": "POST", "url": "{{base_url}}/suscripcion/admin/negocios/{{id_ejemplo}}/confirmar-pago" } },
+        {
+          "name": "[Superadmin] Set OpenAI key de un negocio",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"openai_api_key\": \"sk-xxxxxxxx\"\n}" },
+            "url": "{{base_url}}/suscripcion/admin/negocios/{{id_ejemplo}}/openai-key"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Clientes",
+      "item": [
+        {
+          "name": "Crear cliente",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"nombre\": \"Juan Pérez\",\n  \"celular\": \"999888777\",\n  \"notas\": \"Cliente frecuente\"\n}" },
+            "url": "{{base_url}}/clientes"
+          }
+        },
+        { "name": "Listar clientes", "request": { "method": "GET", "url": "{{base_url}}/clientes" } },
+        { "name": "Ver cliente", "request": { "method": "GET", "url": "{{base_url}}/clientes/{{id_ejemplo}}" } },
+        {
+          "name": "Editar cliente",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"nombre\": \"Juan Pérez Actualizado\"\n}" },
+            "url": "{{base_url}}/clientes/{{id_ejemplo}}"
+          }
+        },
+        { "name": "Eliminar cliente", "request": { "method": "DELETE", "url": "{{base_url}}/clientes/{{id_ejemplo}}" } },
+        { "name": "Movimientos del cliente", "request": { "method": "GET", "url": "{{base_url}}/clientes/{{id_ejemplo}}/movimientos" } },
+        {
+          "name": "Registrar movimiento (fiado/pago)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"tipo\": \"FIADO\",\n  \"monto\": 25.50,\n  \"descripcion\": \"2 gaseosas y pan\"\n}" },
+            "url": "{{base_url}}/clientes/{{id_ejemplo}}/movimientos"
+          }
+        },
+        { "name": "Eliminar movimiento", "request": { "method": "DELETE", "url": "{{base_url}}/clientes/{{id_ejemplo}}/movimientos/{{id_ejemplo}}" } },
+        {
+          "name": "Interpretar voz (fiado por voz)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"texto\": \"fiale a Juan 20 soles de pan y leche\"\n}" },
+            "url": "{{base_url}}/clientes/voz/interpretar"
+          }
+        },
+        { "name": "Reporte PDF del cliente", "request": { "method": "GET", "url": "{{base_url}}/clientes/{{id_ejemplo}}/reporte-pdf" } }
+      ]
+    },
+    {
+      "name": "Proveedores",
+      "item": [
+        {
+          "name": "Crear proveedor",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"nombre\": \"Distribuidora ABC\",\n  \"celular\": \"999111222\",\n  \"ruc\": \"20123456789\"\n}" },
+            "url": "{{base_url}}/proveedores"
+          }
+        },
+        { "name": "Listar proveedores", "request": { "method": "GET", "url": "{{base_url}}/proveedores" } },
+        { "name": "Ver proveedor", "request": { "method": "GET", "url": "{{base_url}}/proveedores/{{id_ejemplo}}" } },
+        {
+          "name": "Editar proveedor",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"nombre\": \"Distribuidora ABC S.A.C.\"\n}" },
+            "url": "{{base_url}}/proveedores/{{id_ejemplo}}"
+          }
+        },
+        { "name": "Eliminar proveedor", "request": { "method": "DELETE", "url": "{{base_url}}/proveedores/{{id_ejemplo}}" } },
+        { "name": "Movimientos del proveedor", "request": { "method": "GET", "url": "{{base_url}}/proveedores/{{id_ejemplo}}/movimientos" } },
+        { "name": "Eliminar movimiento", "request": { "method": "DELETE", "url": "{{base_url}}/proveedores/{{id_ejemplo}}/movimientos/{{id_ejemplo}}" } },
+        {
+          "name": "Editar movimiento",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"monto\": 150.00\n}" },
+            "url": "{{base_url}}/proveedores/{{id_ejemplo}}/movimientos/{{id_ejemplo}}"
+          }
+        },
+        {
+          "name": "Interpretar voz (compra por voz)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"texto\": \"compre 50 gaseosas a 3 soles cada una\"\n}" },
+            "url": "{{base_url}}/proveedores/voz/interpretar"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Ventas",
+      "item": [
+        { "name": "Listar ventas", "request": { "method": "GET", "url": "{{base_url}}/ventas" } },
+        {
+          "name": "Registrar venta (contado)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"tipo_pago\": \"CONTADO\",\n  \"metodo_pago\": \"EFECTIVO\",\n  \"igv\": 0,\n  \"notas\": \"Venta de prueba\",\n  \"detalles\": [\n    {\n      \"descripcion\": \"Gaseosa 500ml\",\n      \"cantidad\": 2,\n      \"precio_unitario\": 3.50,\n      \"descuento\": 0\n    }\n  ]\n}" },
+            "url": "{{base_url}}/ventas"
+          }
+        },
+        {
+          "name": "Registrar venta (crédito/fiado)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"tipo_pago\": \"CREDITO\",\n  \"cliente_id\": \"{{id_ejemplo}}\",\n  \"igv\": 0,\n  \"detalles\": [\n    {\n      \"descripcion\": \"Arroz 1kg\",\n      \"cantidad\": 1,\n      \"precio_unitario\": 5.00,\n      \"descuento\": 0\n    }\n  ]\n}" },
+            "url": "{{base_url}}/ventas"
+          }
+        },
+        { "name": "Ver venta", "request": { "method": "GET", "url": "{{base_url}}/ventas/{{id_ejemplo}}" } },
+        { "name": "Anular venta", "request": { "method": "DELETE", "url": "{{base_url}}/ventas/{{id_ejemplo}}" } },
+        {
+          "name": "Interpretar voz (venta por voz)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"texto\": \"2 gaseosas 1 chifle y 3 caramelos\"\n}" },
+            "url": "{{base_url}}/ventas/voz/interpretar"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Inventario",
+      "item": [
+        { "name": "Listar categorías", "request": { "method": "GET", "url": "{{base_url}}/inventario/categorias" } },
+        {
+          "name": "Crear categoría",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"nombre\": \"Bebidas\",\n  \"color\": \"#2563EB\",\n  \"icono\": \"beer\"\n}" },
+            "url": "{{base_url}}/inventario/categorias"
+          }
+        },
+        {
+          "name": "Editar categoría",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"nombre\": \"Bebidas y gaseosas\"\n}" },
+            "url": "{{base_url}}/inventario/categorias/{{id_ejemplo}}"
+          }
+        },
+        { "name": "Listar productos", "request": { "method": "GET", "url": "{{base_url}}/inventario/productos" } },
+        {
+          "name": "Crear producto",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"nombre\": \"Gaseosa 500ml\",\n  \"descripcion\": \"Inca Kola personal\",\n  \"codigo\": \"GAS-500\",\n  \"unidad_venta\": \"UND\",\n  \"unidad_compra\": \"UND\",\n  \"factor_conversion\": 1,\n  \"precio_venta\": 3.50,\n  \"costo_promedio\": 2.20,\n  \"stock_actual\": 50,\n  \"stock_minimo\": 10\n}" },
+            "url": "{{base_url}}/inventario/productos"
+          }
+        },
+        { "name": "Plantilla Excel de importación", "request": { "method": "GET", "url": "{{base_url}}/inventario/productos/plantilla-excel" } },
+        {
+          "name": "Importar productos desde Excel",
+          "request": {
+            "method": "POST",
+            "body": { "mode": "formdata", "formdata": [{ "key": "archivo", "type": "file", "src": [] }] },
+            "url": "{{base_url}}/inventario/productos/importar-excel"
+          }
+        },
+        { "name": "Ver producto", "request": { "method": "GET", "url": "{{base_url}}/inventario/productos/{{id_ejemplo}}" } },
+        {
+          "name": "Editar producto",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"precio_venta\": 4.00\n}" },
+            "url": "{{base_url}}/inventario/productos/{{id_ejemplo}}"
+          }
+        },
+        { "name": "Eliminar producto", "request": { "method": "DELETE", "url": "{{base_url}}/inventario/productos/{{id_ejemplo}}" } },
+        {
+          "name": "Ajuste de stock",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"cantidad\": -5,\n  \"descripcion\": \"Producto vencido, se da de baja\"\n}" },
+            "url": "{{base_url}}/inventario/productos/{{id_ejemplo}}/ajuste"
+          }
+        },
+        { "name": "Kardex del producto", "request": { "method": "GET", "url": "{{base_url}}/inventario/productos/{{id_ejemplo}}/kardex" } },
+        { "name": "Alertas de stock", "request": { "method": "GET", "url": "{{base_url}}/inventario/alertas" } }
+      ]
+    },
+    {
+      "name": "Reportes",
+      "item": [
+        { "name": "Reporte general (PDF)", "request": { "method": "GET", "url": "{{base_url}}/reportes/general?periodo=mes&formato=pdf" } },
+        { "name": "Reporte general (Excel)", "request": { "method": "GET", "url": "{{base_url}}/reportes/general?periodo=mes&formato=excel" } },
+        { "name": "Dashboard Resumen (JSON)", "request": { "method": "GET", "url": "{{base_url}}/reportes/dashboard/resumen?periodo=hoy&formato=json" } },
+        { "name": "Dashboard Fiados (JSON)", "request": { "method": "GET", "url": "{{base_url}}/reportes/dashboard/fiados?periodo=hoy&formato=json" } },
+        { "name": "Dashboard Inventario (JSON)", "request": { "method": "GET", "url": "{{base_url}}/reportes/dashboard/inventario?periodo=hoy&formato=json" } },
+        { "name": "Dashboard Resultados (JSON)", "request": { "method": "GET", "url": "{{base_url}}/reportes/dashboard/resultados?periodo=hoy&formato=json" } }
+      ]
+    },
+    {
+      "name": "Negocio",
+      "item": [
+        { "name": "Ver personalización (logo/colores)", "request": { "method": "GET", "url": "{{base_url}}/negocio/personalizacion" } },
+        {
+          "name": "Editar personalización",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"color_primario\": \"#10B981\"\n}" },
+            "url": "{{base_url}}/negocio/personalizacion"
+          }
+        },
+        { "name": "Ver configuración", "request": { "method": "GET", "url": "{{base_url}}/negocio/configuracion" } },
+        {
+          "name": "Editar configuración",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"nombre\": \"Mi Bodega Actualizada\"\n}" },
+            "url": "{{base_url}}/negocio/configuracion"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Admin (del negocio)",
+      "item": [
+        { "name": "Listar usuarios del negocio", "request": { "method": "GET", "url": "{{base_url}}/admin/usuarios" } },
+        {
+          "name": "Crear usuario (empleado)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"nombre\": \"Vendedor Uno\",\n  \"email\": \"vendedor@example.com\",\n  \"password\": \"claveVendedor123\",\n  \"es_admin\": false\n}" },
+            "url": "{{base_url}}/admin/usuarios"
+          }
+        },
+        {
+          "name": "Cambiar password de un usuario",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"password_nuevo\": \"nuevaClave123\"\n}" },
+            "url": "{{base_url}}/admin/usuarios/{{id_ejemplo}}/password"
+          }
+        },
+        { "name": "Eliminar usuario", "request": { "method": "DELETE", "url": "{{base_url}}/admin/usuarios/{{id_ejemplo}}" } },
+        { "name": "Ver sesiones activas del negocio", "request": { "method": "GET", "url": "{{base_url}}/admin/sesiones" } },
+        { "name": "Cerrar una sesión", "request": { "method": "DELETE", "url": "{{base_url}}/admin/sesiones/{{id_ejemplo}}" } },
+        { "name": "Ver configuración del sistema", "request": { "method": "GET", "url": "{{base_url}}/admin/sistema" } },
+        {
+          "name": "Editar configuración del sistema",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"trial_days\": 14\n}" },
+            "url": "{{base_url}}/admin/sistema"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Cron (interno)",
+      "item": [
+        { "name": "Revisar suscripciones vencidas", "request": { "method": "POST", "url": "{{base_url}}/cron/revisar-suscripciones" } }
+      ]
+    },
+    {
+      "name": "Sistema",
+      "item": [
+        { "name": "Health check", "request": { "method": "GET", "auth": { "type": "noauth" }, "url": "https://caseritoai.hameraidata.com/health" } }
+      ]
+    }
+  ]
+}

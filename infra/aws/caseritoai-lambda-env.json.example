@@ -1,14 +1,23 @@
 {
   "Variables": {
     "DEBUG": "false",
-    "DATABASE_URL": "postgresql+asyncpg://caseritoai:PASSWORD@ep-xxx-pooler.us-east-1.aws.neon.tech/caseritoai?ssl=require",
+    "SECRET_KEY": "genera_con: python -c \"import secrets; print(secrets.token_urlsafe(48))\"",
+    "DATABASE_URL": "postgresql+asyncpg://USUARIO:PASSWORD@ep-xxx-pooler.us-east-1.aws.neon.tech/caseritoai?ssl=require",
     "REDIS_URL": "rediss://default:PASSWORD@xxx.upstash.io:6379",
-    "SECRET_KEY": "genera_con_secrets.token_urlsafe(32)",
-    "ENABLE_INTERNAL_SCHEDULER": "false",
-    "CRON_SECRET": "genera_con_secrets.token_urlsafe(32)",
+    "REDIS_TIMEOUT_SECONDS": "0.5",
+    "SESSION_CACHE_TTL_SECONDS": "900",
+    "VALIDAR_SESIONES": "true",
     "OPENAI_API_KEY": "sk-...",
     "CULQI_PUBLIC_KEY": "pk_live_...",
     "CULQI_SECRET_KEY": "sk_live_...",
-    "RESEND_API_KEY": "re_..."
+    "RESEND_API_KEY": "",
+    "SMTP_HOST": "smtp.gmail.com",
+    "SMTP_PORT": "587",
+    "SMTP_USER": "tu_correo@gmail.com",
+    "SMTP_PASSWORD": "contraseña_de_aplicacion_de_16_letras",
+    "SMTP_FROM": "CaseritoAI <tu_correo@gmail.com>",
+    "CRON_SECRET": "genera_con: python -c \"import secrets; print(secrets.token_urlsafe(32))\"",
+    "ENABLE_INTERNAL_SCHEDULER": "false",
+    "WS_MANAGEMENT_ENDPOINT": "https://API_ID.execute-api.us-east-1.amazonaws.com/production"
   }
 }

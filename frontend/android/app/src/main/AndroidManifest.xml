@@ -15,7 +15,8 @@
   <uses-permission android:name="android.permission.RECORD_AUDIO"/>
   <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
   <uses-permission android:name="android.permission.VIBRATE"/>
-  <uses-permission android:name="android.permission.WRITE_CONTACTS"/>
+  <!-- [v2] WRITE_CONTACTS eliminado: la app solo LEE contactos (expo-contacts getContactsAsync); nunca escribe. Menos permisos sensibles = revisión de Play más simple. tools:node="remove" evita que expo-contacts lo vuelva a inyectar al fusionar manifests. -->
+  <uses-permission android:name="android.permission.WRITE_CONTACTS" tools:node="remove"/>
   <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" tools:node="remove"/>
   <queries>
     <intent>

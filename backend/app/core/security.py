@@ -1,3 +1,4 @@
+import hashlib
 from datetime import datetime, timedelta
 from typing import Optional
 from jose import JWTError, jwt
@@ -21,6 +22,12 @@ def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -
     expire = datetime.utcnow() + (expires_delta or timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES))
     to_encode.update({"exp": expire})
     return jwt.encode(to_encode, settings.SECRET_KEY, algorithm=ALGORITHM)
+
+
+def hash_token(token: str) -> str:
+    """[v2] SHA-256 del JWT: así se identifica una sesión en Postgres
+    (sesiones_usuario.token_hash) y en Redis, sin guardar el token en claro."""
+    return hashlib.sha256(token.encode()).hexdigest()
 
 
 def decode_token(token: str) -> Optional[dict]:

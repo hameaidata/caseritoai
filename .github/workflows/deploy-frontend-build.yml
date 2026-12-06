@@ -1,10 +1,20 @@
 name: CaseritoAI Frontend — build nativo y submit a Play Store
+#
+# [APRENDE] Este workflow convierte el código de la app (React Native/Expo) en
+# un .aab (Android App Bundle, el formato que exige Google Play), lo FIRMA con
+# la keystore (la "firma digital" que prueba que la app es tuya — si se
+# pierde, no puedes actualizar la app nunca más) y lo sube a Play Console.
+# Se compila con Gradle (la herramienta de build de Android) directamente en
+# el runner, sin EAS Build, para no depender de su cuota.
 
-# Solo main dispara esto, y solo cuando cambia algo que EAS Update (OTA)
-# no puede cubrir: versión/versionCode, permisos, plugins nativos o
-# dependencias (que podrían traer código nativo nuevo). Para cambios de
-# solo JS/estilos/textos, ver deploy-frontend-ota.yml — no hace falta un
-# build nuevo para eso.
+# Solo main dispara esto.
+#
+# [v2] Antes solo corría si cambiaba app.json/package*.json/android/**, y el
+# comentario remitía a un "deploy-frontend-ota.yml" que NUNCA existió (no hay
+# expo-updates instalado). Resultado: un fix de pantalla (app/**, src/**)
+# subido a main no llegaba a nadie. Ahora cualquier cambio del frontend que
+# afecte al bundle dispara un build nuevo a Internal testing. Si en el futuro
+# se agrega EAS Update (OTA), volver a acotar estos paths.
 #
 # El .aab se compila y firma DIRECTAMENTE en este runner con Gradle (no se
 # usa EAS Build, que tiene cuota paga en el plan gratis). Si el secret
@@ -19,12 +29,23 @@ on:
   push:
     branches: [main]
     paths:
+      - "frontend/app/**"          # [v2]
+      - "frontend/src/**"          # [v2]
+      - "frontend/assets/**"       # [v2]
+      - "frontend/babel.config.js" # [v2]
+      - "frontend/patches/**"      # [v2]
       - "frontend/app.json"
       - "frontend/package.json"
       - "frontend/package-lock.json"
       - "frontend/android/**"
       - ".github/workflows/deploy-frontend-build.yml"
   workflow_dispatch: {}
+
+# [v2] Si llegan dos pushes seguidos, solo se compila el último (el anterior
+# quedaría obsoleto igual y gastaría ~15 min de runner).
+concurrency:
+  group: android-build-main
+  cancel-in-progress: true
 
 jobs:
   quality-gate:
@@ -81,6 +102,8 @@ jobs:
         working-directory: frontend
         run: npm ci
 
+      # [APRENDE] Google Play exige que cada .aab tenga un versionCode MAYOR al
+      # anterior; usar el número de corrida del workflow lo garantiza solo.
       - name: Calcular versionCode / versionName
         id: version
         working-directory: frontend
@@ -94,6 +117,27 @@ jobs:
           echo "code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
           echo "Version a compilar: $VERSION_NAME ($VERSION_CODE)"
 
+      # [v2] Nuevo. build.gradle firma el release con debug.keystore EN
+      # SILENCIO si falta la keystore de release — Play rechazaría ese .aab
+      # (o peor, si fuera la primera subida, quedaría atada a la clave de
+      # debug). Acá se corta antes de compilar.
+      - name: Validar secrets de firma
+        env:
+          KS: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          faltan=""
+          [ -z "$KS" ] && faltan="$faltan ANDROID_KEYSTORE_BASE64"
+          [ -z "$KS_PASS" ] && faltan="$faltan ANDROID_KEYSTORE_PASSWORD"
+          [ -z "$KEY_ALIAS" ] && faltan="$faltan ANDROID_KEY_ALIAS"
+          [ -z "$KEY_PASS" ] && faltan="$faltan ANDROID_KEY_PASSWORD"
+          if [ -n "$faltan" ]; then echo "::error::Faltan secrets de firma:$faltan"; exit 1; fi
+          echo "Secrets de firma presentes."
+
+      # [APRENDE] La keystore vive en GitHub como texto base64 (secret) y se
+      # reconstruye como archivo solo durante este job; luego se borra (if: always()).
       - name: Escribir keystore de firma (temporal, solo para este job)
         working-directory: frontend/android/app
         run: echo '${{ secrets.ANDROID_KEYSTORE_BASE64 }}' | base64 -d > release.keystore
@@ -105,6 +149,8 @@ jobs:
         working-directory: frontend/android
         run: chmod +x ./gradlew
 
+      # [APRENDE] Las variables EXPO_PUBLIC_* se 'hornean' dentro del bundle JS al
+      # compilar: la app instalada ya sabe a qué API y WebSocket conectarse.
       - name: Compilar y firmar el .aab con Gradle
         working-directory: frontend/android
         env:
@@ -115,12 +161,17 @@ jobs:
           # sensible) para no repetir el valor real en el código - debe
           # estar configurada en Settings > Secrets and variables > Actions
           # > pestaña "Variables" > EXPO_PUBLIC_WS_URL.
-          EXPO_PUBLIC_WS_URL: ${{ vars.EXPO_PUBLIC_WS_URL }}
+          # [v2] Fallback al endpoint de producción conocido (el mismo de
+          # eas.json): antes, si la Variable no existía, el .aab salía SIN
+          # tiempo real y nadie se enteraba.
+          EXPO_PUBLIC_WS_URL: ${{ vars.EXPO_PUBLIC_WS_URL || 'wss://0kxbai09nf.execute-api.us-east-1.amazonaws.com/production' }}
           ANDROID_RELEASE_STORE_FILE: release.keystore
           ANDROID_RELEASE_STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
+          # [v2] Deja constancia en el log de a qué backend apunta este build
+          echo "API: $EXPO_PUBLIC_API_URL | WS: $EXPO_PUBLIC_WS_URL"
           ./gradlew bundleRelease \
             -PVERSION_CODE=${{ steps.version.outputs.code }} \
             -PVERSION_NAME=${{ steps.version.outputs.name }}

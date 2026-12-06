@@ -9,7 +9,7 @@ import logging
 import httpx
 from uuid import UUID
 from datetime import date, datetime, timezone, timedelta
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func
 
@@ -80,9 +80,19 @@ def _resolver_claves_culqi(cfg: ConfiguracionSistema | None) -> tuple[str, str]:
     return public_key, secret_key
 
 
+# [v2] Cuánto tiempo pueden cachear CloudFront y el celular la lista de planes.
+# [APRENDE] Es el ÚNICO endpoint público e idéntico para todos los usuarios
+# (precios + clave PÚBLICA de Culqi, que está hecha para ir al cliente), así
+# que es seguro cachearlo. 5 minutos: un cambio de precio desde el panel de
+# admin tarda como máximo eso en verse. `s-maxage` aplica a CloudFront,
+# `max-age` al celular.
+CACHE_PLANES = "public, max-age=300, s-maxage=300"
+
+
 @router.get("/planes", response_model=PlanesResponse)
-async def obtener_planes(db: AsyncSession = Depends(get_db)):
+async def obtener_planes(response: Response, db: AsyncSession = Depends(get_db)):
     """Lista los 4 planes disponibles con precios actuales."""
+    response.headers["Cache-Control"] = CACHE_PLANES  # [v2]
     r = await db.execute(select(ConfiguracionSistema).where(ConfiguracionSistema.id == 1))
     cfg = r.scalar_one_or_none()
 

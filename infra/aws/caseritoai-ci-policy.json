@@ -24,16 +24,19 @@
       "Resource": "arn:aws:ecr:*:*:repository/caseritoai-api"
     },
     {
-      "Sid": "CaseritoaiLambdaDeploy",
+      "Sid": "CaseritoaiLambdaDeployV2",
       "Effect": "Allow",
       "Action": [
         "lambda:UpdateFunctionCode",
+        "lambda:PublishVersion",
         "lambda:GetFunction",
         "lambda:GetFunctionConfiguration",
-        "lambda:UpdateFunctionConfiguration",
-        "lambda:PublishVersion"
+        "lambda:GetFunctionUrlConfig"
       ],
-      "Resource": "arn:aws:lambda:*:*:function:caseritoai-api"
+      "Resource": [
+        "arn:aws:lambda:*:*:function:caseritoai-api",
+        "arn:aws:lambda:*:*:function:caseritoai-ws"
+      ]
     }
   ]
 }

@@ -3,6 +3,7 @@ import logging
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from sqlalchemy import select, text
 
 from app.core.config import settings
@@ -106,10 +107,39 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.BACKEND_CORS_ORIGINS,
-    allow_credentials=True,
+    # [v2] Antes True. La app autentica con JWT en el header Authorization,
+    # no con cookies, así que no necesita credenciales CORS — y "*" + True
+    # es una combinación que los navegadores rechazan / es insegura.
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# [v2] Compresión gzip de respuestas >= 1 KB (listas de clientes/ventas,
+# reportes, personalización con logo y QR en base64). Un JSON se reduce
+# típicamente a una fracción de su tamaño: menos datos móviles y respuestas
+# más rápidas en redes lentas.
+# [APRENDE] CloudFront NO comprime cuando la cache policy es CachingDisabled
+# (la de la API), así que la compresión tiene que hacerla el origen. Mangum
+# detecta el cuerpo binario y lo envía en base64; la Function URL lo decodifica.
+app.add_middleware(GZipMiddleware, minimum_size=1024)
+
+
+@app.middleware("http")
+async def _cache_control_por_defecto(request, call_next):
+    """
+    [v2] Toda respuesta SIN Cache-Control explícito sale con `no-store`.
+    [APRENDE] Defensa en profundidad: la API devuelve datos privados de cada
+    negocio. Si alguien cambiara por error la cache policy de CloudFront, este
+    header impide que un proxy o CloudFront guarde la respuesta de una bodega y
+    se la sirva a otra. Solo los endpoints públicos e iguales para todos (hoy:
+    /api/v1/suscripcion/planes) declaran su propio Cache-Control cacheable.
+    """
+    response = await call_next(request)
+    if "cache-control" not in response.headers:
+        response.headers["Cache-Control"] = "no-store"
+    return response
+
 
 app.include_router(api_router)
 

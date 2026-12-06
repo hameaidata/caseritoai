@@ -1,3 +1,5 @@
+> **[v2] DOCUMENTO OBSOLETO (histórico).** Describe un plan con ECS Fargate + RDS + ElastiCache que **nunca fue la arquitectura en producción**. La arquitectura real es AWS Lambda (`caseritoai-api` + `caseritoai-ws`) + CloudFront + Neon + DynamoDB + API Gateway WebSocket: ver `README_DEPLOY.md` y `CHANGELOG_V2.md`.
+
 # Arquitectura AWS — CaseritoAI
 ## Principio: escalar poco a poco, minimizar costo inicial
 
