@@ -30,6 +30,7 @@
     "expo-router": "~6.0.24",
     "expo-sharing": "~14.0.8",
     "react": "19.1.0",
+    "react-dom": "19.1.0",
     "react-hook-form": "^7.52.0",
     "react-native": "0.81.5",
     "react-native-gesture-handler": "~2.28.0",
