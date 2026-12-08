@@ -13,7 +13,7 @@ Endpoints:
   GET  /admin/sistema             → config global de la plataforma (solo es_superadmin)
   PATCH /admin/sistema            → editar claves de Culqi/OpenAI y precios (solo es_superadmin)
 """
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from uuid import UUID
@@ -23,9 +23,9 @@ from typing import Optional
 from app.db.base import get_db
 from app.models.usuario import Usuario
 from app.models.configuracion import SesionUsuario, ConfiguracionSistema
-from app.core.security import get_password_hash, verify_password
+from app.core.security import get_password_hash, hash_token
 from app.api.v1.deps import get_current_usuario
-from app.services import sesion_cache
+from app.services import sesion_cache, dispositivos
 
 router = APIRouter(prefix="/admin", tags=["Admin"])
 
@@ -269,36 +269,39 @@ async def desactivar_usuario(
 
 @router.get("/sesiones")
 async def listar_sesiones_negocio(
+    request: Request,
     current_user: Usuario = Depends(get_current_usuario),
     db: AsyncSession = Depends(get_db),
 ):
-    """Lista todos los dispositivos conectados al negocio ahora mismo."""
+    """Dispositivos conectados al negocio ahora mismo: UNA fila por teléfono.
+
+    [v2.1] Antes: una fila por sesión (el mismo celular aparecía 3 veces),
+    incluía sesiones vencidas y "este dispositivo" marcaba todas las sesiones
+    del mismo usuario. Ahora "es_yo" es la sesión del token de esta petición
+    (o el mismo teléfono por X-Device-Id).
+    """
     _solo_admin(current_user)
-
-    result = await db.execute(
-        select(SesionUsuario, Usuario)
-        .join(Usuario, Usuario.id == SesionUsuario.usuario_id)
-        .where(
-            SesionUsuario.negocio_id == current_user.negocio_id,
-            SesionUsuario.activo == True,
-        )
-        .order_by(SesionUsuario.last_used_at.desc())
-    )
-    rows = result.all()
-
+    vigentes = await dispositivos.sesiones_vigentes(db, current_user.negocio_id)
+    await db.commit()
+    filas = dispositivos.agrupar_por_dispositivo(vigentes)
+    usuarios = dict((await db.execute(
+        select(Usuario.id, Usuario).where(Usuario.negocio_id == current_user.negocio_id))).all())
+    token = (request.headers.get("Authorization") or "").removeprefix("Bearer ").strip()
+    mi_hash = hash_token(token) if token else None
+    mi_dev = dispositivos.device_id(request)
     return [
         {
             "sesion_id": str(s.id),
             "usuario_id": str(s.usuario_id),
-            "usuario_nombre": u.nombre,
-            "usuario_email": u.email,
+            "usuario_nombre": usuarios[s.usuario_id].nombre if s.usuario_id in usuarios else "—",
+            "usuario_email": usuarios[s.usuario_id].email if s.usuario_id in usuarios else "—",
             "dispositivo": s.dispositivo,
             "ip_address": s.ip_address,
             "created_at": s.created_at,
             "last_used_at": s.last_used_at,
-            "es_yo": s.usuario_id == current_user.id,
+            "es_yo": s.token_hash == mi_hash or (mi_dev is not None and s.device_id == mi_dev),
         }
-        for s, u in rows
+        for s in filas
     ]
 
 
@@ -322,11 +325,18 @@ async def cerrar_sesion(
     if not sesion:
         raise HTTPException(status_code=404, detail="Sesión no encontrada")
 
-    sesion.activo = False
+    # [v2.1] Se expulsa el TELÉFONO: todas sus sesiones (si tiene device_id).
+    cerrar = [sesion]
+    if sesion.device_id:
+        cerrar = list((await db.execute(select(SesionUsuario).where(
+            SesionUsuario.negocio_id == current_user.negocio_id, SesionUsuario.activo == True,  # noqa: E712
+            SesionUsuario.device_id == sesion.device_id))).scalars().all())
+    for s in cerrar:
+        s.activo = False
     await db.commit()
     # [v2] "Expulsar dispositivo" ahora sí lo desconecta: en v1 el celular
     # expulsado seguía operando hasta que su token venciera (7 días).
-    await sesion_cache.revocar([sesion.token_hash])
+    await sesion_cache.revocar([s.token_hash for s in cerrar])
 
 
 async def _get_o_crear_config_sistema(db: AsyncSession) -> ConfiguracionSistema:

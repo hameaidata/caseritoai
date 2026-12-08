@@ -20,7 +20,7 @@ from app.schemas.auth import (
 )
 from app.api.v1.deps import get_current_usuario
 from app.services.email_service import enviar_codigo_recuperacion
-from app.services import sesion_cache, cuenta_service
+from app.services import sesion_cache, cuenta_service, dispositivos
 
 # [v2.1] Límites anti-abuso de la recuperación de contraseña
 RECUPERACION_VIGENCIA_MIN = 15      # minutos que vale un código
@@ -114,25 +114,9 @@ async def _registrar_sesion(
     operando con su token.
     """
     max_disp = await _get_max_dispositivos(db, usuario.negocio_id, config)
-
-    # Sesiones activas del negocio, ordenadas de más antigua a más reciente
-    sesiones_result = await db.execute(
-        select(SesionUsuario)
-        .where(
-            SesionUsuario.negocio_id == usuario.negocio_id,
-            SesionUsuario.activo == True,
-        )
-        .order_by(SesionUsuario.created_at.asc())
-    )
-    sesiones_activas = sesiones_result.scalars().all()
-
-    # Si alcanzó el límite, expulsar las más antiguas para dejar espacio
-    expulsadas: list[str] = []
-    if len(sesiones_activas) >= max_disp:
-        a_expulsar = sesiones_activas[:len(sesiones_activas) - max_disp + 1]
-        for sesion in a_expulsar:
-            sesion.activo = False
-            expulsadas.append(sesion.token_hash)
+    # [v2.1] El límite cuenta TELÉFONOS (device_id), no sesiones: ver app/services/dispositivos.py
+    dev = dispositivos.device_id(request)
+    expulsadas = await dispositivos.liberar_cupo(db, usuario.negocio_id, usuario.id, dev, max_disp)
 
     expires_at = datetime.utcnow() + timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
     nueva_sesion = SesionUsuario(
@@ -140,8 +124,9 @@ async def _registrar_sesion(
         negocio_id=usuario.negocio_id,
         token_hash=_hash_token(token),
         activo=True,
-        dispositivo=request.headers.get("User-Agent", "desconocido")[:200] if request else None,
-        ip_address=request.client.host if request and request.client else None,
+        dispositivo=dispositivos.nombre_dispositivo(request),
+        ip_address=dispositivos.ip_cliente(request),
+        device_id=dev,
         expires_at=expires_at,
     )
     db.add(nueva_sesion)
@@ -298,13 +283,9 @@ async def mis_sesiones(
     config = await _get_config(db)
     max_disp = await _get_max_dispositivos(db, current_user.negocio_id, config)
 
-    result = await db.execute(
-        select(SesionUsuario).where(
-            SesionUsuario.negocio_id == current_user.negocio_id,
-            SesionUsuario.activo == True,
-        ).order_by(SesionUsuario.created_at.desc())
-    )
-    sesiones = result.scalars().all()
+    # [v2.1] Solo sesiones vigentes, una por dispositivo.
+    sesiones = dispositivos.agrupar_por_dispositivo(await dispositivos.sesiones_vigentes(db, current_user.negocio_id))
+    await db.commit()
     return {
         "max_dispositivos": max_disp,
         "dispositivos_activos": len(sesiones),

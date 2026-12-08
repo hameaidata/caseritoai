@@ -186,6 +186,21 @@ Cinco reportes mensuales en PDF (A4) y Excel, según el diseño aprobado en el l
 
 **Bug encontrado por los tests:** `SUM(...) FILTER` devuelve NULL (no 0) cuando todas las líneas de una venta son exoneradas, y se le calculaba IGV a productos exonerados. Corregido con `COALESCE`.
 
+## 1.8 Control de dispositivos conectados (límite del plan) — v2.1
+
+**Problema:** un solo celular aparecía 3 veces en *Panel de administración → Dispositivos*, y las 3 decían "(este dispositivo)". Cada inicio de sesión creaba una sesión nueva y el límite contaba **sesiones**, no teléfonos. Además se contaban sesiones ya vencidas, "este dispositivo" comparaba el usuario (no la sesión) y la IP guardada era la de CloudFront (18.68.x.x).
+
+**Ahora** (`app/services/dispositivos.py`, migración `0012`):
+- La app envía `X-Device-Id` (hash del Android ID, sobrevive a reinstalaciones) y `X-Device-Name` ("Samsung SM-A155M") en cada petición (`frontend/src/services/dispositivo.ts`, dependencia `expo-application`).
+- El límite del plan cuenta **teléfonos distintos**. Si el mismo teléfono vuelve a entrar, su sesión nueva **reemplaza** la anterior y no consume cupo.
+- Las sesiones vencidas se apagan y no cuentan.
+- Si entra un teléfono **nuevo** y no hay cupo, sale el dispositivo que entró hace más tiempo (todas sus sesiones).
+- Las sesiones antiguas sin identificador (app anterior) del mismo usuario se cierran al entrar con la app nueva; las de otros usuarios no se tocan.
+- `/admin/sesiones` y `/auth/sesiones`: una fila por teléfono; "(este dispositivo)" marca solo la sesión de la petición actual. Expulsar un teléfono cierra todas sus sesiones.
+- IP real del cliente desde `CloudFront-Viewer-Address`.
+- Pruebas: `tests/test_dispositivos_v2.py` (6 casos contra Postgres real).
+- **Play Console:** actualizar Seguridad de los datos → "Dispositivo u otros IDs" (ver `PLAY_CONSOLE.md` §3).
+
 ## 2. Pipeline backend (`.github/workflows/deploy-caseritoai.yml`)
 
 | # | Cambio | Por qué |

@@ -1,6 +1,7 @@
 import axios from 'axios';
 import { tokenStorage } from './tokenStorage';
 import { errorLogger } from './errorLogger';
+import { obtenerDispositivo } from './dispositivo';
 
 // URL de la API: EXPO_PUBLIC_API_URL (la define el workflow de build y eas.json).
 // [v2] Antes, si faltaba, CUALQUIER build (incluido release) caía a la IP
@@ -27,6 +28,10 @@ export const api = axios.create({
 api.interceptors.request.use(async (config) => {
   const token = await tokenStorage.obtener();
   if (token) config.headers.Authorization = `Bearer ${token}`;
+  // [v2.1] El plan limita teléfonos: el backend identifica este equipo con estos headers.
+  const disp = await obtenerDispositivo();
+  config.headers['X-Device-Id'] = disp.id;
+  config.headers['X-Device-Name'] = disp.nombre;
   return config;
 });
 

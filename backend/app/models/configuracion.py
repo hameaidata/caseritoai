@@ -101,6 +101,9 @@ class SesionUsuario(Base):
     activo: Mapped[bool] = mapped_column(Boolean, default=True)
     dispositivo: Mapped[str] = mapped_column(String(200), nullable=True)   # "Android / Expo Go"
     ip_address: Mapped[str] = mapped_column(String(50), nullable=True)
+    # [v2.1] Huella del teléfono (Android ID con hash, header X-Device-Id). El
+    # límite del plan cuenta dispositivos distintos, no sesiones. Migración 0012.
+    device_id: Mapped[str] = mapped_column(String(64), nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

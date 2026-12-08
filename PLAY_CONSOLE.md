@@ -68,7 +68,7 @@ Respuestas generales:
 | Audio | Grabaciones de voz | Sí | Opcional | Funcionalidad | Se envían a transcripción (OpenAI Whisper) y **no se almacenan** → marca "procesado de forma efímera" |
 | Fotos | Fotos | Sí | Opcional | Funcionalidad | Logo del negocio y QR de Yape/Plin |
 | Info y rendimiento de la app | — | **No** | — | — | No hay Crashlytics, Sentry ni analytics |
-| Identificadores del dispositivo | — | **No** | — | — | Sin ID de publicidad (declara también "La app no usa ID de publicidad") |
+| Identificadores del dispositivo | Dispositivo u otros IDs | **Sí** | Obligatorio | Funcionalidad de la app, seguridad y cumplimiento (administración de la cuenta) | Huella (hash) del Android ID + modelo del teléfono, para hacer cumplir el **límite de dispositivos del plan** (v2.1). **No** es el ID de publicidad: declara también "La app no usa ID de publicidad". Cifrado en tránsito; se borra con la cuenta. No se comparte |
 
 > Si mañana agregas analytics, notificaciones push remotas con token de Expo, o cualquier SDK de terceros, **actualiza esta tabla antes de publicar**. Esa es la causa número 1 de las observaciones.
 
