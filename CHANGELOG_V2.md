@@ -204,6 +204,23 @@ Cinco reportes mensuales en PDF (A4) y Excel, según el diseño aprobado en el l
 - Pruebas: `tests/test_dispositivos_v2.py` (12 casos contra Postgres real).
 - **Play Console:** Seguridad de los datos → "Dispositivo u otros IDs" (ver `PLAY_CONSOLE.md` §3).
 
+## 1.9 Clientes compartidos entre celulares, "Error al guardar" y lentitud — v2.1
+
+**Clientes** (`endpoints/clientes.py`, `schemas/cliente.py`):
+- El celular se normaliza (solo dígitos, sin +51/0051): "+51 987 654 321" de la agenda y "987654321" son el mismo cliente. Números imposibles → mensaje claro (422), no "Error al guardar".
+- Duplicado → "Ya existe un cliente con ese celular: Rosa Pérez". También al editar.
+- Código `CLI-xxxxxx` = mayor número del negocio + 1, con candado por negocio (dos celulares guardando a la vez no repiten código).
+- Crear **y editar** avisa en tiempo real a los demás celulares **del mismo negocio** (`cliente_creado`, `cliente_actualizado`). Privacidad: el mismo celular puede ser cliente de dos bodegas; ninguna ve ni edita el de la otra (probado).
+
+**Rendimiento:**
+- `realtime_service.notificar_negocio`: antes bloqueaba el servidor en cada guardado (cliente boto3 nuevo cada vez + envíos en serie) y un error de red devolvía "Error al guardar" aunque el dato SÍ se guardó. Ahora: clientes reutilizados, envíos en paralelo en un hilo, tope de 3 s y nunca rompe el guardado.
+- `sesion_cache`: si Redis falla, se pausa 60 s y se valida en Postgres (antes cada petición volvía a esperar a Redis). La revocación se intenta siempre.
+- `app/core/medicion.py`: cada petición registra en CloudWatch tiempo total, tiempo en BD y consultas, y responde con `Server-Timing`. Ver con `python infra/scripts/caseritoai_infra.py rendimiento`.
+
+**App:** mensajes de error reales en todas las pantallas de guardado (`mensajeErrorApi`), contactos normalizados igual que el backend, y la lista/perfil de clientes se refrescan cuando otro celular crea o edita.
+
+Pruebas: `tests/test_clientes_v2.py` (15 casos).
+
 ## 2. Pipeline backend (`.github/workflows/deploy-caseritoai.yml`)
 
 | # | Cambio | Por qué |

@@ -110,7 +110,7 @@ def test_negocio_a_no_puede_leer_ni_modificar_datos_de_negocio_b():
             ]
 
             # objetos PROPIOS de A, para atacar referencias por el costado
-            r = await c.post(f"{V}/clientes", headers=h, json={"nombre": "Cliente de A", "celular": "988"})
+            r = await c.post(f"{V}/clientes", headers=h, json={"nombre": "Cliente de A", "celular": "988000111"})
             assert r.status_code == 201, r.text
             cli_a = r.json()["id"]
             r = await c.post(f"{V}/inventario/productos", headers=h,

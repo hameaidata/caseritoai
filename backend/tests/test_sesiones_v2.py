@@ -24,14 +24,14 @@ def redis_falso(monkeypatch):
     servidor = fakeredis.FakeServer()
     cliente = fakeredis.aioredis.FakeRedis(server=servidor, decode_responses=True)
     cliente_sync = fakeredis.FakeRedis(server=servidor, decode_responses=True)
-    monkeypatch.setattr(sesion_cache, "_cliente_async", lambda: cliente)
+    monkeypatch.setattr(sesion_cache, "_cliente_async", lambda **k: cliente)
     monkeypatch.setattr(sesion_cache, "_cliente_sincrono", lambda: cliente_sync)
     return cliente
 
 
 @pytest.fixture
 def sin_redis(monkeypatch):
-    monkeypatch.setattr(sesion_cache, "_cliente_async", lambda: None)
+    monkeypatch.setattr(sesion_cache, "_cliente_async", lambda **k: None)
     monkeypatch.setattr(sesion_cache, "_cliente_sincrono", lambda: None)
 
 
