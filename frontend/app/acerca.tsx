@@ -14,7 +14,7 @@ import { useAuthStore } from '../src/store/authStore';
 const VERSION = Constants.expoConfig?.version ?? '';
 const SOPORTE_WS = '51975682160';
 const EMAIL_SOPORTE = 'info@hameraidata.com';
-const SITIO_WEB = 'https://hameraidata.com/';
+const SITIO_WEB = 'https://caserito.hameraidata.com/';
 const LINKEDIN = 'https://www.linkedin.com/company/hamer-ai-data';
 
 // [v2] La política de privacidad vive en la web (/privacidad), única fuente de verdad.
