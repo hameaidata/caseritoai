@@ -145,6 +145,7 @@ export default function RootLayout() {
           <Stack.Screen name="eliminar-cuenta" />
           <Stack.Screen name="sistema" />
           <Stack.Screen name="negocios" />
+          <Stack.Screen name="reportes-contables" />
         </Stack>
 
         {/* Se muestra encima SOLO mientras se valida la sesion guardada al

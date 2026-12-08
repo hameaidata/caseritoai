@@ -1,20 +1,37 @@
 /**
- * Cobro de suscripción con Culqi (Checkout Custom).
+ * Cobro de suscripción con Culqi (Checkout Custom + Culqi3DS).
  *
  * Por qué WebView: React Native no puede usar el script de Culqi Checkout
- * directamente (está pensado para un navegador). Culqi tampoco expone una
- * forma segura de tokenizar tarjetas con una simple llamada HTTP desde la
- * app — el número de tarjeta debe pasar por el formulario oficial de Culqi
- * para mantenerlo fuera de nuestro código (cumplimiento PCI). La forma
- * soportada para apps nativas es cargar su Checkout Custom dentro de un
- * WebView: la tarjeta nunca toca nuestro JS ni nuestro backend, solo vemos
- * el token de un solo uso que Culqi genera al terminar.
+ * directamente (está pensado para un navegador). La tarjeta debe pasar por el
+ * formulario oficial de Culqi para quedar fuera de nuestro código (PCI): la
+ * tarjeta nunca toca nuestro JS ni nuestro backend, solo el token de un solo uso.
+ *
+ * [v2.1] Flujo completo con 3D Secure (obligatorio en Culqi):
+ *   1. El WebView abre el Checkout y genera la huella del dispositivo (Culqi3DS).
+ *   2. Con el token, la app llama a procesarPago() → backend → Culqi.
+ *   3. Si Culqi pide 3DS (el backend responde requiere_3ds), el WebView muestra
+ *      la validación del banco (Culqi3DS.initAuthentication) y devuelve
+ *      parameters3DS; la app reintenta el MISMO cargo con esos datos.
+ * El WebView se carga con baseUrl = nuestro dominio: Culqi3DS solo acepta
+ * mensajes del mismo origen (window.location.origin) y pide un returnUrl real.
  */
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import { Modal, View, Text, StyleSheet, TouchableOpacity, ActivityIndicator } from 'react-native';
 import { WebView, WebViewMessageEvent } from 'react-native-webview';
 import { Ionicons } from '@expo/vector-icons';
 import { Colors, Typography, Spacing, moderateScale } from '../../theme';
+
+// Origen desde el que "corre" la página del checkout (ver comentario de arriba).
+const ORIGEN_PAGO = 'https://caseritoai.hameraidata.com';
+
+export interface Autenticacion3DS {
+  eci: string; xid?: string; cavv: string; protocolVersion: string; directoryServerTransactionId?: string;
+}
+
+export interface ResultadoPago {
+  requiere_3ds: boolean;
+  mensaje?: string;
+}
 
 interface CulqiCheckoutProps {
   visible: boolean;
@@ -22,34 +39,27 @@ interface CulqiCheckoutProps {
   amountCents: number;   // monto en céntimos, ya calculado por el backend
   title: string;          // nombre del plan, se muestra en el formulario
   email?: string;
-  onToken: (tokenId: string) => void;
+  // Llama al backend (POST /suscripcion/pagar). Debe lanzar el error de axios si falla.
+  procesarPago: (token: string, device: string | null, auth3ds?: Autenticacion3DS) => Promise<ResultadoPago>;
+  onExito: (mensaje: string) => void;
   onCancel: () => void;
   onError: (mensaje: string) => void;
-  // Se dispara cuando la PLATAFORMA de Culqi no llega a mostrarse (sin
-  // internet, dominio bloqueado, el WebView falla, o tarda demasiado en
-  // cargar) — distinto de onError, que es para cuando el formulario sí se
-  // mostró pero el pago en sí fue rechazado/falló. La pantalla que use este
-  // componente debe usar esto para ofrecer el contacto por correo en vez de
-  // un simple mensaje de error, ya que acá el usuario ni siquiera pudo
-  // intentar pagar.
+  // La PLATAFORMA de Culqi no llegó a mostrarse (sin internet, dominio
+  // bloqueado, WebView colgado) — distinto de onError (pago rechazado).
   onFalloPlataforma: (mensaje: string) => void;
 }
 
-// Si en este tiempo el formulario de Culqi no terminó de cargar (WebView
-// colgado, script de Culqi que nunca responde), se asume que la plataforma
-// no está disponible y se ofrece el contacto por correo en vez de dejar al
-// usuario mirando un spinner indefinidamente.
 const TIMEOUT_CARGA_MS = 15000;
+
+type Fase = 'formulario' | 'procesando' | '3ds';
 
 function construirHtml(params: {
   publicKey: string; amountCents: number; title: string; email?: string;
 }): string {
   const { publicKey, amountCents, title, email } = params;
-  // JSON.stringify escapa comillas/caracteres especiales de forma segura
-  // para incrustar estos valores dentro del script.
   const tituloJson = JSON.stringify(title);
   const clientJson = JSON.stringify(email ? { email } : {});
-
+  const pkJson = JSON.stringify(publicKey);
   return `<!DOCTYPE html>
 <html lang="es">
 <head>
@@ -69,79 +79,81 @@ function construirHtml(params: {
   <div id="culqi-container">
     <div class="estado" id="estado-carga">Cargando formulario de pago seguro…</div>
   </div>
-
   <script src="https://js.culqi.com/checkout-js"></script>
+  <script src="https://3ds.culqi.com"></script>
   <script>
     function enviarARN(payload) {
-      if (window.ReactNativeWebView) {
-        window.ReactNativeWebView.postMessage(JSON.stringify(payload));
-      }
+      if (window.ReactNativeWebView) window.ReactNativeWebView.postMessage(JSON.stringify(payload));
     }
 
+    // ── [v2.1] Culqi3DS: huella del dispositivo + validación del banco ──
+    var huellaPromesa = Promise.resolve(null);
     try {
-      var settings = {
-        title: ${tituloJson},
-        currency: "PEN",
-        amount: ${amountCents}
-      };
+      Culqi3DS.publicKey = ${pkJson};
+      huellaPromesa = Culqi3DS.generateDevice().catch(function () { return null; });
+    } catch (e) { /* sin 3DS disponible: el cobro sigue, Culqi decidirá */ }
 
-      var client = ${clientJson};
+    window.iniciar3DS = function (token) {
+      try {
+        Culqi3DS.reset();
+        Culqi3DS.settings = {
+          charge: { totalAmount: ${amountCents}, returnUrl: window.location.origin, currency: "PEN" },
+          card: { email: ${JSON.stringify(email || '')} }
+        };
+        Culqi3DS.options = {
+          showModal: true, showLoading: true, showIcon: true,
+          closeModalAction: function () { enviarARN({ type: "3ds_error", message: "La validación del banco fue cancelada." }); },
+          style: { btnColor: "#2C4257", btnTextColor: "#FFFFFF" }
+        };
+        Culqi3DS.initAuthentication(token);
+      } catch (e) {
+        enviarARN({ type: "3ds_error", message: "No se pudo iniciar la validación del banco." });
+      }
+    };
 
-      var options = {
-        lang: "es",
-        installments: false,
-        modal: true,
-        paymentMethods: {
-          tarjeta: true,
-          yape: false,
-          billetera: false,
-          bancaMovil: false,
-          agente: false,
-          cuotealo: false
+    window.addEventListener("message", function (event) {
+      if (event.origin !== window.location.origin) return;
+      var r = event.data;
+      if (typeof r === "string") { try { r = JSON.parse(r); } catch (e) { return; } }
+      if (!r || typeof r !== "object") return;
+      if (r.parameters3DS) enviarARN({ type: "3ds_ok", params: r.parameters3DS });
+      else if (r.error) enviarARN({ type: "3ds_error", message: String(r.error) });
+    }, false);
+
+    // ── Checkout Custom: formulario de tarjeta ──
+    try {
+      var config = {
+        settings: { title: ${tituloJson}, currency: "PEN", amount: ${amountCents} },
+        client: ${clientJson},
+        options: {
+          lang: "es", installments: false, modal: true,
+          paymentMethods: { tarjeta: true, yape: false, billetera: false, bancaMovil: false, agente: false, cuotealo: false }
+        },
+        appearance: {
+          theme: "default", hiddenCulqiLogo: false, menuType: "select",
+          buttonCardPayText: "Pagar S/" + (${amountCents} / 100).toFixed(2),
+          defaultStyle: {
+            bannerColor: "#2C4257", buttonBackground: "#2C4257", menuColor: "#2C4257",
+            linksColor: "#2C4257", buttonTextColor: "#FFFFFF", priceColor: "#2C4257"
+          }
         }
       };
-
-      var appearance = {
-        theme: "default",
-        hiddenCulqiLogo: false,
-        menuType: "select",
-        buttonCardPayText: "Pagar S/" + (${amountCents} / 100).toFixed(2),
-        defaultStyle: {
-          bannerColor: "#2C4257",
-          buttonBackground: "#2C4257",
-          menuColor: "#2C4257",
-          linksColor: "#2C4257",
-          buttonTextColor: "#FFFFFF",
-          priceColor: "#2C4257"
-        }
-      };
-
-      var handleCulqiAction = function () {
+      var Culqi = new CulqiCheckout(${pkJson}, config);
+      Culqi.culqi = function () {
         if (Culqi.token) {
           var token = Culqi.token.id;
-          enviarARN({ type: "token", id: token });
+          try { Culqi.close(); } catch (e) {}
+          huellaPromesa.then(function (device) { enviarARN({ type: "token", id: token, device: device }); });
         } else if (Culqi.error) {
-          // Acá el formulario SÍ se mostró — es un rechazo/error del pago en
-          // sí (tarjeta rechazada, datos inválidos, etc.), no una falla de
-          // la plataforma. Se reporta como "error" normal.
           var err = Culqi.error || {};
           enviarARN({ type: "error", message: err.user_message || err.merchant_message || "No se pudo procesar el pago." });
         }
       };
-
-      var config = { settings: settings, client: client, options: options, appearance: appearance };
-      var Culqi = new CulqiCheckout(${JSON.stringify(publicKey)}, config);
-      Culqi.culqi = handleCulqiAction;
-
       var elCarga = document.getElementById("estado-carga");
       if (elCarga) elCarga.style.display = "none";
-
       Culqi.open();
       enviarARN({ type: "abierto" });
     } catch (e) {
-      // Acá la plataforma NUNCA llegó a mostrarse (el script de Culqi no
-      // cargó, CulqiCheckout no existe, config inválida, etc.) — se reporta
-      // como fallo de plataforma, no como error de pago.
       enviarARN({ type: "fallo_plataforma", message: "No se pudo cargar la plataforma de pago: " + (e && e.message ? e.message : String(e)) });
     }
   </script>
@@ -149,12 +161,19 @@ function construirHtml(params: {
 </html>`;
 }
 
+function mensajeDeError(e: any, porDefecto: string): string {
+  return e?.response?.data?.detail || e?.message || porDefecto;
+}
+
 export const CulqiCheckout: React.FC<CulqiCheckoutProps> = ({
-  visible, publicKey, amountCents, title, email, onToken, onCancel, onError, onFalloPlataforma,
+  visible, publicKey, amountCents, title, email, procesarPago, onExito, onCancel, onError, onFalloPlataforma,
 }) => {
   const [cargando, setCargando] = useState(true);
-  const abiertoRef = React.useRef(false);
-  const timeoutRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [fase, setFase] = useState<Fase>('formulario');
+  const abiertoRef = useRef(false);
+  const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const webviewRef = useRef<WebView>(null);
+  const tokenRef = useRef<{ id: string; device: string | null } | null>(null);
 
   const html = React.useMemo(
     () => construirHtml({ publicKey, amountCents, title, email }),
@@ -162,23 +181,14 @@ export const CulqiCheckout: React.FC<CulqiCheckoutProps> = ({
   );
 
   const limpiarTimeout = useCallback(() => {
-    if (timeoutRef.current) {
-      clearTimeout(timeoutRef.current);
-      timeoutRef.current = null;
-    }
+    if (timeoutRef.current) { clearTimeout(timeoutRef.current); timeoutRef.current = null; }
   }, []);
 
-  // Si el modal se abre y el formulario de Culqi no llega a inicializarse
-  // (evento "abierto") dentro de TIMEOUT_CARGA_MS, se asume que la
-  // plataforma no está disponible — evita dejar al usuario mirando un
-  // spinner para siempre si el WebView se cuelga sin disparar ni onLoadEnd
-  // ni onError (pasa en algunos Android con conexiones muy lentas/inestables).
   React.useEffect(() => {
-    if (!visible) {
-      limpiarTimeout();
-      return;
-    }
+    if (!visible) { limpiarTimeout(); return; }
     abiertoRef.current = false;
+    tokenRef.current = null;
+    setFase('formulario');
     setCargando(true);
     timeoutRef.current = setTimeout(() => {
       if (!abiertoRef.current) {
@@ -188,48 +198,82 @@ export const CulqiCheckout: React.FC<CulqiCheckoutProps> = ({
     return limpiarTimeout;
   }, [visible, onFalloPlataforma, limpiarTimeout]);
 
-  const handleMessage = useCallback((event: WebViewMessageEvent) => {
+  // Paso 2 (y 3 con 3DS): cobrar en el backend con el token de Culqi.
+  const cobrar = useCallback(async (auth3ds?: Autenticacion3DS) => {
+    const t = tokenRef.current;
+    if (!t) return;
+    setFase('procesando');
     try {
-      const data = JSON.parse(event.nativeEvent.data);
-      if (data.type === 'abierto') {
+      const res = await procesarPago(t.id, t.device, auth3ds);
+      if (res.requiere_3ds && !auth3ds) {
+        setFase('3ds');
+        webviewRef.current?.injectJavaScript(`window.iniciar3DS(${JSON.stringify(t.id)}); true;`);
+      } else if (res.requiere_3ds) {
+        onError('Tu banco no confirmó la operación. Intenta de nuevo o usa otra tarjeta.');
+      } else {
+        onExito(res.mensaje || 'Pago exitoso');
+      }
+    } catch (e) {
+      onError(mensajeDeError(e, 'No se pudo procesar el pago. Intenta de nuevo.'));
+    }
+  }, [procesarPago, onExito, onError]);
+
+  const handleMessage = useCallback((event: WebViewMessageEvent) => {
+    let data: any;
+    try { data = JSON.parse(event.nativeEvent.data); } catch { onError('Respuesta inesperada del formulario de pago.'); return; }
+    switch (data.type) {
+      case 'abierto':
         abiertoRef.current = true;
         limpiarTimeout();
-      } else if (data.type === 'token' && data.id) {
-        onToken(data.id);
-      } else if (data.type === 'error') {
+        break;
+      case 'token':
+        if (data.id && !tokenRef.current) {
+          tokenRef.current = { id: data.id, device: data.device || null };
+          cobrar();
+        }
+        break;
+      case '3ds_ok':
+        cobrar(data.params as Autenticacion3DS);
+        break;
+      case '3ds_error':
+        onError(data.message || 'No se pudo validar la tarjeta con tu banco.');
+        break;
+      case 'error':
         onError(data.message || 'No se pudo procesar el pago.');
-      } else if (data.type === 'fallo_plataforma') {
+        break;
+      case 'fallo_plataforma':
         limpiarTimeout();
         onFalloPlataforma(data.message || 'No se pudo cargar la plataforma de pago.');
-      }
-    } catch {
-      onError('Respuesta inesperada del formulario de pago.');
+        break;
     }
-  }, [onToken, onError, onFalloPlataforma, limpiarTimeout]);
+  }, [cobrar, onError, onFalloPlataforma, limpiarTimeout]);
 
-  // Fallas del WebView en sí (sin internet, dominio de Culqi bloqueado, SSL,
-  // etc.) — acá ni siquiera se ejecuta el HTML/JS de arriba, por eso se
-  // manejan aparte con los callbacks nativos del WebView.
   const handleWebViewError = useCallback(() => {
     limpiarTimeout();
     onFalloPlataforma('No se pudo cargar la plataforma de pago (revisa tu conexión a internet).');
   }, [onFalloPlataforma, limpiarTimeout]);
 
+  // Mientras se cobra no se puede cerrar el modal (evita cerrar a mitad del cobro).
+  const cerrar = useCallback(() => { if (fase !== 'procesando') onCancel(); }, [fase, onCancel]);
+
   if (!publicKey) return null;
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onCancel}>
+    <Modal visible={visible} animationType="slide" onRequestClose={cerrar}>
       <View style={styles.header}>
-        <TouchableOpacity onPress={onCancel} style={styles.closeBtn}>
-          <Ionicons name="close" size={moderateScale(24)} color={Colors.white} />
+        <TouchableOpacity onPress={cerrar} style={styles.closeBtn} disabled={fase === 'procesando'}>
+          <Ionicons name="close" size={moderateScale(24)} color={fase === 'procesando' ? Colors.gray400 : Colors.white} />
         </TouchableOpacity>
-        <Text style={styles.headerTitle}>Pago seguro · Culqi</Text>
+        <Text style={styles.headerTitle}>
+          {fase === '3ds' ? 'Validación de tu banco' : 'Pago seguro · Culqi'}
+        </Text>
         <View style={{ width: moderateScale(24) }} />
       </View>
 
       <View style={styles.webviewWrap}>
         <WebView
-          source={{ html }}
+          ref={webviewRef}
+          source={{ html, baseUrl: ORIGEN_PAGO }}
           onMessage={handleMessage}
           onLoadEnd={() => setCargando(false)}
           onError={handleWebViewError}
@@ -238,15 +282,17 @@ export const CulqiCheckout: React.FC<CulqiCheckoutProps> = ({
           javaScriptEnabled
           domStorageEnabled
           originWhitelist={['*']}
+          setSupportMultipleWindows={false}
           renderLoading={() => (
             <View style={styles.loadingOverlay}>
               <ActivityIndicator color={Colors.white} size="large" />
             </View>
           )}
         />
-        {cargando && (
+        {(cargando || fase === 'procesando') && (
           <View style={styles.loadingOverlay} pointerEvents="none">
             <ActivityIndicator color={Colors.white} size="large" />
+            {fase === 'procesando' && <Text style={styles.procesando}>Procesando tu pago…</Text>}
           </View>
         )}
       </View>
@@ -272,6 +318,7 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.primary,
     alignItems: 'center', justifyContent: 'center',
   },
+  procesando: { marginTop: Spacing.md, color: Colors.white, fontSize: Typography.base },
   disclaimer: {
     fontSize: Typography.xs, color: Colors.textSecondary, textAlign: 'center',
     padding: Spacing.md, backgroundColor: Colors.white,

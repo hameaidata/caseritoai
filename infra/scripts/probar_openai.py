@@ -25,22 +25,37 @@ def huella(k):
     return hashlib.sha256(k.encode()).hexdigest()[:6]
 
 
+MODELOS = ("whisper-1", "gpt-4o-mini", "gpt-transcribe")  # transcribir · interpretar · alternativa
+
+
+def _estado(k, modelo):
+    try:
+        req = urllib.request.Request(f"https://api.openai.com/v1/models/{modelo}",
+                                     headers={"Authorization": f"Bearer {k}"})
+        urllib.request.urlopen(req, timeout=15)
+        return "ok"
+    except urllib.error.HTTPError as e:
+        return str(e.code)
+    except Exception as e:
+        return type(e).__name__
+
+
 def probar(k):
-    """Devuelve el estado de una clave consultando un modelo (no gasta tokens)."""
+    """Estado de una clave contra cada modelo (consultar un modelo no gasta tokens).
+
+    [APRENDE] 401 = clave inválida/revocada · 404 = la clave es válida pero su
+    PROYECTO no tiene permiso para ese modelo (Projects → Limits → modelos
+    permitidos) · 429 = sin saldo o límite. Un 404 en whisper-1 rompe la voz.
+    """
     k = (k or "").strip()
     if not k:
         return "vacía"
-    try:
-        req = urllib.request.Request("https://api.openai.com/v1/models/whisper-1",
-                                     headers={"Authorization": f"Bearer {k}"})
-        urllib.request.urlopen(req, timeout=15)
-        return f"✓ VÁLIDA   (huella {huella(k)}, {len(k)} caracteres)"
-    except urllib.error.HTTPError as e:
-        motivo = {401: "INVÁLIDA o revocada", 429: "sin saldo o límite alcanzado (429)",
-                  403: "sin permiso para whisper-1 (403: revisa los permisos/proyecto de la clave)"}.get(e.code, f"HTTP {e.code}")
-        return f"✗ {motivo}   (huella {huella(k)}, {len(k)} caracteres)"
-    except Exception as e:
-        return f"? no se pudo probar: {type(e).__name__}"
+    r = {m: _estado(k, m) for m in MODELOS}
+    if all(v == "401" for v in r.values()):
+        return f"✗ INVÁLIDA o revocada (huella {huella(k)})"
+    det = "  ".join(f"{m}:{'✓' if v == 'ok' else '✗' + v}" for m, v in r.items())
+    voz_ok = r["whisper-1"] == "ok" and r["gpt-4o-mini"] == "ok"
+    return f"{'✓' if voz_ok else '✗'} clave válida (huella {huella(k)})  {det}"
 
 
 async def main():

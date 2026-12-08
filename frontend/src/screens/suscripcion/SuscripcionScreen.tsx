@@ -14,7 +14,7 @@ import { suscripcionApi } from '../../services/api';
 import { useAuthStore } from '../../store/authStore';
 import { Card } from '../../components/common/Card';
 import { Button } from '../../components/common/Button';
-import { CulqiCheckout } from '../../components/common/CulqiCheckout';
+import { CulqiCheckout, Autenticacion3DS, ResultadoPago } from '../../components/common/CulqiCheckout';
 import { Colors, Typography, Spacing, Radius, moderateScale } from '../../theme';
 
 const BENEFICIOS = [
@@ -170,20 +170,20 @@ export default function SuscripcionScreen() {
     );
   };
 
-  const handleToken = async (tokenId: string) => {
-    if (!planSeleccionado) return;
+  // [v2.1] El cobro lo hace CulqiCheckout (incluida la validación 3DS del banco):
+  // la pantalla solo le pasa cómo llamar al backend y qué hacer al terminar.
+  const procesarPago = async (token: string, device: string | null, auth3ds?: Autenticacion3DS) => {
+    if (!planSeleccionado) throw new Error('Selecciona un plan');
+    const res = await suscripcionApi.pagar(token, planSeleccionado.dispositivos, device, auth3ds);
+    return res.data as ResultadoPago;
+  };
+
+  const handlePagoExitoso = async (mensaje: string) => {
     setCheckoutVisible(false);
+    Toast.show({ type: 'success', text1: '¡Pago exitoso!', text2: mensaje });
     setPagando(true);
     try {
-      const res = await suscripcionApi.pagar(tokenId, planSeleccionado.dispositivos);
-      Toast.show({ type: 'success', text1: '¡Pago exitoso!', text2: res.data.mensaje });
       await cargar();
-    } catch (e: any) {
-      Toast.show({
-        type: 'error',
-        text1: 'No se pudo activar el plan',
-        text2: e.response?.data?.detail || 'Intenta de nuevo o contáctanos por WhatsApp',
-      });
     } finally {
       setPagando(false);
     }
@@ -397,7 +397,8 @@ export default function SuscripcionScreen() {
           amountCents={planSeleccionado.precio_cents}
           title={`CaseritoAI — ${planSeleccionado.nombre}`}
           email={usuario?.email}
-          onToken={handleToken}
+          procesarPago={procesarPago}
+          onExito={handlePagoExitoso}
           onCancel={() => setCheckoutVisible(false)}
           onError={handleErrorCheckout}
           onFalloPlataforma={handleFalloPlataforma}

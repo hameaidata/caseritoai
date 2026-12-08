@@ -7,6 +7,7 @@ from app.db.base import get_db
 from app.models.usuario import Usuario
 from app.api.v1.deps import get_current_usuario
 from app.services.reporte_service import generar_reporte_general, GENERADORES_DASHBOARD
+from app.services import reportes_contables
 
 router = APIRouter(prefix="/reportes", tags=["Reportes"])
 
@@ -79,3 +80,29 @@ async def reporte_dashboard(
             headers={"Content-Disposition": f"attachment; filename=reporte_{tipo}_{periodo}.xlsx"},
         )
     return data
+
+
+# ── [v2.1] Reportes contables mensuales (para el contador) ──────────────────
+# Diseño aprobado: lienzo "CaseritoAI — Reportes contables". Ver
+# app/services/reportes_contables*.py para los criterios de cuadre.
+TiposContables = Literal["resultados", "ventas", "cobrar", "inventario", "compras"]
+
+
+@router.get("/contables/{tipo}")
+async def reporte_contable(
+    tipo: TiposContables,
+    anio: int = Query(..., ge=2020, le=2100),
+    mes: int = Query(..., ge=1, le=12),
+    formato: Literal["pdf", "excel"] = Query("pdf"),
+    current_user: Usuario = Depends(get_current_usuario),
+    db: AsyncSession = Depends(get_db),
+):
+    _solo_admin(current_user)
+    try:
+        contenido, archivo = await reportes_contables.generar(tipo, current_user.negocio_id, anio, mes, formato, db)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from None
+    media = "application/pdf" if formato == "pdf" else \
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    return Response(content=contenido, media_type=media,
+                    headers={"Content-Disposition": f'attachment; filename="{archivo}"', "Cache-Control": "no-store"})

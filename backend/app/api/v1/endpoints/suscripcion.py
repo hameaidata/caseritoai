@@ -403,6 +403,13 @@ async def pagar_suscripcion(
             "country_code": "PE",
         },
     }
+    # [v2.1] 3D Secure: la huella del dispositivo va en TODOS los intentos (Culqi
+    # exige que sea la misma en el reintento) y authentication_3DS solo en el
+    # reintento, después de que el titular se validó con su banco.
+    if data.device_finger_print_id:
+        payload["antifraud_details"]["device_finger_print_id"] = data.device_finger_print_id
+    if data.authentication_3DS:
+        payload["authentication_3DS"] = data.authentication_3DS.model_dump(exclude_none=True)
 
     # Cargo con Culqi — con timeout explícito y manejo de errores de red,
     # para no dejar la request colgada indefinidamente ni reventar con un
@@ -424,6 +431,17 @@ async def pagar_suscripcion(
         logger.error("Error de red al conectar con Culqi (negocio_id=%s): %s", current_user.negocio_id, e)
         raise HTTPException(status_code=502, detail="No pudimos conectar con la pasarela de pago. Intenta de nuevo.")
 
+    # [v2.1] HTTP 200 = Culqi NO cobró todavía: el banco exige 3D Secure. Antes
+    # esto se trataba como rechazo (402) y fallaba toda tarjeta que pidiera 3DS.
+    # Ahora se le pide a la app que muestre la validación del banco (Culqi3DS)
+    # y reintente con authentication_3DS. No se activa nada todavía.
+    if response.status_code == 200 and not data.authentication_3DS:
+        logger.info("Culqi pide 3DS (negocio_id=%s): %s", current_user.negocio_id, response.text[:300])
+        return {
+            "requiere_3ds": True,
+            "mensaje": "Tu banco necesita confirmar que eres tú. Sigue las instrucciones en pantalla.",
+        }
+
     if response.status_code != 201:
         mensaje = _extraer_mensaje_error_culqi(response)
         logger.warning(
@@ -444,11 +462,19 @@ async def pagar_suscripcion(
     # reinician los avisos de vencimiento para que el nuevo ciclo mande los
     # suyos propios (2 días antes / 1 día antes) en vez de saltárselos.
     hoy = date.today()
+    # [v2.1] Renovación anticipada: si el plan sigue vigente, los 30 días se suman
+    # al vencimiento actual (antes se contaban desde hoy y el cliente perdía los
+    # días que le quedaban por pagar antes).
+    desde = hoy
+    if (suscripcion.estado == EstadoSuscripcion.ACTIVA and suscripcion.fecha_vencimiento
+            and suscripcion.fecha_vencimiento > hoy):
+        desde = suscripcion.fecha_vencimiento
     suscripcion.estado = EstadoSuscripcion.ACTIVA
     suscripcion.plan_nombre = nombre_plan
     suscripcion.plan_precio_cents = precio_cents
-    suscripcion.fecha_inicio_plan = hoy
-    suscripcion.fecha_vencimiento = hoy + timedelta(days=30)
+    if desde == hoy:
+        suscripcion.fecha_inicio_plan = hoy
+    suscripcion.fecha_vencimiento = desde + timedelta(days=30)
     suscripcion.recordatorio_2d_enviado = False
     suscripcion.recordatorio_1d_enviado = False
     # Ya se pagó — la solicitud manual (si la había) queda resuelta.
@@ -461,8 +487,8 @@ async def pagar_suscripcion(
         moneda="PEN",
         culqi_charge_id=charge.get("id"),
         estado="exitoso",
-        periodo_inicio=hoy,
-        periodo_fin=hoy + timedelta(days=30),
+        periodo_inicio=desde,
+        periodo_fin=desde + timedelta(days=30),
     )
     db.add(pago)
 
@@ -494,6 +520,7 @@ async def pagar_suscripcion(
         })
 
     return {
+        "requiere_3ds": False,  # [v2.1]
         "mensaje": f"Pago exitoso. {nombre_plan} activado por 30 días.",
         "vencimiento": suscripcion.fecha_vencimiento,
         "dispositivos": data.num_dispositivos,

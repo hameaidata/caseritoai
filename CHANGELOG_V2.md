@@ -143,6 +143,47 @@ Nuevo `tests/test_recuperacion_v2.py`: 6 pruebas contra un Postgres real, con un
 **Resultado:** 58 de 58 con BD (estable en 2 corridas); sin BD, 48 pasan y 10 se saltan.
 La app no necesita cambios: ya muestra el `detail` del servidor en la alerta.
 
+## 1.6 Culqi: pagos con 3D Secure — v2.1
+
+**Problema:** Culqi responde **HTTP 200** (no 201) cuando el banco exige 3D Secure, que Culqi declara obligatorio. El backend trataba todo lo que no fuera 201 como rechazo (402), así que **toda tarjeta que pidiera 3DS fallaba**.
+
+| # | Archivo | Cambio |
+|---|---|---|
+| Q1 | `schemas/suscripcion.py` | `PagarSuscripcionRequest` acepta `device_finger_print_id` y `authentication_3DS` (eci, xid, cavv, protocolVersion, directoryServerTransactionId). |
+| Q2 | `endpoints/suscripcion.py` `/pagar` | 200 de Culqi → responde `{"requiere_3ds": true}` **sin activar nada**. El reintento envía `authentication_3DS` con el mismo token y la misma huella. La huella va en `antifraud_details`. |
+| Q3 | `endpoints/suscripcion.py` `/pagar` | **Renovación anticipada:** si el plan sigue vigente, los 30 días se suman al vencimiento actual (antes se contaban desde hoy y el cliente perdía días pagados). |
+| Q4 | `components/common/CulqiCheckout.tsx` | Carga Culqi3DS: genera la huella, muestra la validación del banco (`initAuthentication`) y devuelve `parameters3DS`. El WebView corre con `baseUrl` = nuestro dominio (Culqi3DS exige el mismo origen y un `returnUrl` real). Cierra el Checkout tras el token (`Culqi.close()`) y bloquea el cierre del modal mientras se cobra. |
+| Q5 | `SuscripcionScreen.tsx`, `api.ts` | La pantalla delega el cobro al componente; `pagar()` envía la huella y el 3DS, con timeout de 30 s. |
+| Q6 | `tests/test_culqi_v2.py` | 5 pruebas con un Culqi simulado: cobro directo (monto calculado en el servidor, clave secreta solo en el backend), 3DS en dos pasos, rechazo del banco, renovación anticipada y validación del 3DS incompleto. |
+
+Tarjetas de prueba con 3DS: ver la tabla de Culqi en *docs.culqi.com → Tarjetas de prueba*. Para 3DS hay que usar el correo `review@culqi.com`.
+
+## 1.7 Reportes para el contador — v2.1
+
+Cinco reportes mensuales en PDF (A4) y Excel, según el diseño aprobado en el lienzo «CaseritoAI — Reportes contables».
+
+| Reporte | Contenido | Cuadra con |
+|---|---|---|
+| Estado de resultados | Ventas contado + crédito − costo de ventas = utilidad bruta. Comparación con el mes anterior, desglose por medio de pago y 6 meses de tendencia. Espacio para firmas | Costo de ventas = reporte 4 · Saldo por cobrar = reporte 3 |
+| Registro de ventas | Cada operación con base, IGV y total. Anuladas en cero para no romper la correlación. Incluye los fiados directos | Total = ventas del reporte 1 |
+| Cuentas por cobrar | Antigüedad por cliente (0–30, 31–60, 61–90, +90), pagos aplicados FIFO, movimiento del mes | Saldo final = reporte 1 |
+| Inventario valorizado | Por categoría y por producto al costo promedio. Conciliación inicial + compras − costo de ventas ± ajustes = final | Compras = reporte 5 (kardex) |
+| Registro de compras | Facturas con RUC (crédito fiscal) separadas de boletas y compras sin comprobante; pagos y saldo con proveedores | — |
+
+**Criterios** (`app/services/reportes_contables_datos.py`): mes calendario en hora de Perú (UTC−5); costo de ventas desde el kardex; inventario de fechas pasadas reconstruido desde el valor actual menos el kardex posterior; IGV solo de productos gravados (precio con IGV incluido ÷ 1.18); en régimen NRUS no se desagrega IGV.
+
+| Archivo | Cambio |
+|---|---|
+| `alembic/versions/0011_datos_fiscales_negocio.py`, `models/negocio.py` | `negocios.ruc`, `direccion`, `regimen_tributario` |
+| `services/reportes_contables_datos.py` · `_formato.py` · `reportes_contables.py` | Cálculo, PDF (reportlab, «Página X de Y» y encabezado en cada hoja) y Excel (totales con fórmulas `=SUM`) |
+| `endpoints/reportes.py` | `GET /reportes/contables/{resultados|ventas|cobrar|inventario|compras}?anio&mes&formato=pdf|excel` (solo admin) |
+| `endpoints/negocio.py` | `GET/PATCH /negocio/datos-fiscales` (valida RUC de 11 dígitos y régimen) |
+| `frontend/app/reportes-contables.tsx` | Pantalla nueva: selector de mes, datos fiscales editables, PDF/Excel de cada reporte → menú de compartir |
+| `frontend/app/(tabs)/reportes.tsx` | La tarjeta «Reporte General» se reemplaza por el acceso a «Reportes para el contador» |
+| `tests/test_reportes_contables_v2.py` | Un mes real por la API (compras con y sin factura, contado, crédito, fiado directo, pago, anulación, merma): cada cifra, los cuadres cruzados, hora de Lima, NRUS, PDF/Excel y datos fiscales |
+
+**Bug encontrado por los tests:** `SUM(...) FILTER` devuelve NULL (no 0) cuando todas las líneas de una venta son exoneradas, y se le calculaba IGV a productos exonerados. Corregido con `COALESCE`.
+
 ## 2. Pipeline backend (`.github/workflows/deploy-caseritoai.yml`)
 
 | # | Cambio | Por qué |

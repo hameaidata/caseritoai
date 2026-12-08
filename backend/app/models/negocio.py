@@ -16,6 +16,11 @@ class Negocio(Base):
     # [v2] Política de Google Play (eliminación de cuenta): si no es None, el
     # negocio pidió eliminarse y se purgará en esta fecha (30 días de gracia).
     eliminacion_programada_para: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
+    # [v2.1] Datos fiscales para los reportes contables (migración 0011).
+    # regimen_tributario: NRUS | RER | MYPE | GENERAL (None = no indicado).
+    ruc: Mapped[Optional[str]] = mapped_column(String(11), nullable=True)
+    direccion: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)
+    regimen_tributario: Mapped[Optional[str]] = mapped_column(String(10), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 

@@ -4,6 +4,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
+import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import * as FileSystem from 'expo-file-system/legacy'; // [v2] SDK 54: la API clásica pasó a /legacy
 import * as Sharing from 'expo-sharing';
@@ -109,7 +110,6 @@ export default function ReportesScreen() {
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(false);
   const [descargando, setDescargando] = useState<Formato | null>(null);
-  const [loadingGeneral, setLoadingGeneral] = useState(false);
 
   const cargar = useCallback(async (t: TipoDashboard, p: Periodo) => {
     setLoading(true);
@@ -151,19 +151,6 @@ export default function ReportesScreen() {
       Toast.show({ type: 'error', text1: 'Error al generar el archivo' });
     } finally {
       setDescargando(null);
-    }
-  };
-
-  const descargarGeneral = async (formato: Formato) => {
-    setLoadingGeneral(true);
-    try {
-      const res = await reportesApi.general(periodo, formato);
-      const ext = formato === 'pdf' ? 'pdf' : 'xlsx';
-      await compartirArchivo(res.data, `reporte_general_${periodo}_${Date.now()}.${ext}`);
-    } catch {
-      Toast.show({ type: 'error', text1: 'Error al generar reporte' });
-    } finally {
-      setLoadingGeneral(false);
     }
   };
 
@@ -276,27 +263,21 @@ export default function ReportesScreen() {
           </>
         )}
 
-        {/* Reporte general — funcionalidad existente, sin cambios */}
-        <Card style={styles.descargaCard}>
-          <Text style={styles.descargaTitle}>Reporte General</Text>
-          <Text style={styles.descargaSub}>
-            Resumen de clientes, deudas y proveedores del período seleccionado
-          </Text>
-          {loadingGeneral ? (
-            <ActivityIndicator color={Colors.primary} style={{ marginTop: Spacing.base }} />
-          ) : (
-            <View style={styles.btnsRow}>
-              <TouchableOpacity style={[styles.formatBtn, { backgroundColor: Colors.dangerLight }]} onPress={() => descargarGeneral('pdf')}>
-                <Ionicons name="document-text" size={moderateScale(24)} color={Colors.danger} />
-                <Text style={[styles.formatLabel, { color: Colors.danger }]}>PDF</Text>
-              </TouchableOpacity>
-              <TouchableOpacity style={[styles.formatBtn, { backgroundColor: Colors.secondaryLight }]} onPress={() => descargarGeneral('excel')}>
-                <Ionicons name="grid" size={moderateScale(24)} color={Colors.secondary} />
-                <Text style={[styles.formatLabel, { color: Colors.secondary }]}>Excel</Text>
-              </TouchableOpacity>
+        {/* [v2.1] Reportes para el contador (reemplaza al antiguo "Reporte General") */}
+        <TouchableOpacity onPress={() => router.push('/reportes-contables')} activeOpacity={0.8}>
+          <Card style={styles.descargaCard}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: Spacing.md }}>
+              <Ionicons name="briefcase-outline" size={moderateScale(26)} color={Colors.primary} />
+              <View style={{ flex: 1 }}>
+                <Text style={styles.descargaTitle}>Reportes para el contador</Text>
+                <Text style={styles.descargaSub}>
+                  Estado de resultados, registros de ventas y compras, cuentas por cobrar e inventario valorizado, por mes
+                </Text>
+              </View>
+              <Ionicons name="chevron-forward" size={moderateScale(20)} color={Colors.textSecondary} />
             </View>
-          )}
-        </Card>
+          </Card>
+        </TouchableOpacity>
       </ScrollView>
     </SafeAreaView>
   );

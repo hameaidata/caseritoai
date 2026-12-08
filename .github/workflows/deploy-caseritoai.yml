@@ -84,7 +84,7 @@ jobs:
           cache-dependency-path: backend/requirements.txt
 
       - name: Instalar dependencias
-        run: pip install -r requirements.txt pytest fakeredis
+        run: pip install -r requirements.txt pytest fakeredis pypdf  # [v2.1] pypdf: lee el texto de los PDF en los tests
 
       # [APRENDE] Los tests corren con una SECRET_KEY falsa: config.py v2 exige una
       # para arrancar, y los tests no deben depender de secretos reales.

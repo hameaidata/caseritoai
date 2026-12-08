@@ -1,4 +1,4 @@
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from uuid import UUID
 from datetime import date, datetime
 from typing import Optional
@@ -44,9 +44,28 @@ class PlanesResponse(BaseModel):
     culqi_public_key: str
 
 
+class Autenticacion3DS(BaseModel):
+    """[v2.1] Resultado de Culqi3DS (lo devuelve el banco tras validar al titular).
+
+    [APRENDE] Culqi responde HTTP 200 (no 201) cuando el banco exige 3D Secure.
+    La app muestra el formulario del banco con la librería Culqi3DS y, si el
+    titular se valida, reenvía el MISMO cargo con estos 5 campos.
+    """
+    eci: str
+    xid: Optional[str] = None
+    cavv: str
+    protocolVersion: str
+    directoryServerTransactionId: Optional[str] = None  # solo en 3DS 2.x
+
+
 class PagarSuscripcionRequest(BaseModel):
     culqi_token: str          # token generado por Culqi.js en el frontend
     num_dispositivos: int = 1  # 1, 3, 5 o 10
+    # [v2.1] huella del dispositivo (Culqi3DS.generateDevice()): ayuda al
+    # antifraude de Culqi y DEBE ser la misma en el 1er cargo y en el reintento 3DS
+    device_finger_print_id: Optional[str] = Field(default=None, max_length=100)
+    # [v2.1] solo en el reintento, después de que el titular pasó el 3DS
+    authentication_3DS: Optional[Autenticacion3DS] = None
 
 
 class SolicitarSuscripcionRequest(BaseModel):

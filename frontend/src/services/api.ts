@@ -108,8 +108,13 @@ export const suscripcionApi = {
   estado: () => api.get('/suscripcion/estado'),
   limite: () => api.get('/suscripcion/limite'),
   planes: () => api.get('/suscripcion/planes'),
-  pagar: (culqi_token: string, num_dispositivos: number) =>
-    api.post('/suscripcion/pagar', { culqi_token, num_dispositivos }),
+  // [v2.1] device_finger_print_id y authentication_3DS: ver CulqiCheckout.tsx (3D Secure).
+  // Timeout mayor: el backend espera hasta 20 s a Culqi.
+  pagar: (culqi_token: string, num_dispositivos: number, device_finger_print_id?: string | null,
+          authentication_3DS?: object) =>
+    api.post('/suscripcion/pagar',
+      { culqi_token, num_dispositivos, device_finger_print_id: device_finger_print_id || undefined, authentication_3DS },
+      { timeout: 30000 }),
   // Mientras Culqi este pausado (sin afiliacion aun), esto reemplaza el pago:
   // envia un correo al desarrollador con el plan de interes del negocio.
   solicitarContacto: (dispositivos: number) =>
@@ -212,6 +217,10 @@ export const negocioApi = {
   // openai_api_key ya no es editable aca - ver adminNegociosApi.actualizarOpenaiKey
   actualizarConfiguracion: (data: { max_dispositivos?: number }) =>
     api.patch('/negocio/configuracion', data),
+  // [v2.1] RUC, dirección y régimen tributario: cabecera de los reportes contables.
+  datosFiscales: () => api.get('/negocio/datos-fiscales'),
+  actualizarDatosFiscales: (data: { ruc?: string | null; direccion?: string | null; regimen_tributario?: string | null }) =>
+    api.patch('/negocio/datos-fiscales', data),
 };
 
 // -- Reportes ----------------------------------------------------------------------
@@ -227,7 +236,12 @@ export const reportesApi = {
   // Mismo endpoint, pero pidiendo el archivo para descargar/compartir.
   dashboardArchivo: (tipo: TipoDashboard, periodo: 'hoy' | 'semana' | 'mes', formato: 'pdf' | 'excel') =>
     api.get(`/reportes/dashboard/${tipo}`, { params: { periodo, formato }, responseType: 'blob' }),
+  // [v2.1] Reportes contables mensuales para el contador (ver app/reportes-contables.tsx).
+  contable: (tipo: TipoContable, anio: number, mes: number, formato: 'pdf' | 'excel') =>
+    api.get(`/reportes/contables/${tipo}`, { params: { anio, mes, formato }, responseType: 'blob', timeout: 60000 }),
 };
+
+export type TipoContable = 'resultados' | 'ventas' | 'cobrar' | 'inventario' | 'compras';
 
 // -- Inventario ----------------------------------------------------------------
 export const inventarioApi = {
