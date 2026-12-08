@@ -49,7 +49,8 @@ interface AuthState {
   // Spinner del boton de Ingresar/Registrar - NO afecta la pantalla de carga
   // ni la navegacion.
   loading: boolean;
-  login: (email: string, password: string) => Promise<void>;
+  // liberarDispositivo: solo admins, cuando el plan esta lleno (ver LoginScreen).
+  login: (email: string, password: string, liberarDispositivo?: boolean) => Promise<void>;
   register: (negocio: { nombre: string; celular: string }, usuario: { nombre: string; email: string; password: string }) => Promise<void>;
   logout: () => Promise<void>;
   // Pedido explicito del usuario (no un default de Expo/React Native):
@@ -293,6 +294,20 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     // axios+RN documentado en conLimiteDeTiempo, aplicable tambien a
     // operaciones nativas puente-JS en general).
     errorLogger.log('arranque nuevo - se exige login de nuevo (borrando sesion guardada)', 'DIAG/loadToken');
+    // [v2.1] Antes de borrar el token local, se cierra su sesion en el
+    // servidor. Sin esto, cada apertura de la app dejaba una sesion huerfana
+    // ocupando un cupo del plan de dispositivos (asi aparecia el mismo
+    // celular 3 veces en Panel de administracion -> Dispositivos). Sin
+    // esperar la respuesta: no debe retrasar el arranque.
+    try {
+      const tokenAnterior = await conLimiteDeTiempo(tokenStorage.obtener(), 3000, 'Tiempo de espera agotado leyendo la sesion guardada');
+      if (tokenAnterior) {
+        conLimiteDeTiempo(authApi.logout(tokenAnterior), 5000, 'Tiempo de espera agotado cerrando la sesion anterior')
+          .catch((error) => errorLogger.log(error, 'Auth/loadToken:no-se-pudo-cerrar-sesion-anterior'));
+      }
+    } catch (error) {
+      errorLogger.log(error, 'Auth/loadToken:no-se-pudo-leer-token');
+    }
     try {
       await conLimiteDeTiempo(tokenStorage.borrar(), 5000, 'Tiempo de espera agotado borrando la sesion guardada');
     } catch (error) {
@@ -316,11 +331,11 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     set({ token: null, usuario: null, suscripcionEstado: null, personalizacion: PERSONALIZACION_DEFAULT, loadingInicial: false });
   },
 
-  login: async (email, password) => {
+  login: async (email, password, liberarDispositivo = false) => {
     set({ loading: true });
     try {
       const res = await conLimiteDeTiempo(
-        authApi.login(email, password), 20000, 'El servidor esta tardando en responder. Intenta de nuevo en unos segundos.'
+        authApi.login(email, password, liberarDispositivo), 20000, 'El servidor esta tardando en responder. Intenta de nuevo en unos segundos.'
       );
       const { access_token, nombre_negocio, negocio_id, usuario_id, es_admin } = res.data;
       await tokenStorage.guardar(access_token);

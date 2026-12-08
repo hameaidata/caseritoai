@@ -21,6 +21,9 @@ class RegisterRequest(BaseModel):
 class LoginRequest(BaseModel):
     email: EmailStr
     password: str
+    # [v2.1] Solo administradores: si el plan está lleno, cerrar el dispositivo
+    # conectado hace más tiempo para poder entrar (ver services/dispositivos.py).
+    liberar_dispositivo: bool = False
 
 
 class TokenResponse(BaseModel):

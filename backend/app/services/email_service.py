@@ -23,7 +23,7 @@ import logging
 import smtplib
 import ssl
 import urllib.request
-from datetime import date
+from datetime import date, datetime
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from functools import partial
@@ -278,3 +278,57 @@ Para renovar, contáctanos por WhatsApp: +51 975 682 160
     """
     html_body = _envoltorio_html("Plan vencido", contenido)
     await enviar_email(to_email, "Tu plan venció — CaseritoAI", html_body, text_body)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# [v2.1] Alerta: un dispositivo más del que permite el plan intentó ingresar
+# ─────────────────────────────────────────────────────────────────────────────
+
+async def enviar_alerta_dispositivos(
+    to_email: str, nombre_admin: str, nombre_usuario: str, email_usuario: str,
+    equipo: str, max_dispositivos: int, cuando: datetime,
+) -> None:
+    """Por privacidad y seguridad NO incluye la IP del dispositivo."""
+    from html import escape
+    from zoneinfo import ZoneInfo
+
+    lima = cuando.astimezone(ZoneInfo("America/Lima"))
+    hora = f"{_formatear_fecha(lima.date())}, {lima:%H:%M}"
+    plan = "1 dispositivo" if max_dispositivos == 1 else f"{max_dispositivos} dispositivos"
+    text_body = f"""Hola {nombre_admin},
+
+Un dispositivo intentó ingresar a CaseritoAI y fue bloqueado porque tu plan
+permite {plan} conectados a la vez y ya estaban todos en uso.
+
+  Usuario: {nombre_usuario} ({email_usuario})
+  Equipo:  {equipo}
+  Hora:    {hora} (hora de Lima)
+
+Si fue alguien de tu equipo, expulsa un dispositivo que ya no uses desde
+Panel de administración → Dispositivos, o mejora tu plan en "Suscripción".
+Si no reconoces este intento, cambia la contraseña de ese usuario.
+
+— CaseritoAI
+"""
+    e = escape
+    contenido = f"""
+    <p style="margin:0 0 8px;color:#64748B;font-size:14px;">Hola, <strong style="color:#0F172A;">{e(nombre_admin)}</strong></p>
+    <div style="background:#F1E5E5;border-radius:12px;padding:20px;margin:0 0 20px;">
+      <p style="margin:0 0 4px;color:#A34444;font-size:13px;font-weight:600;text-transform:uppercase;letter-spacing:0.5px;">Ingreso bloqueado</p>
+      <p style="margin:0;color:#A34444;font-size:16px;font-weight:700;">Tu plan permite {plan} y ya están todos en uso</p>
+    </div>
+    <table style="width:100%;font-size:14px;color:#475569;margin:0 0 20px;" cellpadding="4">
+      <tr><td style="color:#64748B;">Usuario</td><td><strong>{e(nombre_usuario)}</strong> ({e(email_usuario)})</td></tr>
+      <tr><td style="color:#64748B;">Equipo</td><td>{e(equipo)}</td></tr>
+      <tr><td style="color:#64748B;">Hora</td><td>{hora} (hora de Lima)</td></tr>
+    </table>
+    <p style="margin:0 0 12px;color:#475569;font-size:15px;line-height:1.6;">
+      Si fue alguien de tu equipo, expulsa un dispositivo que ya no uses desde
+      <strong>Panel de administración → Dispositivos</strong>, o mejora tu plan en <strong>Suscripción</strong>.
+    </p>
+    <p style="margin:0;color:#64748B;font-size:13px;line-height:1.5;">
+      Si no reconoces este intento, cambia la contraseña de ese usuario.
+    </p>
+    """
+    await enviar_email(to_email, "Un dispositivo fue bloqueado por el límite de tu plan — CaseritoAI",
+                       _envoltorio_html("Dispositivos", contenido), text_body)

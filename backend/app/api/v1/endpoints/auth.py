@@ -2,6 +2,7 @@ import hashlib
 import hmac
 import secrets
 from datetime import date, datetime, timezone, timedelta
+from fastapi.responses import JSONResponse
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import func, select, update
@@ -102,21 +103,20 @@ async def _registrar_sesion(
     token: str,
     config: ConfiguracionSistema,
     request: Request | None = None,
+    liberar: bool = False,
 ):
     """
-    Registra la nueva sesión.
-    Permite hasta max_dispositivos sesiones simultáneas por negocio.
-    Si se supera el límite, expulsa la sesión más antigua.
+    Registra la nueva sesión respetando el límite de dispositivos del plan
+    (reglas en app/services/dispositivos.py). Lanza
+    dispositivos.LimiteDispositivos si es un dispositivo nuevo y el plan está lleno.
 
-    [v2] Devuelve (nueva_sesion, hashes_expulsados) para que el llamador, tras
-    el commit, cachee la nueva en Redis y revoque las expulsadas. Antes la
-    expulsión solo quedaba en la tabla y el dispositivo expulsado seguía
-    operando con su token.
+    Devuelve (nueva_sesion, hashes_cerrados) para que el llamador, tras el
+    commit, cachee la nueva en Redis y revoque las cerradas.
     """
     max_disp = await _get_max_dispositivos(db, usuario.negocio_id, config)
-    # [v2.1] El límite cuenta TELÉFONOS (device_id), no sesiones: ver app/services/dispositivos.py
     dev = dispositivos.device_id(request)
-    expulsadas = await dispositivos.liberar_cupo(db, usuario.negocio_id, usuario.id, dev, max_disp)
+    ip = dispositivos.ip_cliente(request)
+    cerradas = await dispositivos.reservar_cupo(db, usuario, dev, ip, max_disp, liberar)
 
     expires_at = datetime.utcnow() + timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
     nueva_sesion = SesionUsuario(
@@ -125,12 +125,12 @@ async def _registrar_sesion(
         token_hash=_hash_token(token),
         activo=True,
         dispositivo=dispositivos.nombre_dispositivo(request),
-        ip_address=dispositivos.ip_cliente(request),
+        ip_address=ip,
         device_id=dev,
         expires_at=expires_at,
     )
     db.add(nueva_sesion)
-    return nueva_sesion, expulsadas
+    return nueva_sesion, cerradas
 
 
 async def _sincronizar_cache_login(usuario: Usuario, nueva_sesion, expulsadas: list[str]) -> None:
@@ -232,7 +232,16 @@ async def login(data: LoginRequest, request: Request, db: AsyncSession = Depends
 
     config = await _get_config(db)
     token = create_access_token({"sub": str(usuario.id), "negocio_id": str(negocio.id)})
-    nueva_sesion, expulsadas = await _registrar_sesion(db, usuario, token, config, request)
+    try:
+        nueva_sesion, expulsadas = await _registrar_sesion(
+            db, usuario, token, config, request, liberar=data.liberar_dispositivo)
+    except dispositivos.LimiteDispositivos as e:
+        # [v2.1] Plan lleno: se rechaza este dispositivo (no se saca a nadie) y
+        # se avisa a los administradores. 409 = conflicto con el estado actual.
+        await db.commit()  # guarda que se apagaron las sesiones vencidas
+        await dispositivos.registrar_intento_bloqueado(
+            db, usuario, dispositivos.nombre_dispositivo(request), e)
+        return JSONResponse(status_code=409, content=e.respuesta())
     await db.commit()
     await _sincronizar_cache_login(usuario, nueva_sesion, expulsadas)  # [v2]
 
@@ -293,8 +302,8 @@ async def mis_sesiones(
             {
                 "id": str(s.id),
                 "usuario_id": str(s.usuario_id),
-                "dispositivo": s.dispositivo,
-                "ip_address": s.ip_address,
+                "dispositivo": dispositivos.nombre_visible(s),
+                "ip_address": None,  # [v2.1] nunca se expone (privacidad)
                 "created_at": s.created_at,
                 "expires_at": s.expires_at,
                 "last_used_at": s.last_used_at,

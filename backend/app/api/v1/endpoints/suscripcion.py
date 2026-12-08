@@ -9,7 +9,7 @@ import logging
 import httpx
 from uuid import UUID
 from datetime import date, datetime, timezone, timedelta
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func
 
@@ -29,6 +29,8 @@ from app.models.negocio import Negocio
 from app.api.v1.deps import get_current_usuario
 from app.core.config import settings
 from app.services.email_service import enviar_email
+from app.services import dispositivos, sesion_cache
+from app.core.security import hash_token
 from app.services.realtime_service import notificar_negocio
 
 # Correo del desarrollador — unico destino de "solicitar-contacto" mientras
@@ -329,6 +331,7 @@ def _extraer_mensaje_error_culqi(response: httpx.Response) -> str:
 @router.post("/pagar")
 async def pagar_suscripcion(
     data: PagarSuscripcionRequest,
+    request: Request,
     current_user: Usuario = Depends(get_current_usuario),
     db: AsyncSession = Depends(get_db),
 ):
@@ -502,7 +505,14 @@ async def pagar_suscripcion(
     else:
         db.add(ConfiguracionNegocio(negocio_id=current_user.negocio_id, max_dispositivos=data.num_dispositivos))
 
+    # [v2.1] Si el plan nuevo tiene MENOS dispositivos que los conectados, se
+    # quedan los más recientes (siempre el que pagó) y el resto se desconecta.
+    token_actual = (request.headers.get("Authorization") or "").removeprefix("Bearer ").strip()
+    cerradas = await dispositivos.ajustar_al_limite(
+        db, current_user.negocio_id, data.num_dispositivos, hash_token(token_actual) if token_actual else None)
+
     await db.commit()
+    await sesion_cache.revocar(cerradas)
 
     logger.info(
         "Pago exitoso — negocio_id=%s plan=%s charge_id=%s monto_cents=%s",

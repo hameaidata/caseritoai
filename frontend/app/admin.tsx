@@ -471,6 +471,7 @@ export default function AdminScreen() {
   const router = useRouter();
   const [usuarios, setUsuarios] = useState<any[]>([]);
   const [sesiones, setSesiones] = useState<any[]>([]);
+  const [cupo, setCupo] = useState<{ max_dispositivos: number; en_uso: number; ultimo_intento_bloqueado: { fecha: string; detalle: string } | null } | null>(null);
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState<'usuarios' | 'sesiones' | 'personalizacion' | 'qr'>('usuarios');
   const [modalPass, setModalPass] = useState<any>(null);
@@ -481,6 +482,8 @@ export default function AdminScreen() {
       const [uRes, sRes] = await Promise.all([adminApi.usuarios(), adminApi.sesiones()]);
       setUsuarios(uRes.data);
       setSesiones(sRes.data);
+      // [v2.1] Cupo del plan. Si falla (backend anterior), el panel sigue igual.
+      adminApi.resumenDispositivos().then((r) => setCupo(r.data)).catch(() => setCupo(null));
     } catch (e: any) {
       if (e.response?.status === 403) {
         Toast.show({ type: 'error', text1: 'Acceso denegado', text2: 'Solo administradores' });
@@ -655,9 +658,20 @@ export default function AdminScreen() {
             <Card style={styles.infoCard}>
               <Ionicons name="information-circle-outline" size={moderateScale(18)} color={Colors.primary} />
               <Text style={styles.infoText}>
-                Dispositivos conectados ahora. Expulsa cualquiera para liberar el cupo.
+                {cupo
+                  ? `${cupo.en_uso} de ${cupo.max_dispositivos} ${cupo.max_dispositivos === 1 ? 'dispositivo' : 'dispositivos'} de tu plan en uso. Expulsa uno que ya no uses para liberar el cupo.`
+                  : 'Dispositivos conectados ahora. Expulsa cualquiera para liberar el cupo.'}
               </Text>
             </Card>
+            {cupo?.ultimo_intento_bloqueado && (
+              <Card style={[styles.infoCard, { borderColor: Colors.danger }]}>
+                <Ionicons name="alert-circle-outline" size={moderateScale(18)} color={Colors.danger} />
+                <Text style={styles.infoText}>
+                  {`Ingreso bloqueado por el límite del plan: ${cupo.ultimo_intento_bloqueado.detalle} · `}
+                  {format(new Date(cupo.ultimo_intento_bloqueado.fecha), "d 'de' MMM · HH:mm", { locale: es })}
+                </Text>
+              </Card>
+            )}
             {sesiones.length === 0 ? (
               <View style={styles.empty}><Text style={styles.emptyText}>No hay dispositivos conectados</Text></View>
             ) : (
@@ -676,7 +690,6 @@ export default function AdminScreen() {
                       <Text style={styles.sesionCardFecha}>
                         {format(new Date(s.last_used_at || s.created_at), "d 'de' MMM · HH:mm", { locale: es })}
                       </Text>
-                      {s.ip_address && <Text style={styles.sesionCardIp}>IP: {s.ip_address}</Text>}
                     </View>
                     {!s.es_yo && (
                       <TouchableOpacity style={styles.expulsarBtn} onPress={() => confirmarCerrarSesion(s)}>

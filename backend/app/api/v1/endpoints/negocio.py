@@ -150,6 +150,11 @@ async def actualizar_configuracion(
     sistema = await _get_sistema(db)
 
     if data.max_dispositivos is not None:
+        # [v2.1] El límite de dispositivos lo fija el PLAN pagado (suscripcion.py
+        # /pagar). Antes cualquier administrador de negocio podía subírselo a
+        # mano y saltarse el plan; ahora solo el superadmin de la plataforma.
+        if not current_user.es_superadmin:
+            raise HTTPException(status_code=403, detail="El número de dispositivos lo define tu plan. Cámbialo desde Suscripción.")
         if data.max_dispositivos < 1:
             raise HTTPException(status_code=400, detail="El mínimo de dispositivos es 1")
         conf.max_dispositivos = data.max_dispositivos

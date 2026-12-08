@@ -66,6 +66,11 @@ class ConfiguracionNegocio(Base):
     # Cuántos dispositivos pueden usar la cuenta al mismo tiempo
     # None = usar el default de ConfiguracionSistema.max_dispositivos_por_negocio
     max_dispositivos: Mapped[int] = mapped_column(Integer, nullable=True)
+    # [v2.1] Último dispositivo rechazado por el límite del plan (se muestra en
+    # el panel) y cuándo se mandó el último correo de alerta. Migración 0013.
+    intento_bloqueado_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=True)
+    intento_bloqueado_detalle: Mapped[str] = mapped_column(String(200), nullable=True)
+    alerta_dispositivos_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=True)
 
     # Personalización visual del negocio (el admin la configura desde el panel)
     color_primario: Mapped[str] = mapped_column(String(7), nullable=True)    # hex, p.ej. "#3B82F6"

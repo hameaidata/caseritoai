@@ -88,8 +88,10 @@ export const URL_WEB_PUBLICA = BASE_URL;
 export const authApi = {
   register: (data: { negocio: { nombre: string; celular: string }; usuario: { nombre: string; email: string; password: string } }) =>
     api.post('/auth/register', data),
-  login: (email: string, password: string) =>
-    api.post('/auth/login', { email, password }),
+  login: (email: string, password: string, liberarDispositivo = false) =>
+    api.post('/auth/login', liberarDispositivo
+      ? { email, password, liberar_dispositivo: true }
+      : { email, password }),
   me: () => api.get('/auth/me'),
   // tokenExplicito: para el logout manual (authStore.ts), que captura el
   // token ANTES de borrarlo del almacenamiento local y lo manda directo
@@ -180,6 +182,8 @@ export const adminApi = {
   desactivarUsuario: (usuarioId: string) => api.delete(`/admin/usuarios/${usuarioId}`),
   sesiones: () => api.get('/admin/sesiones'),
   cerrarSesion: (sesionId: string) => api.delete(`/admin/sesiones/${sesionId}`),
+  // [v2.1] cupo del plan: { max_dispositivos, en_uso, ultimo_intento_bloqueado }
+  resumenDispositivos: () => api.get('/admin/dispositivos/resumen'),
 };
 
 // -- Sistema (solo es_superadmin, dueno de la plataforma) ------------------------

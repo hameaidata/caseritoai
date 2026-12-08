@@ -118,13 +118,10 @@ async def listar_usuarios(
     usuarios = result.scalars().all()
 
     # Sesiones activas por usuario
-    sesiones_result = await db.execute(
-        select(SesionUsuario).where(
-            SesionUsuario.negocio_id == current_user.negocio_id,
-            SesionUsuario.activo == True,
-        )
-    )
-    todas_sesiones = sesiones_result.scalars().all()
+    # [v2.1] Solo vigentes y una por dispositivo (antes: incluía vencidas y duplicados).
+    todas_sesiones = dispositivos.agrupar_por_dispositivo(
+        await dispositivos.sesiones_vigentes(db, current_user.negocio_id))
+    await db.commit()
 
     sesiones_por_usuario: dict[str, list] = {}
     for s in todas_sesiones:
@@ -132,8 +129,8 @@ async def listar_usuarios(
         sesiones_por_usuario.setdefault(uid, [])
         sesiones_por_usuario[uid].append({
             "id": str(s.id),
-            "dispositivo": s.dispositivo,
-            "ip_address": s.ip_address,
+            "dispositivo": dispositivos.nombre_visible(s),
+            "ip_address": None,  # [v2.1] nunca se muestra (privacidad y seguridad)
             "created_at": s.created_at,
             "last_used_at": s.last_used_at,
         })
@@ -295,14 +292,35 @@ async def listar_sesiones_negocio(
             "usuario_id": str(s.usuario_id),
             "usuario_nombre": usuarios[s.usuario_id].nombre if s.usuario_id in usuarios else "—",
             "usuario_email": usuarios[s.usuario_id].email if s.usuario_id in usuarios else "—",
-            "dispositivo": s.dispositivo,
-            "ip_address": s.ip_address,
+            "dispositivo": dispositivos.nombre_visible(s),
+            "ip_address": None,  # [v2.1] nunca se muestra (privacidad y seguridad)
             "created_at": s.created_at,
             "last_used_at": s.last_used_at,
             "es_yo": s.token_hash == mi_hash or (mi_dev is not None and s.device_id == mi_dev),
         }
         for s in filas
     ]
+
+
+@router.get("/dispositivos/resumen")
+async def resumen_dispositivos(
+    current_user: Usuario = Depends(get_current_usuario),
+    db: AsyncSession = Depends(get_db),
+):
+    """[v2.1] Cupo del plan: cuántos dispositivos permite, cuántos hay en uso y
+    el último dispositivo rechazado por estar lleno (sin IP)."""
+    _solo_admin(current_user)
+    from app.api.v1.endpoints.auth import _get_config, _get_max_dispositivos
+    from app.models.configuracion import ConfiguracionNegocio
+    maximo = await _get_max_dispositivos(db, current_user.negocio_id, await _get_config(db))
+    en_uso = len(dispositivos.agrupar(await dispositivos.sesiones_vigentes(db, current_user.negocio_id)))
+    conf = (await db.execute(select(ConfiguracionNegocio)
+                             .where(ConfiguracionNegocio.negocio_id == current_user.negocio_id))).scalar_one_or_none()
+    await db.commit()
+    intento = None
+    if conf and conf.intento_bloqueado_at:
+        intento = {"fecha": conf.intento_bloqueado_at, "detalle": conf.intento_bloqueado_detalle}
+    return {"max_dispositivos": maximo, "en_uso": en_uso, "ultimo_intento_bloqueado": intento}
 
 
 @router.delete("/sesiones/{sesion_id}", status_code=204)

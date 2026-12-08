@@ -188,18 +188,21 @@ Cinco reportes mensuales en PDF (A4) y Excel, según el diseño aprobado en el l
 
 ## 1.8 Control de dispositivos conectados (límite del plan) — v2.1
 
-**Problema:** un solo celular aparecía 3 veces en *Panel de administración → Dispositivos*, y las 3 decían "(este dispositivo)". Cada inicio de sesión creaba una sesión nueva y el límite contaba **sesiones**, no teléfonos. Además se contaban sesiones ya vencidas, "este dispositivo" comparaba el usuario (no la sesión) y la IP guardada era la de CloudFront (18.68.x.x).
+**Problema:** un solo celular aparecía 2-3 veces en *Panel de administración → Dispositivos* y podía llenar todos los cupos del plan. Causa raíz: la app borra el token en cada arranque desde cero **sin cerrar la sesión en el servidor**, y el límite contaba sesiones, no dispositivos. Además se contaban sesiones vencidas, "(este dispositivo)" comparaba el usuario, se mostraba la IP, y cualquier administrador podía subirse el límite con `PATCH /negocio/configuracion`.
 
-**Ahora** (`app/services/dispositivos.py`, migración `0012`):
-- La app envía `X-Device-Id` (hash del Android ID, sobrevive a reinstalaciones) y `X-Device-Name` ("Samsung SM-A155M") en cada petición (`frontend/src/services/dispositivo.ts`, dependencia `expo-application`).
-- El límite del plan cuenta **teléfonos distintos**. Si el mismo teléfono vuelve a entrar, su sesión nueva **reemplaza** la anterior y no consume cupo.
-- Las sesiones vencidas se apagan y no cuentan.
-- Si entra un teléfono **nuevo** y no hay cupo, sale el dispositivo que entró hace más tiempo (todas sus sesiones).
-- Las sesiones antiguas sin identificador (app anterior) del mismo usuario se cierran al entrar con la app nueva; las de otros usuarios no se tocan.
-- `/admin/sesiones` y `/auth/sesiones`: una fila por teléfono; "(este dispositivo)" marca solo la sesión de la petición actual. Expulsar un teléfono cierra todas sus sesiones.
-- IP real del cliente desde `CloudFront-Viewer-Address`.
-- Pruebas: `tests/test_dispositivos_v2.py` (6 casos contra Postgres real).
-- **Play Console:** actualizar Seguridad de los datos → "Dispositivo u otros IDs" (ver `PLAY_CONSOLE.md` §3).
+**Reglas nuevas** (`app/services/dispositivos.py`, migraciones `0012` y `0013`):
+- **Un dispositivo** = el teléfono (`X-Device-Id`, hash del Android ID; cambiar de WiFi a datos no lo vuelve otro). Con la app anterior: mismo usuario + misma IP. No se agrupa por IP entre usuarios distintos (5 empleados en el mismo WiFi son 5 dispositivos).
+- El mismo dispositivo que entra N veces ocupa **1 cupo** (la sesión nueva reemplaza la anterior).
+- Plan lleno + dispositivo nuevo → **se rechaza** (HTTP 409, `codigo: LIMITE_DISPOSITIVOS`), no se saca a nadie. Mensaje: "Tu plan permite N dispositivos… cierra sesión en otro o pide al administrador que expulse uno".
+- **Alerta** por correo a los administradores del negocio (máx. 1 cada 30 min) y aviso en el panel. **Sin IP**.
+- Solo un **administrador** puede pedir "Cerrar el más antiguo y entrar" (para no quedarse fuera del panel).
+- Sesiones vencidas no cuentan. Candado por negocio (`pg_advisory_xact_lock`): dos ingresos simultáneos no pueden pasarse del límite.
+- Bajar a un plan con menos dispositivos deja conectados los más recientes (siempre el que pagó).
+- El límite solo lo cambia el pago del plan o el superadmin.
+- La IP nunca se muestra (panel, listas, correos).
+- **App:** cierra la sesión en el servidor al arrancar desde cero, envía la identidad del teléfono, muestra el diálogo del límite y "X de N dispositivos de tu plan en uso".
+- Pruebas: `tests/test_dispositivos_v2.py` (12 casos contra Postgres real).
+- **Play Console:** Seguridad de los datos → "Dispositivo u otros IDs" (ver `PLAY_CONSOLE.md` §3).
 
 ## 2. Pipeline backend (`.github/workflows/deploy-caseritoai.yml`)
 

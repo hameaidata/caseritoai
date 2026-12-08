@@ -1,7 +1,7 @@
 import React from 'react';
 import {
   View, Text, StyleSheet, ScrollView, KeyboardAvoidingView,
-  Platform, TouchableOpacity, Image,
+  Platform, TouchableOpacity, Image, Alert,
 } from 'react-native';
 import { Linking } from 'react-native';
 import { URL_WEB_PUBLICA } from '../../services/api';
@@ -32,9 +32,9 @@ export default function LoginScreen() {
     resolver: zodResolver(schema),
   });
 
-  const onSubmit = async (data: FormData) => {
+  const onSubmit = async (data: FormData, liberarDispositivo: boolean = false) => {
     try {
-      await login(data.email, data.password);
+      await login(data.email, data.password, liberarDispositivo);
       // Login siempre se permite aunque el plan esté vencido (ver auth.py
       // backend) - se lee el estado recién guardado en el store para
       // navegar directo a /suscripcion en ese caso, en vez de mostrar el
@@ -45,6 +45,22 @@ export default function LoginScreen() {
         !usuario?.es_superadmin && (suscripcionEstado === 'VENCIDA' || suscripcionEstado === 'CANCELADA');
       router.replace(planVencido ? '/suscripcion' : '/(tabs)');
     } catch (e: any) {
+      // [v2.1] Plan lleno: este celular no puede entrar. Se explica con un
+      // diálogo (un Toast se pierde) y, si es administrador, se le ofrece
+      // cerrar el dispositivo conectado hace más tiempo para poder entrar.
+      const cuerpo = e?.response?.data;
+      if (e?.response?.status === 409 && cuerpo?.codigo === 'LIMITE_DISPOSITIVOS') {
+        const botones: any[] = [{ text: 'Entendido', style: 'cancel' }];
+        if (cuerpo.puede_liberar && !liberarDispositivo) {
+          botones.push({
+            text: 'Cerrar el más antiguo y entrar',
+            style: 'destructive',
+            onPress: () => onSubmit(data, true),
+          });
+        }
+        Alert.alert('Límite de dispositivos de tu plan', String(cuerpo.detail), botones);
+        return;
+      }
       const msg = mensajeErrorApi(e, 'Error al iniciar sesión');
       Toast.show({ type: 'error', text1: msg });
     }
@@ -108,7 +124,7 @@ export default function LoginScreen() {
 
             <Button
               title="Ingresar"
-              onPress={handleSubmit(onSubmit)}
+              onPress={handleSubmit((d) => onSubmit(d))}
               loading={loading}
               fullWidth
               size="lg"
