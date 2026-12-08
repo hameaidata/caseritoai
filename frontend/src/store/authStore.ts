@@ -361,8 +361,12 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         loading: false,
       });
       conectarRealtime(access_token);
-    } catch (e) {
-      errorLogger.log(e, 'Auth/login');
+    } catch (e: any) {
+      // [v2.1] Errores del usuario (contraseña incorrecta 401, plan lleno 409,
+      // datos inválidos 4xx) no son fallas de la app: no van a Soporte. Sí se
+      // registran los de red, tiempo de espera y del servidor (5xx).
+      const status = e?.response?.status;
+      if (!status || status >= 500) errorLogger.log(e, 'Auth/login');
       set({ loading: false });
       throw e;
     }
@@ -395,8 +399,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         loading: false,
       });
       conectarRealtime(access_token);
-    } catch (e) {
-      errorLogger.log(e, 'Auth/register');
+    } catch (e: any) {
+      if (!e?.response?.status || e.response.status >= 500) errorLogger.log(e, 'Auth/register');
       set({ loading: false });
       throw e;
     }

@@ -13,6 +13,10 @@ export interface ErrorLog {
 
 export const errorLogger = {
   async log(error: any, contexto: string): Promise<void> {
+    // [v2.1] Las notas DIAG/* (arranque, loadToken, recreate) describen el
+    // funcionamiento normal, no errores: solo se guardan en desarrollo. Antes
+    // llenaban "Registros de error" en Soporte y tapaban las fallas reales.
+    if (contexto.startsWith('DIAG/') && !__DEV__) return;
     try {
       const logs = await errorLogger.getLogs();
       const nuevo: ErrorLog = {

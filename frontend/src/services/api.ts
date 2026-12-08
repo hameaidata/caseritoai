@@ -46,7 +46,11 @@ let _limpiandoSesionPor401 = false;
 api.interceptors.response.use(
   (res) => res,
   async (error) => {
-    if (error.response?.status === 401 && !_limpiandoSesionPor401) {
+    // [v2.1] Un 401 de /auth/login o /auth/register es "contraseña o correo
+    // incorrecto", no una sesión vencida: no se registra como error ni se
+    // limpia ninguna sesión (la pantalla de login ya muestra el mensaje).
+    const esIngreso = /\/auth\/(login|register)$/.test(error.config?.url || '');
+    if (error.response?.status === 401 && !esIngreso && !_limpiandoSesionPor401) {
       _limpiandoSesionPor401 = true;
       try {
         // Log ANTES de limpiar sesion - asi queda en la pantalla de Soporte
