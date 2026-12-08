@@ -17,6 +17,7 @@ import { solicitarPermisoGaleria } from '../src/services/permisos';
 import { Card } from '../src/components/common/Card';
 import { Button } from '../src/components/common/Button';
 import { Colors, Typography, Spacing, Radius, moderateScale, Shadow } from '../src/theme';
+import { mensajeErrorApi } from '../src/utils/mensajeErrorApi';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // PALETA DE COLORES predefinida
@@ -64,7 +65,7 @@ function ModalCambiarPassword({ usuario, onClose, onSuccess }: {
               Toast.show({ type: 'success', text1: 'Contraseña cambiada', text2: `${usuario.nombre} deberá volver a iniciar sesión` });
               onSuccess(); onClose();
             } catch (e: any) {
-              Toast.show({ type: 'error', text1: e.response?.data?.detail || 'Error al cambiar contraseña' });
+              Toast.show({ type: 'error', text1: mensajeErrorApi(e, 'Error al cambiar contraseña') });
             } finally { setLoading(false); }
           },
         },
@@ -129,7 +130,7 @@ function ModalCrearUsuario({ onClose, onSuccess }: { onClose: () => void; onSucc
       Toast.show({ type: 'success', text1: 'Usuario creado', text2: `${nombre} ya puede iniciar sesión` });
       onSuccess(); onClose();
     } catch (e: any) {
-      Toast.show({ type: 'error', text1: e.response?.data?.detail || 'Error al crear usuario' });
+      Toast.show({ type: 'error', text1: mensajeErrorApi(e, 'Error al crear usuario') });
     } finally { setLoading(false); }
   };
 
@@ -201,7 +202,7 @@ function TabCobroQR() {
       await recargarPersonalizacion();
       Toast.show({ type: 'success', text1: `QR de ${tipo === 'yape' ? 'Yape' : 'Plin'} ${val ? 'guardado' : 'eliminado'}` });
     } catch (e: any) {
-      Toast.show({ type: 'error', text1: e.response?.data?.detail || 'Error al guardar' });
+      Toast.show({ type: 'error', text1: mensajeErrorApi(e, 'Error al guardar') });
     } finally { set(false); }
   };
 
@@ -345,7 +346,7 @@ function TabPersonalizacion() {
       await recargarPersonalizacion();
       Toast.show({ type: 'success', text1: 'Color actualizado' });
     } catch (e: any) {
-      Toast.show({ type: 'error', text1: e.response?.data?.detail || 'Error al guardar' });
+      Toast.show({ type: 'error', text1: mensajeErrorApi(e, 'Error al guardar') });
     } finally { setLoading(false); }
   };
 
@@ -356,7 +357,7 @@ function TabPersonalizacion() {
       await recargarPersonalizacion();
       Toast.show({ type: 'success', text1: logo ? 'Logo actualizado' : 'Logo eliminado' });
     } catch (e: any) {
-      Toast.show({ type: 'error', text1: e.response?.data?.detail || 'Error al guardar logo' });
+      Toast.show({ type: 'error', text1: mensajeErrorApi(e, 'Error al guardar logo') });
     } finally { setLogoLoading(false); }
   };
 
@@ -489,7 +490,7 @@ export default function AdminScreen() {
         Toast.show({ type: 'error', text1: 'Acceso denegado', text2: 'Solo administradores' });
         router.back();
       } else {
-        Toast.show({ type: 'error', text1: 'Error al cargar panel admin' });
+        Toast.show({ type: 'error', text1: 'Error al cargar panel admin', text2: mensajeErrorApi(e, '') });
       }
     } finally { setLoading(false); }
   };
@@ -510,7 +511,7 @@ export default function AdminScreen() {
               Toast.show({ type: 'success', text1: `${usuario.nombre} desactivado` });
               cargar();
             } catch (e: any) {
-              Toast.show({ type: 'error', text1: e.response?.data?.detail || 'Error' });
+              Toast.show({ type: 'error', text1: mensajeErrorApi(e, 'Error') });
             }
           },
         },

@@ -15,6 +15,7 @@ import Toast from 'react-native-toast-message';
 
 import { inventarioApi } from '../../services/api';
 import { Colors, Typography, Spacing, Radius, moderateScale } from '../../theme';
+import { mensajeErrorApi } from '../../utils/mensajeErrorApi';
 
 const UNIDADES = [
   { value: 'UND', label: 'Unidad (und)' },
@@ -124,7 +125,7 @@ export default function ProductoFormScreen() {
       }
       router.back();
     } catch (e: any) {
-      Toast.show({ type: 'error', text1: e.response?.data?.detail || 'Error al guardar' });
+      Toast.show({ type: 'error', text1: mensajeErrorApi(e, 'Error al guardar') });
     } finally {
       setGuardando(false);
     }

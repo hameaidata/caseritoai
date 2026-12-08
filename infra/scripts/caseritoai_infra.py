@@ -807,6 +807,83 @@ def cmd_inventario(args) -> int:
     return 1 if inf.errores else 0
 
 
+# ── Rendimiento (solo lectura, salvo --memoria) ─────────────────────────────
+
+def cmd_rendimiento(args) -> int:
+    """[v2.1] Resume en qué se va el tiempo de la API, con datos reales de CloudWatch:
+    arranques en frío, memoria, y tiempo por endpoint (total vs base de datos)."""
+    import boto3
+    from botocore.config import Config
+    cfg = Config(connect_timeout=10, read_timeout=30, retries={"max_attempts": 2})
+    lam = boto3.client("lambda", config=cfg)
+    c = lam.get_function_configuration(FunctionName=LAMBDA_API)
+    print(f"Lambda {LAMBDA_API}: {c['MemorySize']} MB · timeout {c['Timeout']} s · {c.get('Architectures', ['x86_64'])[0]}")
+    if args.memoria:
+        if not 128 <= args.memoria <= 10240:
+            print("--memoria debe estar entre 128 y 10240 MB")
+            return 1
+        lam.update_function_configuration(FunctionName=LAMBDA_API, MemorySize=args.memoria)
+        print(f"Memoria cambiada a {args.memoria} MB (en Lambda, más memoria = más CPU). "
+              "Vuelve a medir en unas horas de uso.")
+        return 0
+
+    logs = boto3.client("logs", config=cfg)
+    grupo = f"/aws/lambda/{LAMBDA_API}"
+    fin = int(time.time())
+    inicio = fin - args.horas * 3600
+
+    def consulta(q):
+        qid = logs.start_query(logGroupName=grupo, startTime=inicio, endTime=fin, queryString=q)["queryId"]
+        while True:
+            r = logs.get_query_results(queryId=qid)
+            if r["status"] in ("Complete", "Failed", "Cancelled", "Timeout"):
+                return [{f["field"]: f["value"] for f in fila} for fila in r.get("results", [])]
+            time.sleep(1)
+
+    rep = consulta(
+        'filter @type = "REPORT" | stats count(*) as n, pct(@duration, 50) as p50, pct(@duration, 95) as p95, '
+        'count(@initDuration) as frios, avg(@initDuration) as init, max(@maxMemoryUsed) / 1000000 as mem_max')
+    if rep:
+        r = rep[0]
+        print(f"\nÚltimas {args.horas} h: {r.get('n')} invocaciones · duración p50 {float(r.get('p50') or 0):.0f} ms · "
+              f"p95 {float(r.get('p95') or 0):.0f} ms")
+        print(f"Arranques en frío: {r.get('frios')} (inicio promedio {float(r.get('init') or 0):.0f} ms) · "
+              f"memoria máx. usada {float(r.get('mem_max') or 0):.0f} MB de {c['MemorySize']} MB")
+
+    filas = consulta(
+        'filter @message like /"rend": 1/ '
+        '| parse @message /"m": "(?<m>[A-Z]+)", "p": "(?<p>[^"]+)", "s": (?<s>\\d+), "ms": (?<ms>\\d+), "db_ms": (?<db>\\d+), "q": (?<q>\\d+)/ '
+        '| stats count(*) as n, pct(ms, 50) as p50, pct(ms, 95) as p95, pct(db, 50) as db50, avg(q) as consultas by m, p '
+        '| sort n desc | limit 20')
+    if not filas:
+        print("\nAún no hay mediciones por endpoint (requiere el backend v2.1 desplegado y algo de uso).")
+        return 0
+    print(f"\n{'endpoint':<48}{'n':>6}{'p50':>8}{'p95':>8}{'BD p50':>8}{'consultas':>10}")
+    for f in filas:
+        print(f"{(f.get('m', '') + ' ' + f.get('p', ''))[:47]:<48}{f.get('n', ''):>6}"
+              f"{float(f.get('p50') or 0):>7.0f}ms{float(f.get('p95') or 0):>6.0f}ms"
+              f"{float(f.get('db50') or 0):>6.0f}ms{float(f.get('consultas') or 0):>10.1f}")
+    errores = consulta(
+        'filter @message like /"rend": 1/ '
+        '| parse @message /"m": "(?<m>[A-Z]+)", "p": "(?<p>[^"]+)", "s": (?<s>\\d+)/ '
+        '| filter s >= 400 | stats count(*) as n by s, m, p | sort n desc | limit 20')
+    if errores:
+        print(f"\n{'errores (código · endpoint)':<56}{'n':>6}")
+        for f in errores:
+            print(f"{(f.get('s', '') + ' · ' + f.get('m', '') + ' ' + f.get('p', ''))[:55]:<56}{f.get('n', ''):>6}")
+    fallas = consulta(
+        'filter @message like /Traceback|Task timed out|\\[ERROR\\]|Exception|Error al/ '
+        '| fields @timestamp, @message | sort @timestamp desc | limit 12')
+    if fallas:
+        print("\nÚltimos errores del servidor (sin datos de clientes):")
+        for f in fallas:
+            msg = " ".join((f.get("@message") or "").split())
+            print(f"  {f.get('@timestamp', '')[:19]}  {msg[:220]}")
+    print("\nLectura: si 'BD p50' es casi todo el p50, el cuello es la base de datos (Neon); "
+          "si los arranques en frío son muchos o la memoria es 128-512 MB, sube la memoria con --memoria 1024.")
+    return 0
+
+
 # ── CLI ──────────────────────────────────────────────────────────────────────
 
 def main(argv=None) -> int:
@@ -824,6 +901,10 @@ def main(argv=None) -> int:
     s.set_defaults(func=cmd_sincronizar)
     i = sub.add_parser("inventario", help="lista los recursos AWS de CaseritoAI (solo lectura)")
     i.set_defaults(func=cmd_inventario)
+    r = sub.add_parser("rendimiento", help="tiempos reales de la API desde CloudWatch (arranques en frío, BD, por endpoint)")
+    r.add_argument("--horas", type=int, default=24, help="ventana a analizar (por defecto 24)")
+    r.add_argument("--memoria", type=int, help="cambia la memoria de la Lambda de la API (MB) y termina")
+    r.set_defaults(func=cmd_rendimiento)
     args = p.parse_args(argv)
     return args.func(args)
 

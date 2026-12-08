@@ -142,6 +142,13 @@ async def _cache_control_por_defecto(request, call_next):
     return response
 
 
+# [v2.1] Tiempos por petición en CloudWatch + header Server-Timing (ver app/core/medicion.py).
+# Se registra el último para que sea el más externo y mida todo.
+from app.core import medicion  # noqa: E402
+from app.db.base import engine as _engine  # noqa: E402
+medicion.instrumentar_engine(_engine)
+app.middleware("http")(medicion.middleware)
+
 app.include_router(api_router)
 # [v2] Páginas públicas que exige Google Play (/privacidad, /eliminar-cuenta)
 app.include_router(web_publica.router)

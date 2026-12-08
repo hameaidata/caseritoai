@@ -110,13 +110,18 @@ def clave(s: SesionUsuario) -> str:
     return _clave(s.device_id, s.ip_address, s.usuario_id)
 
 
-async def sesiones_vigentes(db: AsyncSession, negocio_id) -> list[SesionUsuario]:
-    """Activas y no vencidas, de la más antigua a la más reciente. De paso, apaga las vencidas."""
+async def sesiones_vigentes(db: AsyncSession, negocio_id, apagar_vencidas: bool = False) -> list[SesionUsuario]:
+    """Activas y no vencidas, de la más antigua a la más reciente.
+
+    Solo al iniciar sesión (bajo el candado del negocio) se apagan las vencidas:
+    las pantallas que LISTAN no escriben, para que varias peticiones en
+    paralelo (el panel de admin pide 3 a la vez) no compitan por las mismas filas."""
     ahora = datetime.now(timezone.utc)
-    await db.execute(update(SesionUsuario)
-                     .where(SesionUsuario.negocio_id == negocio_id, SesionUsuario.activo == True,  # noqa: E712
-                            SesionUsuario.expires_at <= ahora)
-                     .values(activo=False))
+    if apagar_vencidas:
+        await db.execute(update(SesionUsuario)
+                         .where(SesionUsuario.negocio_id == negocio_id, SesionUsuario.activo == True,  # noqa: E712
+                                SesionUsuario.expires_at <= ahora)
+                         .values(activo=False))
     r = await db.execute(select(SesionUsuario)
                          .where(SesionUsuario.negocio_id == negocio_id, SesionUsuario.activo == True,  # noqa: E712
                                 SesionUsuario.expires_at > ahora)
@@ -146,7 +151,7 @@ async def reservar_cupo(db: AsyncSession, usuario, dev: str | None, ip: str | No
     # Un candado por negocio: dos teléfonos que entran en el mismo instante no
     # pueden ver ambos "queda 1 cupo" y pasar los dos.
     await db.execute(text("select pg_advisory_xact_lock(hashtext(:n))"), {"n": f"disp:{usuario.negocio_id}"})
-    vigentes = await sesiones_vigentes(db, usuario.negocio_id)
+    vigentes = await sesiones_vigentes(db, usuario.negocio_id, apagar_vencidas=True)
     mia = _clave(dev, ip, usuario.id)
 
     # Regla 3: mismo dispositivo. Con la app nueva, además, las sesiones de la
@@ -177,7 +182,7 @@ async def ajustar_al_limite(db: AsyncSession, negocio_id, max_disp: int, conserv
     """Tras cambiar a un plan con MENOS dispositivos: deja conectados solo los
     más recientes (siempre el que hizo el cambio) y cierra el resto."""
     await db.execute(text("select pg_advisory_xact_lock(hashtext(:n))"), {"n": f"disp:{negocio_id}"})
-    grupos = list(agrupar(await sesiones_vigentes(db, negocio_id)).values())
+    grupos = list(agrupar(await sesiones_vigentes(db, negocio_id, apagar_vencidas=True)).values())
     grupos.sort(key=lambda g: (not any(s.token_hash == conservar_hash for s in g),
                                -max(s.created_at for s in g).timestamp()))
     cerrar = [s for g in grupos[max(int(max_disp or 1), 1):] for s in g]

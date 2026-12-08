@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, or_
+from sqlalchemy import select, or_, text
 from typing import Optional
 from uuid import UUID
 
@@ -27,27 +27,40 @@ def _generar_codigo(numero: int) -> str:
     return f"CLI-{numero:06d}"
 
 
+def _variantes_celular(celular: str) -> list[str]:
+    """El mismo celular como pudo quedar guardado antes de normalizar (+51...)."""
+    v = {celular}
+    if len(celular) == 9 and celular.startswith("9"):
+        v.add("51" + celular)
+    return list(v)
+
+
+async def _cliente_con_celular(db: AsyncSession, negocio_id, celular: str, excluir_id=None):
+    q = select(Cliente).where(Cliente.negocio_id == negocio_id, Cliente.celular.in_(_variantes_celular(celular)))
+    if excluir_id is not None:
+        q = q.where(Cliente.id != excluir_id)
+    return (await db.execute(q.limit(1))).scalar_one_or_none()
+
+
 @router.post("", response_model=ClienteResponse, status_code=201)
 async def crear_cliente(
     data: ClienteCreate,
     current_user: Usuario = Depends(get_current_usuario),
     db: AsyncSession = Depends(get_db),
 ):
-    # Verificar celular único en el negocio
-    result = await db.execute(
-        select(Cliente).where(Cliente.negocio_id == current_user.negocio_id, Cliente.celular == data.celular)
-    )
-    if result.scalar_one_or_none():
-        raise HTTPException(status_code=400, detail="Ya existe un cliente con ese celular")
+    # [v2.1] Candado por negocio: dos celulares del mismo negocio guardando a la
+    # vez no pueden duplicar el código CLI-xxxxxx ni el mismo cliente.
+    await db.execute(text("select pg_advisory_xact_lock(hashtext(:n))"), {"n": f"cli:{current_user.negocio_id}"})
 
-    # Generar código secuencial
-    result2 = await db.execute(
-        select(Cliente).where(Cliente.negocio_id == current_user.negocio_id).order_by(Cliente.created_at.desc()).limit(1)
-    )
-    ultimo = result2.scalar_one_or_none()
-    numero = 1
-    if ultimo:
-        numero = int(ultimo.codigo.split("-")[1]) + 1
+    # Celular único dentro del negocio (los clientes de otros negocios no cuentan ni se ven)
+    existente = await _cliente_con_celular(db, current_user.negocio_id, data.celular)
+    if existente:
+        raise HTTPException(status_code=400, detail=f"Ya existe un cliente con ese celular: {existente.nombre}")
+
+    # Código secuencial: el mayor número usado en ESTE negocio + 1. Antes se
+    # tomaba "el último creado", que fallaba con fechas iguales o un código raro.
+    codigos = (await db.execute(select(Cliente.codigo).where(Cliente.negocio_id == current_user.negocio_id))).scalars().all()
+    numero = 1 + max((int(c[4:]) for c in codigos if c and c.startswith("CLI-") and c[4:].isdigit()), default=0)
 
     cliente = Cliente(
         negocio_id=current_user.negocio_id,
@@ -59,7 +72,8 @@ async def crear_cliente(
     db.add(cliente)
     await db.commit()
     await db.refresh(cliente)
-    await notificar_negocio(current_user.negocio_id, "cliente_creado")
+    # Aviso a los demás celulares de ESTE negocio para que refresquen su lista.
+    await notificar_negocio(current_user.negocio_id, "cliente_creado", {"cliente_id": str(cliente.id)})
     return cliente
 
 
@@ -112,11 +126,18 @@ async def actualizar_cliente(
     if not cliente:
         raise HTTPException(status_code=404, detail="Cliente no encontrado")
 
-    for field, value in data.model_dump(exclude_none=True).items():
+    cambios = data.model_dump(exclude_none=True)
+    if "celular" in cambios:
+        otro = await _cliente_con_celular(db, current_user.negocio_id, cambios["celular"], excluir_id=cliente.id)
+        if otro:
+            raise HTTPException(status_code=400, detail=f"Ya existe un cliente con ese celular: {otro.nombre}")
+    for field, value in cambios.items():
         setattr(cliente, field, value)
 
     await db.commit()
     await db.refresh(cliente)
+    # [v2.1] Los demás celulares del negocio también ven el cambio.
+    await notificar_negocio(current_user.negocio_id, "cliente_actualizado", {"cliente_id": str(cliente.id)})
     return cliente
 
 

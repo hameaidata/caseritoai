@@ -19,6 +19,7 @@ import { useAuthStore } from '../../store/authStore';
 import { useRealtimeStore } from '../../store/realtimeStore';
 import { Card } from '../../components/common/Card';
 import { Colors, Typography, Spacing, Radius, moderateScale, Shadow } from '../../theme';
+import { mensajeErrorApi } from '../../utils/mensajeErrorApi';
 
 export default function ClientePerfilScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -45,7 +46,7 @@ export default function ClientePerfilScreen() {
   const ultimoEvento = useRealtimeStore((s) => s.ultimoEvento);
   useEffect(() => {
     if (!ultimoEvento) return;
-    if (ultimoEvento.tipo === 'movimiento_cliente_creado' && ultimoEvento.data?.cliente_id === id) {
+    if ((ultimoEvento.tipo === 'movimiento_cliente_creado' || ultimoEvento.tipo === 'cliente_actualizado') && ultimoEvento.data?.cliente_id === id) {
       cargar();
     }
   }, [ultimoEvento, id]);
@@ -109,7 +110,7 @@ export default function ClientePerfilScreen() {
               setEditVisible(false);
               Toast.show({ type: 'success', text1: 'Cliente actualizado' });
             } catch (e: any) {
-              Toast.show({ type: 'error', text1: e.response?.data?.detail || 'Error al guardar' });
+              Toast.show({ type: 'error', text1: mensajeErrorApi(e, 'Error al guardar') });
             } finally {
               setGuardando(false);
             }
@@ -157,7 +158,7 @@ export default function ClientePerfilScreen() {
               Toast.show({ type: 'success', text1: 'Registro eliminado' });
               cargar();
             } catch (e: any) {
-              Toast.show({ type: 'error', text1: e.response?.data?.detail || 'Error al eliminar' });
+              Toast.show({ type: 'error', text1: mensajeErrorApi(e, 'Error al eliminar') });
             }
           },
         },

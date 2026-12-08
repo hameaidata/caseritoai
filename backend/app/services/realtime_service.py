@@ -26,74 +26,90 @@ todavía, o entorno local sin esta infraestructura), notificar_negocio() no
 hace nada — el resto de la app sigue funcionando exactamente igual, solo
 sin el empujón en tiempo real.
 """
+import asyncio
+import json
 import logging
+from concurrent.futures import ThreadPoolExecutor
 from typing import Optional
 from uuid import UUID
 
-import json
-
 import boto3
 from boto3.dynamodb.conditions import Key
+from botocore.config import Config
 from botocore.exceptions import ClientError
 
 from app.core.config import settings
 
 logger = logging.getLogger(__name__)
 
-_dynamodb = boto3.resource("dynamodb", region_name=settings.AWS_REGION)
+# [v2.1] Rendimiento: antes cada guardado (crear cliente, fiado, venta...)
+# esperaba aquí, en serie y BLOQUEANDO el servidor: crear el cliente de API
+# Gateway desde cero (lo más caro), consultar DynamoDB y enviar el aviso a
+# cada celular uno por uno. Además, un error que no fuera ClientError (red,
+# timeout) convertía en "Error al guardar" algo que SÍ se había guardado.
+# Ahora: clientes boto3 reutilizados entre peticiones, avisos en paralelo,
+# tiempos cortos, y ningún fallo del aviso puede romper el guardado.
+_CFG = Config(connect_timeout=2, read_timeout=2, retries={"max_attempts": 1})
+_dynamodb = boto3.resource("dynamodb", region_name=settings.AWS_REGION, config=_CFG)
+_gestion = None
+_hilos = ThreadPoolExecutor(max_workers=8, thread_name_prefix="ws")
 
 
 def _tabla_conexiones():
     return _dynamodb.Table(settings.AWS_DYNAMODB_TABLE_CONEXIONES)
 
 
+def _cliente_gestion():
+    global _gestion
+    if _gestion is None:
+        _gestion = boto3.client("apigatewaymanagementapi", endpoint_url=settings.WS_MANAGEMENT_ENDPOINT,
+                                region_name=settings.AWS_REGION, config=_CFG)
+    return _gestion
+
+
+def _enviar(tabla, connection_id: str, mensaje: bytes) -> None:
+    try:
+        _cliente_gestion().post_to_connection(ConnectionId=connection_id, Data=mensaje)
+    except ClientError as e:
+        codigo = e.response.get("Error", {}).get("Code", "")
+        if codigo in ("GoneException", "410"):
+            # El dispositivo ya no está conectado (cerró la app sin pasar por
+            # $disconnect): se limpia la fila muerta.
+            try:
+                tabla.delete_item(Key={"connection_id": connection_id})
+            except Exception:
+                pass
+        else:
+            logger.warning("Fallo al notificar conexión %s: %s", connection_id, e)
+    except Exception as e:
+        logger.warning("Fallo al notificar conexión %s: %s", connection_id, e)
+
+
+def _notificar_sync(negocio_id: str, mensaje: bytes) -> None:
+    tabla = _tabla_conexiones()
+    # Privacidad entre negocios: SOLO las conexiones de este negocio_id (el
+    # negocio_id de la conexión sale del JWT verificado en $connect).
+    respuesta = tabla.query(IndexName="negocio_id-index",
+                            KeyConditionExpression=Key("negocio_id").eq(negocio_id))
+    conexiones = [i["connection_id"] for i in respuesta.get("Items", []) if i.get("negocio_id") == negocio_id]
+    if not conexiones:
+        return
+    list(_hilos.map(lambda c: _enviar(tabla, c, mensaje), conexiones))
+
+
 async def notificar_negocio(negocio_id: UUID | str, tipo: str, data: Optional[dict] = None) -> None:
     """
-    Empuja un evento a todos los dispositivos conectados de un negocio.
+    Avisa "algo cambió, revisa" a todos los celulares conectados de UN negocio.
 
-    `tipo` identifica qué cambió (ej. "cliente_actualizado",
-    "movimiento_creado", "venta_creada") — el frontend lo usa para decidir
-    qué pantalla refrescar, no para traer los datos completos (el payload
-    va liviano a propósito; el dispositivo vuelve a pedir los datos reales
-    por la API normal, esto solo avisa "algo cambió, revisa").
+    `tipo` identifica qué cambió (ej. "cliente_creado", "movimiento_creado") —
+    el frontend lo usa para decidir qué pantalla refrescar; el payload va
+    liviano a propósito y el dispositivo vuelve a pedir los datos por la API.
+    Nunca lanza excepción: el dato ya está guardado aunque el aviso falle.
     """
     if not settings.WS_MANAGEMENT_ENDPOINT:
         return  # WebSocket no configurado en este entorno — no-op silencioso
-
+    mensaje = json.dumps({"tipo": tipo, "data": data or {}}, default=str).encode("utf-8")
     try:
-        tabla = _tabla_conexiones()
-        respuesta = tabla.query(
-            IndexName="negocio_id-index",
-            KeyConditionExpression=Key("negocio_id").eq(str(negocio_id)),
-        )
-        conexiones = respuesta.get("Items", [])
-    except ClientError as e:
-        logger.warning("No se pudo consultar conexiones activas de negocio_id=%s: %s", negocio_id, e)
-        return
-
-    if not conexiones:
-        return
-
-    cliente_gestion = boto3.client(
-        "apigatewaymanagementapi",
-        endpoint_url=settings.WS_MANAGEMENT_ENDPOINT,
-        region_name=settings.AWS_REGION,
-    )
-
-    mensaje = json.dumps({"tipo": tipo, "data": data or {}}).encode("utf-8")
-
-    for item in conexiones:
-        connection_id = item["connection_id"]
-        try:
-            cliente_gestion.post_to_connection(ConnectionId=connection_id, Data=mensaje)
-        except ClientError as e:
-            codigo = e.response.get("Error", {}).get("Code", "")
-            if codigo in ("GoneException", "410"):
-                # El dispositivo ya no está conectado (cerró la app sin
-                # pasar por $disconnect) — limpia la fila muerta.
-                try:
-                    tabla.delete_item(Key={"connection_id": connection_id})
-                except ClientError:
-                    pass
-            else:
-                logger.warning("Fallo al notificar conexión %s: %s", connection_id, e)
+        await asyncio.wait_for(asyncio.to_thread(_notificar_sync, str(negocio_id), mensaje), timeout=3)
+    except Exception as e:
+        logger.warning("Aviso en tiempo real no enviado (negocio_id=%s, tipo=%s): %s", negocio_id, tipo, e)

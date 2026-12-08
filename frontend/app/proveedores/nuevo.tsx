@@ -13,6 +13,7 @@ import { Input } from '../../src/components/common/Input';
 import { Button } from '../../src/components/common/Button';
 import { ContactPickerModal } from '../../src/components/common/ContactPickerModal';
 import { Colors, Typography, Spacing, Radius, moderateScale } from '../../src/theme';
+import { mensajeErrorApi } from '../../src/utils/mensajeErrorApi';
 
 const schema = z.object({
   nombre: z.string().min(2, 'Nombre requerido'),
@@ -37,7 +38,7 @@ export default function NuevoProveedorScreen() {
       Toast.show({ type: 'success', text1: 'Proveedor registrado' });
       router.back();
     } catch (e: any) {
-      Toast.show({ type: 'error', text1: e.response?.data?.detail || 'Error al guardar' });
+      Toast.show({ type: 'error', text1: mensajeErrorApi(e, 'Error al guardar') });
     } finally {
       setGuardando(false);
     }

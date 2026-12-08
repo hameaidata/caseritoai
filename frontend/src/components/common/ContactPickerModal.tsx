@@ -59,8 +59,12 @@ export function ContactPickerModal({ visible, onClose, onSelect }: Props) {
       for (const c of data) {
         if (!c.name || !c.phoneNumbers?.length) continue;
         for (const tel of c.phoneNumbers) {
-          const num = (tel.number || '').replace(/\D/g, '');
-          if (num.length >= 9) {
+          // [v2.1] Igual que el backend: sin +51/0051 para que "+51 987 654 321"
+          // y "987654321" sean el mismo cliente; descarta números imposibles.
+          let num = (tel.number || '').replace(/\D/g, '');
+          if (num.startsWith('0051')) num = num.slice(4);
+          if (num.length === 11 && num.startsWith('519')) num = num.slice(2);
+          if (num.length >= 9 && num.length <= 15) {
             lista.push({ nombre: c.name, celular: num });
             break;
           }

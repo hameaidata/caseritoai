@@ -16,6 +16,7 @@ import { Card } from '../../components/common/Card';
 import { Button } from '../../components/common/Button';
 import { CulqiCheckout, Autenticacion3DS, ResultadoPago } from '../../components/common/CulqiCheckout';
 import { Colors, Typography, Spacing, Radius, moderateScale } from '../../theme';
+import { mensajeErrorApi } from '../../utils/mensajeErrorApi';
 
 const BENEFICIOS = [
   'Clientes y fiados ilimitados',
@@ -72,7 +73,7 @@ export default function SuscripcionScreen() {
         // a otro login ni a la revalidación en background.
         actualizarSuscripcionEstado(eRes.data.estado);
       })
-      .catch(() => Toast.show({ type: 'error', text1: 'Error al cargar suscripción' }));
+      .catch((e: any) => Toast.show({ type: 'error', text1: 'Error al cargar suscripción', text2: mensajeErrorApi(e, '') }));
 
   useEffect(() => {
     cargar().finally(() => setLoading(false));

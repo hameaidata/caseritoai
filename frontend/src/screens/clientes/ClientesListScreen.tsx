@@ -95,7 +95,7 @@ export default function ClientesListScreen() {
   const ultimoEvento = useRealtimeStore((s) => s.ultimoEvento);
   useEffect(() => {
     if (!ultimoEvento) return;
-    if (ultimoEvento.tipo === 'cliente_creado' || ultimoEvento.tipo === 'movimiento_cliente_creado') {
+    if (ultimoEvento.tipo === 'cliente_creado' || ultimoEvento.tipo === 'cliente_actualizado' || ultimoEvento.tipo === 'movimiento_cliente_creado') {
       cargar(search, soloFavoritos);
     }
   }, [ultimoEvento]);

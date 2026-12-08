@@ -18,7 +18,18 @@ export function mensajeErrorApi(e: any, mensajePorDefecto: string): string {
   // Hay respuesta del backend (400/401/403/500...) - usar su detalle si
   // vino, si no el mensaje por defecto de esta pantalla.
   if (e?.response) {
-    return e.response.data?.detail || mensajePorDefecto;
+    const detalle = e.response.data?.detail;
+    if (typeof detalle === 'string' && detalle) return detalle;
+    // [v2.1] Errores de validación (422): FastAPI manda una lista
+    // [{msg: "Value error, El número es muy largo..."}]. Antes se mostraba
+    // "Error al guardar" sin decir qué corregir.
+    if (Array.isArray(detalle) && detalle[0]?.msg) {
+      return String(detalle[0].msg).replace(/^Value error, /, '');
+    }
+    if (e.response.status >= 500) {
+      return 'El servidor tuvo un problema. Intenta de nuevo en unos segundos.';
+    }
+    return mensajePorDefecto;
   }
 
   // Sin respuesta: la petición nunca llegó a completarse. Cubre "Network

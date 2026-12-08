@@ -40,6 +40,7 @@ eso el cliente async se recrea si cambia el loop (ver _cliente_async).
 """
 import asyncio
 import logging
+import time
 from datetime import datetime, timezone
 from typing import Iterable, Optional
 from uuid import UUID
@@ -82,9 +83,28 @@ def _opciones() -> dict:
     )
 
 
-def _cliente_async():
+# [v2.1] Cortocircuito: si Redis falla (caído, DNS, sin red), se deja de
+# intentar durante PAUSA_TRAS_FALLO segundos y se valida directo en Postgres.
+# Antes cada petición volvía a esperar el timeout de Redis → app lenta.
+PAUSA_TRAS_FALLO = 60.0
+_pausa_hasta = 0.0
+
+
+def _pausar(e: Exception) -> None:
+    global _pausa_hasta, _cliente, _cliente_sync
+    _pausa_hasta = time.monotonic() + PAUSA_TRAS_FALLO
+    _cliente = None
+    _cliente_sync = None
+    logger.warning("Redis no disponible; se usa Postgres durante %ss: %s", int(PAUSA_TRAS_FALLO), e)
+
+
+def _en_pausa() -> bool:
+    return time.monotonic() < _pausa_hasta
+
+
+def _cliente_async(ignorar_pausa: bool = False):
     global _cliente, _cliente_loop
-    if not habilitado():
+    if not habilitado() or (_en_pausa() and not ignorar_pausa):
         return None
     loop = asyncio.get_running_loop()
     if _cliente is None or _cliente_loop is not loop:
@@ -95,7 +115,7 @@ def _cliente_async():
 
 def _cliente_sincrono():
     global _cliente_sync
-    if not habilitado():
+    if not habilitado() or _en_pausa():
         return None
     if _cliente_sync is None:
         _cliente_sync = redis_sync.from_url(settings.REDIS_URL, **_opciones())
@@ -136,6 +156,7 @@ async def estado(token_hash: str, usuario_id) -> Optional[str]:
             valor, revocada = await p.execute()
         return _interpretar(valor, revocada, usuario_id)
     except Exception as e:
+        _pausar(e)
         logger.warning("Redis no disponible al validar sesión (se usa Postgres): %s", e)
         return None
 
@@ -152,6 +173,7 @@ def estado_sync(token_hash: str, usuario_id) -> Optional[str]:
         valor, revocada = p.execute()
         return _interpretar(valor, revocada, usuario_id)
     except Exception as e:
+        _pausar(e)
         logger.warning("Redis no disponible en WebSocket (se permite la conexión): %s", e)
         return None
 
@@ -166,13 +188,17 @@ async def registrar(token_hash: str, usuario_id: UUID | str, negocio_id: UUID | 
     try:
         await cliente.set(PREFIJO_SESION + token_hash, f"{usuario_id}|{negocio_id}", ex=ttl)
     except Exception as e:
+        _pausar(e)
         logger.warning("No se pudo cachear la sesión en Redis: %s", e)
 
 
 async def revocar(token_hashes: Iterable[str]) -> None:
     """Borra las sesiones del caché y deja lápida. Llamar DESPUÉS del commit."""
     hashes = [h for h in token_hashes if h]
-    cliente = _cliente_async()
+    # [v2.1] La revocación se intenta SIEMPRE, aunque Redis esté en pausa por
+    # un fallo reciente: es rara (logout/expulsar) y un celular expulsado no
+    # debe seguir operando con una sesión que quedó en caché.
+    cliente = _cliente_async(ignorar_pausa=True)
     if cliente is None or not hashes:
         return
     try:
@@ -182,5 +208,6 @@ async def revocar(token_hashes: Iterable[str]) -> None:
                 p.set(PREFIJO_REVOCADA + h, "1", ex=_vida_token_segundos())
             await p.execute()
     except Exception as e:
+        _pausar(e)
         # La red de seguridad es el TTL corto de cai:sess:* (ver docstring)
         logger.error("No se pudieron revocar %d sesiones en Redis: %s", len(hashes), e)

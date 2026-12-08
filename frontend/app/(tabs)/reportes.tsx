@@ -15,6 +15,7 @@ import { Card } from '../../src/components/common/Card';
 import { ErrorBoundary } from '../../src/components/common/ErrorBoundary';
 import { useAuthStore } from '../../src/store/authStore';
 import { Colors, Typography, Spacing, Radius, moderateScale } from '../../src/theme';
+import { mensajeErrorApi } from '../../src/utils/mensajeErrorApi';
 
 type Periodo = 'hoy' | 'semana' | 'mes';
 type Formato = 'pdf' | 'excel';
@@ -116,8 +117,8 @@ export default function ReportesScreen() {
     try {
       const res = await reportesApi.dashboard(t, p);
       setData(res.data);
-    } catch {
-      Toast.show({ type: 'error', text1: 'No se pudo cargar el reporte' });
+    } catch (e: any) {
+      Toast.show({ type: 'error', text1: 'No se pudo cargar el reporte', text2: mensajeErrorApi(e, '') });
       setData(null);
     } finally {
       setLoading(false);

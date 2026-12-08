@@ -1,8 +1,34 @@
-from pydantic import BaseModel
+import re
+
+from pydantic import BaseModel, field_validator
 from uuid import UUID
 from datetime import datetime
 from typing import Optional, List
 from app.models.cliente import EstadoCliente, TipoMovimiento
+
+
+def normalizar_celular(valor: str) -> str:
+    """[v2.1] Deja solo dígitos y quita el prefijo de Perú (+51 / 0051) de los
+    celulares, para que "+51 987 654 321" (como viene de los contactos del
+    teléfono) y "987654321" sean el MISMO cliente. Antes un número largo de
+    la agenda (>20 caracteres) hacía fallar el guardado sin explicación."""
+    d = re.sub(r"\D", "", valor or "")
+    if d.startswith("0051"):
+        d = d[4:]
+    if len(d) == 11 and d.startswith("519"):
+        d = d[2:]
+    if len(d) < 6:
+        raise ValueError("El número es muy corto: revisa el celular")
+    if len(d) > 15:
+        raise ValueError("El número es muy largo: revisa el celular")
+    return d
+
+
+def _limpiar_nombre(valor: str) -> str:
+    n = re.sub(r"\s+", " ", valor or "").strip()
+    if len(n) < 2:
+        raise ValueError("Escribe el nombre del cliente")
+    return n[:200]
 
 
 class ClienteCreate(BaseModel):
@@ -10,10 +36,30 @@ class ClienteCreate(BaseModel):
     celular: str
     notas: Optional[str] = None
 
+    @field_validator("celular")
+    @classmethod
+    def _celular(cls, v):
+        return normalizar_celular(v)
+
+    @field_validator("nombre")
+    @classmethod
+    def _nombre(cls, v):
+        return _limpiar_nombre(v)
+
 
 class ClienteUpdate(BaseModel):
     nombre: Optional[str] = None
     celular: Optional[str] = None
+
+    @field_validator("celular")
+    @classmethod
+    def _celular(cls, v):
+        return None if v is None else normalizar_celular(v)
+
+    @field_validator("nombre")
+    @classmethod
+    def _nombre(cls, v):
+        return None if v is None else _limpiar_nombre(v)
     whatsapp_validado: Optional[bool] = None
     es_favorito: Optional[bool] = None
     notas: Optional[str] = None

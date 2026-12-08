@@ -16,6 +16,7 @@ import { useAuthStore } from '../../../src/store/authStore';
 import { useRealtimeStore } from '../../../src/store/realtimeStore';
 import { Card } from '../../../src/components/common/Card';
 import { Colors, Typography, Spacing, Radius, moderateScale, Shadow } from '../../../src/theme';
+import { mensajeErrorApi } from '../../../src/utils/mensajeErrorApi';
 
 export default function ProveedorPerfilScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -117,7 +118,7 @@ export default function ProveedorPerfilScreen() {
               setEditVisible(false);
               Toast.show({ type: 'success', text1: 'Proveedor actualizado' });
             } catch (e: any) {
-              Toast.show({ type: 'error', text1: e.response?.data?.detail || 'Error al guardar' });
+              Toast.show({ type: 'error', text1: mensajeErrorApi(e, 'Error al guardar') });
             } finally {
               setGuardando(false);
             }
@@ -168,7 +169,7 @@ export default function ProveedorPerfilScreen() {
       Toast.show({ type: 'success', text1: 'Registro actualizado' });
       cargar();
     } catch (e: any) {
-      Toast.show({ type: 'error', text1: e.response?.data?.detail || 'Error al guardar' });
+      Toast.show({ type: 'error', text1: mensajeErrorApi(e, 'Error al guardar') });
     } finally {
       setGuardandoMov(false);
     }
@@ -189,7 +190,7 @@ export default function ProveedorPerfilScreen() {
               Toast.show({ type: 'success', text1: 'Registro eliminado' });
               cargar();
             } catch (e: any) {
-              Toast.show({ type: 'error', text1: e.response?.data?.detail || 'Error al eliminar' });
+              Toast.show({ type: 'error', text1: mensajeErrorApi(e, 'Error al eliminar') });
             }
           },
         },

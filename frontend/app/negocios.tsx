@@ -26,6 +26,7 @@ import Toast from 'react-native-toast-message';
 import { adminNegociosApi } from '../src/services/api';
 import { useAuthStore } from '../src/store/authStore';
 import { Colors, Typography, Spacing, Radius, moderateScale, Shadow } from '../src/theme';
+import { mensajeErrorApi } from '../src/utils/mensajeErrorApi';
 
 interface NegocioItem {
   negocio_id: string;
@@ -131,7 +132,7 @@ export default function NegociosDesarrolladorScreen() {
       setPagoVisible(false);
       cargar();
     } catch (e: any) {
-      Toast.show({ type: 'error', text1: e.response?.data?.detail || 'Error al confirmar el pago' });
+      Toast.show({ type: 'error', text1: mensajeErrorApi(e, 'Error al confirmar el pago') });
     } finally {
       setGuardandoPago(false);
     }
@@ -154,7 +155,7 @@ export default function NegociosDesarrolladorScreen() {
       setKeyVisible(false);
       cargar();
     } catch (e: any) {
-      Toast.show({ type: 'error', text1: e.response?.data?.detail || 'Error al guardar' });
+      Toast.show({ type: 'error', text1: mensajeErrorApi(e, 'Error al guardar') });
     } finally {
       setGuardandoKey(false);
     }
