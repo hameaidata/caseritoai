@@ -15,27 +15,52 @@
 from __future__ import annotations
 
 import io
+from datetime import timedelta
 
 from openpyxl import Workbook
-from openpyxl.styles import Alignment, Border, Font, Side
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Side  # noqa: F401
 from openpyxl.utils import get_column_letter
+from pathlib import Path
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_RIGHT
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle
-from reportlab.lib.units import mm
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen import canvas as rl_canvas
-from reportlab.platypus import KeepTogether, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+from reportlab.platypus import (BaseDocTemplate, Flowable, Frame, KeepTogether, PageTemplate, Paragraph, Spacer,
+                                Table, TableStyle)
 
 from app.services.reportes_contables_datos import TRAMOS
 
+# ── Tipografía: IBM Plex Sans (OFL, ver app/assets/fonts/LICENSE.txt) ───────
+# [APRENDE] Es la misma fuente del diseño aprobado. Si por algún motivo no se
+# pudiera cargar (archivo ausente), se usa Helvetica para no romper el reporte.
+_FUENTES = Path(__file__).resolve().parents[1] / "assets" / "fonts"
+try:
+    for _n in ("Regular", "SemiBold", "Bold"):
+        pdfmetrics.registerFont(TTFont(f"Plex-{_n}", str(_FUENTES / f"IBMPlexSans-{_n}.ttf")))
+    REG, SEMI, BOLD = "Plex-Regular", "Plex-SemiBold", "Plex-Bold"
+except Exception:  # pragma: no cover
+    REG, SEMI, BOLD = "Helvetica", "Helvetica-Bold", "Helvetica-Bold"
+
+# ── Medidas del diseño (A4 = 794×1123 px a 96 ppp; 1 px = 0.75 pt) ──────────
+PX = 0.75
 ACENTO = colors.HexColor("#1F2A44")
 TINTA = colors.HexColor("#1A1A1A")
 GRIS = colors.HexColor("#4A4A4A")
+GRIS_PIE = colors.HexColor("#5A5A5A")
+GRIS_TOTAL = colors.HexColor("#9A9A9A")
+GRIS_ANULADA = colors.HexColor("#767676")
+TEXTO_CAJA = colors.HexColor("#333333")
 REGLA = colors.HexColor("#C8C8C8")
 FILA = colors.HexColor("#E4E4E4")
 FONDO = colors.HexColor("#F3F3F3")
-MX, MTOP, MBOT = 15 * mm, 30 * mm, 18 * mm
+MX = 56 * PX                       # márgenes laterales (56 px)
+MSUP = 52 * PX                     # borde superior → encabezado (52 px)
+MINF = 40 * PX                     # borde inferior → pie (40 px)
+MTOP = 126 * PX                    # inicio del contenido (encabezado + 22 px)
+MBOT = MINF + 34 * PX              # contenido termina sobre el pie
 ANCHO = A4[0] - 2 * MX
 PIE_IZQ = "Generado con CaseritoAI · Documento de gestión interna"
 PIE_DER = "No reemplaza los libros electrónicos SUNAT"
@@ -43,11 +68,11 @@ MEDIOS = {"EFECTIVO": "Efectivo", "YAPE": "Yape", "PLIN": "Plin", "IZIPAY": "Tar
 
 
 def fmt(x, dec: int = 2) -> str:
-    """18450.5 → '18,450.50'; negativos entre paréntesis (convención contable)."""
+    """18450.5 → '18 450.50' (miles con espacio, como el diseño); negativos entre paréntesis."""
     if x is None:
         return "—"
     v = float(x)
-    s = f"{abs(v):,.{dec}f}"
+    s = f"{abs(v):,.{dec}f}".replace(",", " ")
     return f"({s})" if v < 0 else s
 
 
@@ -62,18 +87,6 @@ def variacion(a, b) -> str:
     return f"{'+' if v >= 0 else ''}{v:.1f} %"
 
 
-# ── PDF: base común ─────────────────────────────────────────────────────────
-
-S_H1 = ParagraphStyle("h1", fontName="Helvetica-Bold", fontSize=17, leading=21, textColor=TINTA)
-S_SUB = ParagraphStyle("sub", fontName="Helvetica", fontSize=9.5, leading=13, textColor=GRIS)
-S_DER = ParagraphStyle("der", parent=S_SUB, fontSize=8.5, leading=11.5, alignment=TA_RIGHT)
-S_H2 = ParagraphStyle("h2", fontName="Helvetica-Bold", fontSize=8.5, leading=11, textColor=ACENTO, spaceAfter=5)
-S_TXT = ParagraphStyle("txt", fontName="Helvetica", fontSize=8.5, leading=12.5, textColor=GRIS)
-S_CEL = ParagraphStyle("cel", fontName="Helvetica", fontSize=8.5, leading=10.5, textColor=TINTA)
-S_CEL2 = ParagraphStyle("cel2", parent=S_CEL, textColor=GRIS, fontSize=8)
-S_KPI = ParagraphStyle("kpi", fontName="Helvetica-Bold", fontSize=13, leading=17, textColor=TINTA)
-
-
 def plural(n: int, uno: str, varios: str) -> str:
     return f"{n} {uno if n == 1 else varios}"
 
@@ -84,8 +97,53 @@ def corto(texto: str, n: int = 34) -> str:
     return texto if len(texto) <= n else texto[: n - 1] + "…"
 
 
+# ── Estilos de texto ────────────────────────────────────────────────────────
+S_H1 = ParagraphStyle("h1", fontName=BOLD, fontSize=24 * PX, leading=29 * PX, textColor=TINTA)
+S_SUB = ParagraphStyle("sub", fontName=REG, fontSize=13 * PX, leading=18 * PX, textColor=GRIS)
+S_DER = ParagraphStyle("der", fontName=REG, fontSize=12 * PX, leading=17 * PX, textColor=GRIS, alignment=TA_RIGHT)
+S_TXT = ParagraphStyle("txt", fontName=REG, fontSize=12 * PX, leading=18.6 * PX, textColor=GRIS)
+S_CAJA = ParagraphStyle("caja", parent=S_TXT, textColor=TEXTO_CAJA, spaceAfter=6 * PX)
+S_CEL = ParagraphStyle("cel", fontName=REG, fontSize=12 * PX, leading=15 * PX, textColor=TINTA)
+S_CEL2 = ParagraphStyle("cel2", parent=S_CEL, textColor=GRIS)
+S_KPI_L = ParagraphStyle("kpil", fontName=REG, fontSize=12 * PX, leading=16 * PX, textColor=GRIS)
+S_KPI = ParagraphStyle("kpi", fontName=SEMI, fontSize=18 * PX, leading=23 * PX, textColor=TINTA)
+
+
+class Rotulo(Flowable):
+    """Título de sección: MAYÚSCULAS, 13 px, semibold, acento, espaciado 0.06 em (como el diseño)."""
+
+    def __init__(self, texto: str, tamano: float = 13, espacio_despues: float = 8):
+        super().__init__()
+        self.texto, self.tamano, self.despues = texto.upper(), tamano * PX, espacio_despues * PX
+
+    def wrap(self, aw, ah):
+        return aw, self.tamano * 1.25 + self.despues
+
+    def draw(self):
+        self.canv.setFont(SEMI, self.tamano)
+        self.canv.setFillColor(ACENTO)
+        self.canv.drawString(0, self.despues + self.tamano * 0.25, self.texto, charSpace=self.tamano * 0.06)
+
+
+class AlPie(Flowable):
+    """Bloque que se dibuja pegado al final del área de contenido (firmas del estado de resultados)."""
+
+    def __init__(self, contenido: Flowable, margen_inferior: float = 22 * PX):
+        super().__init__()
+        self.c, self.mb = contenido, margen_inferior
+
+    def wrap(self, aw, ah):
+        _, h = self.c.wrap(aw, ah)
+        necesita = h + self.mb
+        # Si cabe, ocupa TODO el espacio que queda (así queda pegado abajo); si no, pasa a la hoja siguiente.
+        return aw, (ah if ah >= necesita else necesita)
+
+    def draw(self):
+        self.c.drawOn(self.canv, 0, self.mb)
+
+
 def _numerado(cab: dict):
-    """Canvas que dibuja encabezado y pie en cada hoja y sabe el total de páginas."""
+    """Canvas que dibuja encabezado y pie en cada hoja y conoce el total de páginas."""
     class Canvas(rl_canvas.Canvas):
         def __init__(self, *a, **k):
             super().__init__(*a, **k)
@@ -105,101 +163,146 @@ def _numerado(cab: dict):
 
         def _marco(self, total):
             w, h = A4
-            y = h - 15 * mm
+            t = 12 * PX
+            y1 = h - MSUP - t                      # 1.ª línea del encabezado
+            y2 = y1 - 20 * PX                      # 2.ª línea
+            self.setFont(SEMI, t)
             self.setFillColor(ACENTO)
-            self.setFont("Helvetica-Bold", 8.5)
-            self.drawString(MX, y, cab["nombre"].upper())
+            self.drawString(MX, y1, cab["nombre"].upper(), charSpace=t * 0.08)
+            self.setFont(REG, t)
             self.setFillColor(GRIS)
-            self.setFont("Helvetica", 8.5)
             linea2 = " · ".join(x for x in (f"RUC {cab['ruc']}" if cab["ruc"] else "RUC no registrado",
                                             cab["direccion"]) if x)
-            self.drawString(MX, y - 12, linea2)
-            self.drawRightString(w - MX, y, f"Emitido: {cab['emitido']}")
-            self.drawRightString(w - MX, y - 12, f"Página {self._pageNumber} de {total}")
+            self.drawString(MX, y2, linea2)
+            self.drawRightString(w - MX, y1, f"Emitido: {cab['emitido']}")
+            self.drawRightString(w - MX, y2, f"Página {self._pageNumber} de {total}")
             self.setStrokeColor(ACENTO)
-            self.setLineWidth(1.5)
-            self.line(MX, y - 20, w - MX, y - 20)
+            self.setLineWidth(2 * PX)
+            yr = y2 - 18 * PX
+            self.line(MX, yr, w - MX, yr)
+            # Pie
+            yp = MINF + 4 * PX
             self.setStrokeColor(REGLA)
-            self.setLineWidth(0.6)
-            self.line(MX, 12 * mm, w - MX, 12 * mm)
-            self.setFont("Helvetica", 8)
-            self.setFillColor(GRIS)
-            self.drawString(MX, 12 * mm - 11, PIE_IZQ)
-            self.drawRightString(w - MX, 12 * mm - 11, PIE_DER)
+            self.setLineWidth(1 * PX)
+            self.line(MX, yp + 20 * PX, w - MX, yp + 20 * PX)
+            self.setFillColor(GRIS_PIE)
+            self.drawString(MX, yp, PIE_IZQ)
+            self.drawRightString(w - MX, yp, PIE_DER)
     return Canvas
 
 
 def _titulo(titulo: str, subtitulo: str, derecha: str) -> Table:
-    t = Table([[[Paragraph(titulo, S_H1), Spacer(1, 2), Paragraph(subtitulo, S_SUB)],
+    t = Table([[[Paragraph(titulo, S_H1), Spacer(1, 4 * PX), Paragraph(subtitulo, S_SUB)],
                 Paragraph(derecha, S_DER)]], colWidths=[ANCHO * 0.74, ANCHO * 0.26])
     t.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "BOTTOM"), ("LEFTPADDING", (0, 0), (-1, -1), 0),
-                           ("RIGHTPADDING", (0, 0), (-1, -1), 0), ("BOTTOMPADDING", (0, 0), (-1, -1), 0)]))
+                           ("RIGHTPADDING", (0, 0), (-1, -1), 0), ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
+                           ("TOPPADDING", (0, 0), (-1, -1), 0)]))
     return t
 
 
 def _tabla(filas: list, anchos: list, *, num_desde: int, totales: tuple = (), doble: tuple = (),
-           cabecera: bool = True, gris: tuple = (), fuente: float = 8.5, pad: float = 3.2) -> Table:
-    """Tabla contable: cabecera con reglas negras, filas con línea tenue,
-    números a la derecha desde la columna `num_desde`, `totales` en negrita con
-    regla arriba y `doble` con doble línea debajo."""
-    t = Table(filas, colWidths=anchos, repeatRows=1 if cabecera else 0)
-    st = [("FONTNAME", (0, 0), (-1, -1), "Helvetica"), ("FONTSIZE", (0, 0), (-1, -1), fuente),
+           cabecera: bool = True, regla_superior: bool = True, lineas: bool = True, gris: tuple = (),
+           negrita_cols: tuple = (), linea_gris: tuple = (), fuente: float = 12, pad: float = 4.5) -> Table:
+    """Tabla contable con el estilo del diseño.
+
+    cabecera       primera fila en semibold con regla negra debajo (y arriba si regla_superior)
+    lineas         línea tenue (#E4E4E4) bajo cada fila de datos
+    totales        filas en semibold con regla negra arriba
+    doble          fila de resultado: regla arriba y doble línea abajo
+    linea_gris     filas con regla gris arriba (subtotal intermedio)
+    """
+    t = Table(filas, colWidths=anchos, repeatRows=1 if cabecera else 0, hAlign="LEFT")
+    f = fuente * PX
+    st = [("FONTNAME", (0, 0), (-1, -1), REG), ("FONTSIZE", (0, 0), (-1, -1), f), ("LEADING", (0, 0), (-1, -1), f * 1.3),
           ("TEXTCOLOR", (0, 0), (-1, -1), TINTA), ("LEFTPADDING", (0, 0), (-1, -1), 0),
-          ("RIGHTPADDING", (0, 0), (-1, -1), 4), ("TOPPADDING", (0, 0), (-1, -1), pad),
-          ("BOTTOMPADDING", (0, 0), (-1, -1), pad), ("VALIGN", (0, 0), (-1, -1), "TOP"),
+          ("RIGHTPADDING", (0, 0), (-1, -1), 6 * PX), ("TOPPADDING", (0, 0), (-1, -1), pad * PX),
+          ("BOTTOMPADDING", (0, 0), (-1, -1), pad * PX), ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
           ("ALIGN", (num_desde, 0), (-1, -1), "RIGHT"), ("RIGHTPADDING", (-1, 0), (-1, -1), 0)]
+    inicio = 1 if cabecera else 0
+    if lineas:
+        st.append(("LINEBELOW", (0, inicio), (-1, -1), 1 * PX, FILA))
     if cabecera:
-        st += [("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"), ("LINEABOVE", (0, 0), (-1, 0), 0.8, TINTA),
-               ("LINEBELOW", (0, 0), (-1, 0), 0.8, TINTA)]
-        st += [("LINEBELOW", (0, 1), (-1, -1), 0.4, FILA)]
+        st += [("FONTNAME", (0, 0), (-1, 0), SEMI), ("LINEBELOW", (0, 0), (-1, 0), 1 * PX, TINTA)]
+        if regla_superior:
+            st.append(("LINEABOVE", (0, 0), (-1, 0), 1 * PX, TINTA))
+    for c in negrita_cols:
+        st.append(("FONTNAME", (c, inicio), (c, -1), SEMI))
+    for r in linea_gris:
+        st += [("FONTNAME", (0, r), (-1, r), SEMI), ("LINEABOVE", (0, r), (-1, r), 1 * PX, GRIS_TOTAL)]
     for r in totales:
-        st += [("FONTNAME", (0, r), (-1, r), "Helvetica-Bold"), ("LINEABOVE", (0, r), (-1, r), 0.8, TINTA),
+        st += [("FONTNAME", (0, r), (-1, r), SEMI), ("LINEABOVE", (0, r), (-1, r), 1 * PX, TINTA),
                ("LINEBELOW", (0, r), (-1, r), 0, colors.white)]
     for r in doble:
-        st += [("FONTNAME", (0, r), (-1, r), "Helvetica-Bold"), ("LINEABOVE", (0, r), (-1, r), 0.8, TINTA),
-               ("LINEBELOW", (0, r), (-1, r), 0.6, TINTA, None, None, None, 2, 1.6)]
+        st += [("FONTNAME", (0, r), (-1, r), BOLD), ("LINEABOVE", (0, r), (-1, r), 1 * PX, TINTA),
+               ("LINEBELOW", (0, r), (-1, r), 0.75 * PX, TINTA, None, None, None, 2, 2 * PX)]
     for r in gris:
-        st += [("TEXTCOLOR", (0, r), (-1, r), GRIS)]
+        st.append(("TEXTCOLOR", (0, r), (-1, r), GRIS_ANULADA if r not in linea_gris else GRIS))
     t.setStyle(TableStyle(st))
     return t
 
 
-def _caja(titulo: str, lineas: list[tuple[str, str]], total: tuple[str, str] | None = None, ancho=None) -> Table:
-    filas = [[Paragraph(titulo.upper(), S_H2), ""]] + [[a, b] for a, b in lineas]
-    if total:
-        filas.append(list(total))
-    t = Table(filas, colWidths=[(ancho or ANCHO / 2) * 0.62, (ancho or ANCHO / 2) * 0.38])
-    st = [("FONTNAME", (0, 0), (-1, -1), "Helvetica"), ("FONTSIZE", (0, 0), (-1, -1), 8.5),
-          ("ALIGN", (1, 0), (1, -1), "RIGHT"), ("SPAN", (0, 0), (1, 0)),
-          ("TOPPADDING", (0, 0), (-1, -1), 2.5), ("BOTTOMPADDING", (0, 0), (-1, -1), 2.5),
+def _caja(titulo: str, lineas: list[tuple[str, str]], total: tuple[str, str] | None = None, ancho=None) -> list:
+    """Columna de una caja-resumen: rótulo + filas 'concepto ··· monto' + total con regla."""
+    w = ancho or (ANCHO / 2 - 32 * PX)
+    filas = [[a, b] for a, b in lineas] + ([list(total)] if total else [])
+    t = Table(filas, colWidths=[w * 0.64, w * 0.36], hAlign="LEFT")
+    st = [("FONTNAME", (0, 0), (-1, -1), REG), ("FONTSIZE", (0, 0), (-1, -1), 12 * PX),
+          ("TEXTCOLOR", (0, 0), (-1, -1), TINTA), ("ALIGN", (1, 0), (1, -1), "RIGHT"),
+          ("TOPPADDING", (0, 0), (-1, -1), 2.5 * PX), ("BOTTOMPADDING", (0, 0), (-1, -1), 2.5 * PX),
           ("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 0)]
     if total:
-        st += [("FONTNAME", (0, -1), (-1, -1), "Helvetica-Bold"), ("LINEABOVE", (0, -1), (-1, -1), 0.8, TINTA)]
+        st += [("FONTNAME", (0, -1), (-1, -1), BOLD), ("LINEABOVE", (0, -1), (-1, -1), 1 * PX, TINTA),
+               ("TOPPADDING", (0, -1), (-1, -1), 5 * PX)]
     t.setStyle(TableStyle(st))
+    return [Rotulo(titulo, 12, 4), t]
+
+
+def _marco_cajas(izq: list, der: list) -> Table:
+    t = Table([[izq, der]], colWidths=[ANCHO / 2, ANCHO / 2], hAlign="LEFT")
+    t.setStyle(TableStyle([("BOX", (0, 0), (-1, -1), 1 * PX, TINTA), ("LINEAFTER", (0, 0), (0, 0), 1 * PX, REGLA),
+                           ("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 16 * PX),
+                           ("RIGHTPADDING", (0, 0), (-1, -1), 16 * PX), ("TOPPADDING", (0, 0), (-1, -1), 12 * PX),
+                           ("BOTTOMPADDING", (0, 0), (-1, -1), 12 * PX)]))
     return t
 
 
-def _marco_cajas(izq: Table, der: Table) -> Table:
-    t = Table([[izq, der]], colWidths=[ANCHO / 2, ANCHO / 2])
-    t.setStyle(TableStyle([("BOX", (0, 0), (-1, -1), 0.8, TINTA), ("LINEAFTER", (0, 0), (0, 0), 0.6, REGLA),
-                           ("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 10),
-                           ("RIGHTPADDING", (0, 0), (-1, -1), 10), ("TOPPADDING", (0, 0), (-1, -1), 8),
-                           ("BOTTOMPADDING", (0, 0), (-1, -1), 8)]))
+def _caja_texto(titulo: str, lineas: list[str]) -> Table:
+    contenido = [Paragraph(f"<font name='{SEMI}' color='#1A1A1A'>{titulo}</font>", S_CAJA)] + \
+                [Paragraph(x, S_CAJA) for x in lineas]
+    t = Table([[contenido]], colWidths=[ANCHO])
+    t.setStyle(TableStyle([("BOX", (0, 0), (-1, -1), 1 * PX, REGLA), ("LEFTPADDING", (0, 0), (-1, -1), 16 * PX),
+                           ("RIGHTPADDING", (0, 0), (-1, -1), 16 * PX), ("TOPPADDING", (0, 0), (-1, -1), 12 * PX),
+                           ("BOTTOMPADDING", (0, 0), (-1, -1), 8 * PX)]))
     return t
 
 
 def _nota(titulo: str | None, texto: str) -> list:
     out = []
     if titulo:
-        out.append(Paragraph(f"<font color='#1A1A1A'><b>{titulo}</b></font>", S_TXT))
+        out.append(Paragraph(f"<font name='{SEMI}' color='#1A1A1A'>{titulo}</font>", S_TXT))
+        out.append(Spacer(1, 4 * PX))
     out.append(Paragraph(texto, S_TXT))
     return out
 
 
+def _dos_columnas(izq: list, der: list, gap: float = 28) -> Table:
+    t = Table([[izq, der]], colWidths=[ANCHO / 2, ANCHO / 2])
+    t.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 0),
+                           ("RIGHTPADDING", (0, 0), (0, 0), gap / 2 * PX), ("LEFTPADDING", (1, 0), (1, 0), gap / 2 * PX),
+                           ("RIGHTPADDING", (1, 0), (1, 0), 0), ("TOPPADDING", (0, 0), (-1, -1), 0),
+                           ("BOTTOMPADDING", (0, 0), (-1, -1), 0)]))
+    return t
+
+
 def _pdf(cab: dict, historia: list) -> bytes:
     buf = io.BytesIO()
-    doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=MX, rightMargin=MX, topMargin=MTOP, bottomMargin=MBOT,
-                            title="Reporte contable", author="CaseritoAI")
+    # Marco SIN relleno interno (SimpleDocTemplate agrega 6 pt y corre todo a la derecha).
+    doc = BaseDocTemplate(buf, pagesize=A4, title="Reporte contable", author="CaseritoAI")
+    marco = Frame(MX, MBOT, ANCHO, A4[1] - MTOP - MBOT, leftPadding=0, rightPadding=0, topPadding=0, bottomPadding=0)
+    doc.addPageTemplates([PageTemplate(id="a4", frames=[marco])])
+    for f in historia:
+        if isinstance(f, Table):
+            f.hAlign = "LEFT"
     doc.build(historia, canvasmaker=_numerado(cab))
     return buf.getvalue()
 
@@ -208,12 +311,15 @@ def _en_soles(cab: dict, extra: str = "") -> str:
     return "Expresado en soles (S/)" + (f"<br/>{extra}" if extra else "")
 
 
+COL = ANCHO / 2 - 14 * PX   # ancho de cada columna en las páginas de dos columnas
+
+
 # ── 1. Estado de resultados ─────────────────────────────────────────────────
 
 def pdf_resultados(cab: dict, per, d: dict) -> bytes:
     a, b = d["actual"], d["anterior"]
     ea, eb = d["etiqueta_actual"], d["etiqueta_anterior"]
-    sub = f"Período: {per.rango_texto} · Comparado con {eb}" + (" · Mes en curso" if per.en_curso else "")
+    sub = f"Período: {per.rango_texto} · Comparado con {per.anterior().nombre}" + (" · Mes en curso" if per.en_curso else "")
     filas = [["Concepto", ea, eb, "Variación"],
              ["Ventas al contado", fmt(a["contado"]), fmt(b["contado"]), variacion(a["contado"], b["contado"])],
              ["Ventas al crédito (fiado)", fmt(a["credito"]), fmt(b["credito"]), variacion(a["credito"], b["credito"])],
@@ -222,8 +328,8 @@ def pdf_resultados(cab: dict, per, d: dict) -> bytes:
              ["Utilidad bruta", fmt(a["utilidad"]), fmt(b["utilidad"]), variacion(a["utilidad"], b["utilidad"])],
              ["Margen bruto", pct(a["margen"]), pct(b["margen"]),
               "—" if a["margen"] is None or b["margen"] is None else f"{a['margen'] - b['margen']:+.1f} pp"]]
-    principal = _tabla(filas, [ANCHO - 290, 100, 100, 90], num_desde=1, totales=(3,), doble=(5,), gris=(6,),
-                       fuente=9.5, pad=4.5)
+    principal = _tabla(filas, [ANCHO - 310 * PX, 110 * PX, 110 * PX, 90 * PX], num_desde=1, linea_gris=(3,),
+                       doble=(5,), gris=(6,), fuente=13, pad=6, lineas=False, regla_superior=False)
     medios = [["Medio", "Importe", "%"]]
     tot_c = a["contado"] or 1
     for clave, nombre in MEDIOS.items():
@@ -231,40 +337,35 @@ def pdf_resultados(cab: dict, per, d: dict) -> bytes:
         if v:
             medios.append([nombre, fmt(v), f"{v / tot_c * 100:.1f}"])
     medios.append(["Total contado", fmt(a["contado"]), "100.0" if a["contado"] else "—"])
-    w = ANCHO / 2 - 12
-    t_medios = _tabla(medios, [w - 120, 80, 40], num_desde=1, totales=(len(medios) - 1,))
+    t_medios = _tabla(medios, [COL - 150 * PX, 98 * PX, 52 * PX], num_desde=1, totales=(len(medios) - 1,),
+                      lineas=False, regla_superior=False, pad=5)
     tend = [["Mes", "Ventas", "Utilidad", "Margen"]] + [
         [x["mes"], fmt(x["ventas"]), fmt(x["utilidad"]), "—" if x["margen"] is None else f"{x['margen']:.1f}"]
         for x in d["tendencia"]]
-    t_tend = _tabla(tend, [w - 190, 75, 70, 45], num_desde=1, totales=(len(tend) - 1,))
-    dos = Table([[[Paragraph("VENTAS AL CONTADO POR MEDIO DE PAGO", S_H2), t_medios],
-                  [Paragraph("EVOLUCIÓN DE LOS ÚLTIMOS 6 MESES", S_H2), t_tend]]], colWidths=[ANCHO / 2, ANCHO / 2])
-    dos.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 0),
-                             ("RIGHTPADDING", (0, 0), (0, 0), 12), ("LEFTPADDING", (1, 0), (1, 0), 12),
-                             ("RIGHTPADDING", (1, 0), (1, 0), 0)]))
+    t_tend = _tabla(tend, [COL - 216 * PX, 82 * PX, 82 * PX, 52 * PX], num_desde=1, totales=(len(tend) - 1,),
+                    lineas=False, regla_superior=False, pad=5)
+    dos = _dos_columnas([Rotulo("Ventas al contado por medio de pago"), t_medios],
+                        [Rotulo("Evolución de los últimos 6 meses"), t_tend])
     info = [f"Cobranza de fiados en el período: S/ {fmt(d['cobranzas'])} (ingreso de caja; no es venta del mes).",
-            f"Saldo de cuentas por cobrar al {per.corte.strftime('%d/%m/%Y')}: S/ {fmt(d['saldo_cxc'])} — ver reporte de cuentas por cobrar.",
+            f"Saldo de cuentas por cobrar al {per.corte.strftime('%d/%m/%Y')}: S/ {fmt(d['saldo_cxc'])} — ver reporte 3.",
             f"Ventas anuladas en el período: {plural(a['anuladas_n'], 'operación', 'operaciones')} por "
             f"S/ {fmt(a['anuladas_monto'])} (excluidas de este estado)."]
     if a["fiados_directos_n"]:
         info.append(f"Incluye {plural(a['fiados_directos_n'], 'fiado registrado', 'fiados registrados')} "
                     f"directamente en la ficha del cliente por S/ {fmt(a['fiados_directos'])}.")
-    caja = Table([[[Paragraph("<font color='#1A1A1A'><b>Información complementaria</b></font>", S_TXT)]
-                   + [Paragraph(x, S_TXT) for x in info]]], colWidths=[ANCHO])
-    caja.setStyle(TableStyle([("BOX", (0, 0), (-1, -1), 0.6, REGLA), ("LEFTPADDING", (0, 0), (-1, -1), 10),
-                              ("RIGHTPADDING", (0, 0), (-1, -1), 10), ("TOPPADDING", (0, 0), (-1, -1), 8),
-                              ("BOTTOMPADDING", (0, 0), (-1, -1), 8)]))
-    firmas = Table([["Elaborado por", "", "Revisado por (contador)"]], colWidths=[ANCHO * 0.45, ANCHO * 0.1, ANCHO * 0.45])
-    firmas.setStyle(TableStyle([("LINEABOVE", (0, 0), (0, 0), 0.8, TINTA), ("LINEABOVE", (2, 0), (2, 0), 0.8, TINTA),
-                                ("FONTSIZE", (0, 0), (-1, -1), 8.5), ("TEXTCOLOR", (0, 0), (-1, -1), GRIS),
-                                ("LEFTPADDING", (0, 0), (-1, -1), 0), ("TOPPADDING", (0, 0), (-1, -1), 5)]))
-    historia = [_titulo("Estado de resultados", sub, _en_soles(cab, "Montos con IGV incluido")), Spacer(1, 12),
-                principal, Spacer(1, 20), dos, Spacer(1, 20), caja, Spacer(1, 14),
-                *_nota("Criterios", "Las ventas se reconocen en la fecha de la operación (hora de Perú). El costo de "
-                       "ventas sale del kardex, al costo promedio ponderado de cada producto al momento de vender. "
-                       "No incluye gastos operativos (alquiler, servicios, sueldos), por lo que la utilidad bruta no "
-                       "es la utilidad neta del negocio."),
-                Spacer(1, 48), KeepTogether([firmas])]
+    firmas = Table([["Elaborado por", "", "Revisado por (contador)"]],
+                   colWidths=[(ANCHO - 40 * PX) / 2, 40 * PX, (ANCHO - 40 * PX) / 2], hAlign="LEFT")
+    firmas.setStyle(TableStyle([("LINEABOVE", (0, 0), (0, 0), 1 * PX, TINTA), ("LINEABOVE", (2, 0), (2, 0), 1 * PX, TINTA),
+                                ("FONTNAME", (0, 0), (-1, -1), REG), ("FONTSIZE", (0, 0), (-1, -1), 12 * PX),
+                                ("TEXTCOLOR", (0, 0), (-1, -1), GRIS), ("LEFTPADDING", (0, 0), (-1, -1), 0),
+                                ("RIGHTPADDING", (0, 0), (-1, -1), 0), ("TOPPADDING", (0, 0), (-1, -1), 6 * PX)]))
+    historia = [_titulo("Estado de resultados", sub, _en_soles(cab, "Montos con IGV incluido")), Spacer(1, 18 * PX),
+                principal, Spacer(1, 28 * PX), dos, Spacer(1, 28 * PX),
+                _caja_texto("Información complementaria", info), Spacer(1, 20 * PX),
+                *_nota("Criterios", "Las ventas se reconocen en la fecha de la operación. El costo de ventas usa el "
+                       "costo promedio ponderado de cada producto al momento de vender. No incluye gastos operativos "
+                       "(alquiler, servicios, sueldos), por lo que la utilidad bruta no es la utilidad neta del negocio."),
+                AlPie(firmas)]
     return _pdf(cab, historia)
 
 
@@ -274,36 +375,37 @@ def pdf_registro_ventas(cab: dict, per, d: dict) -> bytes:
     igv = cab["desagrega_igv"]
     if igv:
         enc = ["Fecha", "N.° operación", "Cliente", "Condición", "Medio", "Base", "IGV", "Total"]
-        anchos = [52, 66, ANCHO - 52 - 66 - 54 - 50 - 58 - 44 - 58, 54, 50, 58, 44, 58]
+        fijos = [80, 84, 0, 104, 60, 64, 52, 64]
     else:
         enc = ["Fecha", "N.° operación", "Cliente", "Condición", "Medio", "Total"]
-        anchos = [56, 74, ANCHO - 56 - 74 - 64 - 62 - 70, 64, 62, 70]
+        fijos = [80, 88, 0, 112, 70, 80]
+    anchos = [w * PX for w in fijos]
+    anchos[2] = ANCHO - sum(anchos)
     filas, gris = [enc], []
     for f in d["filas"]:
-        fila = [f["fecha"].strftime("%d/%m/%Y"), f["numero"], corto(f["cliente"], 30), f["condicion"], f["medio"]]
+        fila = [f["fecha"].strftime("%d/%m/%Y"), f["numero"], corto(f["cliente"], 28), f["condicion"], f["medio"]]
         fila += ([fmt(f["base"]), fmt(f["igv"])] if igv else []) + [fmt(f["total"])]
         if f["anulada"]:
             gris.append(len(filas))
         filas.append(fila)
     tot = ["Totales del período", "", "", "", ""] + ([fmt(d["base"]), fmt(d["igv"])] if igv else []) + [fmt(d["total"])]
     filas.append(tot)
-    tabla = _tabla(filas, anchos, num_desde=5, doble=(len(filas) - 1,), gris=tuple(gris), fuente=8)
-    izq = _caja("Resumen del período", [("Operaciones válidas", f"{d['validas']:,}"),
+    tabla = _tabla(filas, anchos, num_desde=5, totales=(len(filas) - 1,), gris=tuple(gris), pad=3.5)
+    izq = _caja("Resumen del período", [("Operaciones válidas", f"{d['validas']:,}".replace(",", " ")),
                                          ("Operaciones anuladas", f"{d['anuladas_n']} · S/ {fmt(d['anuladas_monto'])}"),
                                          ("Ventas al contado", fmt(d["contado"])),
-                                         ("Ventas al crédito", fmt(d["credito"]))], ancho=ANCHO / 2 - 20)
+                                         ("Ventas al crédito", fmt(d["credito"]))])
     if igv:
         der = _caja("Totales tributarios", [("Base imponible", fmt(d["base"])), ("IGV (18 %)", fmt(d["igv"]))],
-                    ("Importe total", fmt(d["total"])), ancho=ANCHO / 2 - 20)
+                    ("Importe total", fmt(d["total"])))
     else:
         der = _caja("Totales", [("Régimen", cab["regimen_texto"]), ("IGV", "No aplica")],
-                    ("Importe total", fmt(d["total"])), ancho=ANCHO / 2 - 20)
+                    ("Importe total", fmt(d["total"])))
     sub = f"Período: {per.rango_texto} · Ordenado por fecha y número"
     historia = [_titulo("Registro de ventas", sub, _en_soles(cab, "IGV 18 % desagregado" if igv else cab["regimen_texto"])),
-                Spacer(1, 10), tabla, Spacer(1, 16), KeepTogether([_marco_cajas(izq, der)]), Spacer(1, 10),
+                Spacer(1, 16 * PX), tabla, Spacer(1, 24 * PX), KeepTogether([_marco_cajas(izq, der)]), Spacer(1, 14 * PX),
                 *_nota(None, "Las ventas anuladas se listan con importe cero para conservar la correlación numérica. "
-                       "«Público general» agrupa ventas sin cliente identificado. Cuando el precio incluye IGV, la base "
-                       "se obtiene dividiendo entre 1.18 solo los productos gravados. Este registro no reemplaza el "
+                       "«Público general» agrupa ventas sin cliente identificado. Este registro no reemplaza el "
                        "Registro de Ventas electrónico (SIRE) de SUNAT.")]
     return _pdf(cab, historia)
 
@@ -315,36 +417,39 @@ def pdf_cuentas_por_cobrar(cab: dict, per, d: dict) -> bytes:
     celdas = []
     for t in TRAMOS:
         extra = " · revisar cobrabilidad" if t == "+90" and d["tramos"][t] else ""
-        celdas.append([Paragraph(nombres[t], S_TXT),
-                       Paragraph(fmt(d['tramos'][t]), S_KPI),
-                       Paragraph(f"{d['porcentajes'][t]:.1f} %{extra}", S_TXT)])
+        celdas.append([Paragraph(nombres[t], S_KPI_L), Paragraph(fmt(d["tramos"][t]), S_KPI),
+                       Paragraph(f"{d['porcentajes'][t]:.1f} %{extra}", S_KPI_L)])
     kpis = Table([celdas], colWidths=[ANCHO / 4] * 4)
-    kpis.setStyle(TableStyle([("BOX", (0, 0), (-1, -1), 0.8, TINTA), ("LINEAFTER", (0, 0), (2, 0), 0.6, REGLA),
-                              ("BACKGROUND", (3, 0), (3, 0), FONDO), ("LEFTPADDING", (0, 0), (-1, -1), 9),
-                              ("TOPPADDING", (0, 0), (-1, -1), 7), ("BOTTOMPADDING", (0, 0), (-1, -1), 7),
-                              ("VALIGN", (0, 0), (-1, -1), "TOP")]))
+    kpis.setStyle(TableStyle([("BOX", (0, 0), (-1, -1), 1 * PX, TINTA), ("LINEAFTER", (0, 0), (2, 0), 1 * PX, REGLA),
+                              ("BACKGROUND", (3, 0), (3, 0), FONDO), ("LEFTPADDING", (0, 0), (-1, -1), 14 * PX),
+                              ("RIGHTPADDING", (0, 0), (-1, -1), 14 * PX), ("TOPPADDING", (0, 0), (-1, -1), 10 * PX),
+                              ("BOTTOMPADDING", (0, 0), (-1, -1), 10 * PX), ("VALIGN", (0, 0), (-1, -1), "TOP")]))
     filas = [["Cliente", "Último pago", "0–30", "31–60", "61–90", "+90", "Saldo"]]
     for c in d["clientes"]:
         filas.append([corto(c["cliente"], 30), c["ultimo_pago"].strftime("%d/%m/%Y") if c["ultimo_pago"] else "—",
                       *[fmt(c[t]) if c[t] else "—" for t in TRAMOS], fmt(c["saldo"])])
-    filas.append([f"Total ({plural(d['deudores'], 'cliente', 'clientes')})", "", *[fmt(d["tramos"][t]) for t in TRAMOS], fmt(d["total"])])
-    tabla = _tabla(filas, [ANCHO - 64 - 4 * 62 - 70, 64, 62, 62, 62, 62, 70], num_desde=2, doble=(len(filas) - 1,))
+    filas.append([f"Total ({plural(d['deudores'], 'cliente', 'clientes')})", "", *[fmt(d["tramos"][t]) for t in TRAMOS],
+                  fmt(d["total"])])
+    anchos = [w * PX for w in (0, 84, 70, 70, 70, 70, 80)]
+    anchos[0] = ANCHO - sum(anchos)
+    tabla = _tabla(filas, anchos, num_desde=2, doble=(len(filas) - 1,), negrita_cols=(6,), pad=5)
     m = d["movimiento"]
-    mov = _tabla([["Saldo inicial", fmt(m["inicial"])], ["(+) Ventas al crédito del período", fmt(m["fiados"])],
-                  ["(−) Cobranzas del período", fmt(-m["cobranzas"])], ["Saldo final", fmt(m["final"])]],
-                 [190, 80], num_desde=1, totales=(3,), cabecera=False)
-    nota = ("La antigüedad se cuenta desde la fecha de cada fiado; los pagos se aplican primero a la deuda más "
-            "antigua.")
+    ini = per.desde.date() - timedelta(days=1)
+    mov = _tabla([[f"Saldo al {ini.strftime('%d/%m/%Y')}", fmt(m["inicial"])],
+                  [f"(+) Ventas al crédito de {per.nombre.split()[0]}", fmt(m["fiados"])],
+                  [f"(−) Cobranzas de {per.nombre.split()[0]}", fmt(-m["cobranzas"])],
+                  [f"Saldo al {per.corte.strftime('%d/%m/%Y')}", fmt(m["final"])]],
+                 [255 * PX, 85 * PX], num_desde=1, totales=(3,), cabecera=False, pad=5)
+    nota = "La antigüedad se cuenta desde la fecha de cada fiado; los pagos se aplican primero a la deuda más antigua."
     if d["vencidos_90_n"]:
-        nota += (f" Los saldos de más de 90 días ({plural(d['vencidos_90_n'], 'cliente', 'clientes')}, S/ {fmt(d['tramos']['+90'])}) "
-                 "deben evaluarse para una posible estimación de cobranza dudosa.")
+        nota += (f" Los saldos de más de 90 días ({plural(d['vencidos_90_n'], 'cliente', 'clientes')}, "
+                 f"S/ {fmt(d['tramos']['+90'])}) deben evaluarse para una posible estimación de cobranza dudosa.")
     if d["saldo_a_favor"]:
         nota += f" Hay S/ {fmt(d['saldo_a_favor'])} pagados de más por clientes (saldo a su favor), no incluidos."
     sub = f"Saldos al {per.corte.strftime('%d/%m/%Y')} · Ventas al crédito (fiados) pendientes de cobro"
-    historia = [_titulo("Cuentas por cobrar — antigüedad de saldos", sub, _en_soles(cab)), Spacer(1, 12), kpis,
-                Spacer(1, 14), tabla, Spacer(1, 18),
-                KeepTogether([Paragraph(f"MOVIMIENTO DE {per.nombre.upper()}", S_H2), mov]), Spacer(1, 12),
-                *_nota(None, nota)]
+    historia = [_titulo("Cuentas por cobrar — antigüedad de saldos", sub, _en_soles(cab)), Spacer(1, 18 * PX), kpis,
+                Spacer(1, 20 * PX), tabla, Spacer(1, 24 * PX),
+                KeepTogether([Rotulo("Movimiento del mes"), mov]), Spacer(1, 18 * PX), *_nota(None, nota)]
     return _pdf(cab, historia)
 
 
@@ -352,34 +457,35 @@ def pdf_cuentas_por_cobrar(cab: dict, per, d: dict) -> bytes:
 
 def pdf_inventario(cab: dict, per, d: dict) -> bytes:
     c = d["conciliacion"]
-    w = ANCHO / 2 - 12
-    conc = _tabla([[f"Inventario inicial ({per.desde.strftime('%d/%m')})", fmt(c["inicial"])],
+    ini = per.desde.date() - timedelta(days=1)
+    conc = _tabla([[f"Inventario inicial ({ini.strftime('%d/%m')})", fmt(c["inicial"])],
                    ["(+) Compras del mes", fmt(c["compras"])], ["(−) Costo de ventas", fmt(-c["costo_ventas"])],
-                   ["(±) Mermas y ajustes (neto)", fmt(c["ajustes"])],
+                   ["(±) Mermas y ajustes", fmt(c["ajustes"])],
                    [f"Inventario final ({per.corte.strftime('%d/%m')})", fmt(c["final"])]],
-                  [w - 85, 85], num_desde=1, doble=(4,), cabecera=False)
+                  [COL - 95 * PX, 95 * PX], num_desde=1, doble=(4,), cabecera=False, pad=5)
     cats = [["Categoría", "Ítems", "Valor", "%"]] + [[corto(x["categoria"], 22), str(x["items"]), fmt(x["valor"]),
                                                      f"{x['pct']:.1f}"] for x in d["categorias"]]
     cats.append(["Total", str(d["items"]), fmt(c["final"]), "100.0" if d["items"] else "—"])
-    t_cats = _tabla(cats, [w - 150, 34, 80, 36], num_desde=1, totales=(len(cats) - 1,))
-    dos = Table([[[Paragraph("CONCILIACIÓN DEL MES", S_H2), conc], [Paragraph("RESUMEN POR CATEGORÍA", S_H2), t_cats]]],
-                colWidths=[ANCHO / 2, ANCHO / 2])
-    dos.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 0),
-                             ("RIGHTPADDING", (0, 0), (0, 0), 12), ("LEFTPADDING", (1, 0), (1, 0), 12),
-                             ("RIGHTPADDING", (1, 0), (1, 0), 0)]))
+    t_cats = _tabla(cats, [COL - 180 * PX, 44 * PX, 92 * PX, 44 * PX], num_desde=1, totales=(len(cats) - 1,),
+                    regla_superior=False, pad=4)
+    dos = _dos_columnas([Rotulo("Conciliación del mes"), conc], [Rotulo("Resumen por categoría"), t_cats])
     det = [["Código", "Producto", "Unid.", "Stock", "Costo prom.", "Valor"]]
     for x in d["detalle"]:
-        det.append([corto(x["codigo"], 10), corto(x["producto"], 44), x["unidad"], fmt(x["stock"], 3 if x["unidad"] in ("KG", "LT") else 0),
-                    fmt(x["costo"], 4), fmt(x["valor"])])
-    det.append([f"Total ({d['items']} productos)", "", "", "", "", fmt(c["final"])])
-    t_det = _tabla(det, [56, ANCHO - 56 - 36 - 58 - 70 - 72, 36, 58, 70, 72], num_desde=3, totales=(len(det) - 1,))
-    obs = (f"{plural(d['bajo_minimo'], 'producto está', 'productos están')} por debajo de su stock mínimo · "
+        det.append([corto(x["codigo"], 10), corto(x["producto"], 44), x["unidad"],
+                    fmt(x["stock"], 3 if x["unidad"] in ("KG", "LT") else 0), fmt(x["costo"], 4), fmt(x["valor"])])
+    det.append([f"Total ({plural(d['items'], 'producto', 'productos')})", "", "", "", "", fmt(c["final"])])
+    anchos = [w * PX for w in (64, 0, 44, 64, 78, 80)]
+    anchos[1] = ANCHO - sum(anchos)
+    t_det = _tabla(det, anchos, num_desde=3, totales=(len(det) - 1,), pad=4)
+    obs = [f"{plural(d['bajo_minimo'], 'producto está', 'productos están')} por debajo de su stock mínimo · "
            f"{plural(d['sin_movimiento_n'], 'producto', 'productos')} sin movimiento en 60 días "
-           f"(S/ {fmt(d['sin_movimiento_valor'])}).")
+           f"(S/ {fmt(d['sin_movimiento_valor'])}).",
+           "Mermas y ajustes: detalle en el kardex de cada producto. El inventario de fechas pasadas se reconstruye "
+           "desde el kardex."]
     sub = f"Al {per.corte.strftime('%d/%m/%Y')} · Método: costo promedio ponderado"
-    historia = [_titulo("Inventario valorizado", sub, _en_soles(cab, "Valores al costo, sin IGV")), Spacer(1, 12), dos,
-                Spacer(1, 18), Paragraph("DETALLE POR PRODUCTO (MAYOR VALOR PRIMERO)", S_H2), t_det, Spacer(1, 12),
-                *_nota("Observaciones", obs + " El inventario de fechas pasadas se reconstruye desde el kardex.")]
+    historia = [_titulo("Inventario valorizado", sub, _en_soles(cab, "Valores al costo, sin IGV")), Spacer(1, 18 * PX), dos,
+                Spacer(1, 26 * PX), Rotulo("Detalle por producto (mayor valor primero)"), t_det, Spacer(1, 20 * PX),
+                KeepTogether([_caja_texto("Observaciones", obs)])]
     return _pdf(cab, historia)
 
 
@@ -390,27 +496,30 @@ def pdf_registro_compras(cab: dict, per, d: dict) -> bytes:
     for f in d["filas"]:
         ruc = f["ruc"] or "Sin RUC · no da crédito fiscal"
         filas.append([f["fecha"].strftime("%d/%m/%Y"), Paragraph(f"{f['tipo']}<br/>{f['numero']}", S_CEL),
-                      [Paragraph(f["proveedor"], S_CEL), Paragraph(ruc, S_CEL2)],
+                      [Paragraph(corto(f["proveedor"], 40), S_CEL), Paragraph(ruc, S_CEL2)],
                       fmt(f["base"]), fmt(f["igv"]), fmt(f["total"])])
     filas.append(["Totales del período", "", "", fmt(d["base_total"]), fmt(d["igv"]), fmt(d["total"])])
-    tabla = _tabla(filas, [56, 92, ANCHO - 56 - 92 - 68 - 56 - 70, 68, 56, 70], num_desde=3, doble=(len(filas) - 1,))
+    anchos = [w * PX for w in (82, 112, 0, 74, 62, 76)]
+    anchos[2] = ANCHO - sum(anchos)
+    tabla = _tabla(filas, anchos, num_desde=3, totales=(len(filas) - 1,), pad=5)
+    tabla.setStyle(TableStyle([("VALIGN", (0, 1), (-1, -2), "TOP")]))
     izq = _caja("Resumen del período", [("Compras gravadas (base)", fmt(d["gravadas"])),
                                          ("Compras no gravadas / sin comprobante", fmt(d["no_gravadas"]))],
-                ("Costo de compras", fmt(d["base_total"])), ancho=ANCHO / 2 - 20)
-    der = _caja("IGV y proveedores", [("IGV con crédito fiscal (facturas con RUC)", fmt(d["credito_fiscal"])),
-                                       ("Pagos a proveedores del mes", fmt(d["pagos_mes"])),
-                                       ("Por pagar al cierre", fmt(d["por_pagar"]))],
-                ("Importe total de compras", fmt(d["total"])), ancho=ANCHO / 2 - 20)
+                ("Costo de compras (al inventario)", fmt(d["base_total"])))
+    der = _caja("IGV de compras", [("IGV en facturas (crédito fiscal)", fmt(d["credito_fiscal"])),
+                                    ("Pagos a proveedores del mes", fmt(d["pagos_mes"])),
+                                    ("Pendiente con proveedores", fmt(d["por_pagar"]))],
+                ("Importe total", fmt(d["total"])))
     dif = d["base_total"] - d["ingresado_kardex"]
     nota = ("Solo las facturas con RUC del proveedor sustentan crédito fiscal; las boletas y compras sin comprobante se "
             "registran al costo. ")
-    nota += (f"Ingresado al inventario (kardex) en el mes: S/ {fmt(d['ingresado_kardex'])}"
-             + (f" — diferencia de S/ {fmt(dif)} por compras registradas sin detalle de productos." if abs(dif) >= 0.01 else
-                " — coincide con el costo de compras.")
-             + " Este registro no reemplaza el Registro de Compras electrónico (SIRE) de SUNAT.")
+    nota += ("El costo de compras coincide con el reporte 4 (Inventario valorizado)." if abs(dif) < 0.01 else
+             f"Ingresado al inventario (kardex): S/ {fmt(d['ingresado_kardex'])}; diferencia de S/ {fmt(dif)} por "
+             "compras registradas sin detalle de productos.")
+    nota += " Este registro no reemplaza el Registro de Compras electrónico (SIRE) de SUNAT."
     sub = f"Período: {per.rango_texto} · Compras a proveedores"
-    historia = [_titulo("Registro de compras", sub, _en_soles(cab, "IGV 18 % desagregado")), Spacer(1, 10), tabla,
-                Spacer(1, 16), KeepTogether([_marco_cajas(izq, der)]), Spacer(1, 10), *_nota(None, nota)]
+    historia = [_titulo("Registro de compras", sub, _en_soles(cab, "IGV 18 % desagregado")), Spacer(1, 16 * PX), tabla,
+                Spacer(1, 24 * PX), KeepTogether([_marco_cajas(izq, der)]), Spacer(1, 14 * PX), *_nota(None, nota)]
     return _pdf(cab, historia)
 
 

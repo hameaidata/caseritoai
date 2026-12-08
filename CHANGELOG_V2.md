@@ -182,6 +182,8 @@ Cinco reportes mensuales en PDF (A4) y Excel, según el diseño aprobado en el l
 | `frontend/app/(tabs)/reportes.tsx` | La tarjeta «Reporte General» se reemplaza por el acceso a «Reportes para el contador» |
 | `tests/test_reportes_contables_v2.py` | Un mes real por la API (compras con y sin factura, contado, crédito, fiado directo, pago, anulación, merma): cada cifra, los cuadres cruzados, hora de Lima, NRUS, PDF/Excel y datos fiscales |
 
+**PDF idéntico al diseño aprobado:** tipografía IBM Plex Sans incluida en `backend/app/assets/fonts/` (licencia OFL), miles con espacio (`18 450.00`), las mismas medidas, reglas y espaciados del lienzo (A4 794×1123 px → 1 px = 0.75 pt) y firmas pegadas al pie del estado de resultados. Se comparó visualmente página por página contra los PDF exportados del diseño.
+
 **Bug encontrado por los tests:** `SUM(...) FILTER` devuelve NULL (no 0) cuando todas las líneas de una venta son exoneradas, y se le calculaba IGV a productos exonerados. Corregido con `COALESCE`.
 
 ## 2. Pipeline backend (`.github/workflows/deploy-caseritoai.yml`)
