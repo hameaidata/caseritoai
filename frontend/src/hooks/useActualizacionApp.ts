@@ -14,12 +14,33 @@
  * — por eso este hook por defecto invita, no obliga.
  */
 import { useCallback, useEffect, useState } from 'react';
-import { Platform } from 'react-native';
+import { Linking, Platform } from 'react-native';
+import Constants from 'expo-constants';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as ExpoInAppUpdates from 'expo-in-app-updates';
 import Toast from 'react-native-toast-message';
 
 const CLAVE_VERSION_DESCARTADA = '@caseritoai:version_actualizacion_descartada';
+const PAQUETE = (Constants.expoConfig?.android?.package as string | undefined) || 'com.caseritoai.app';
+
+/**
+ * Plan B: abrir la ficha de CaseritoAI en Play Store. Play Core no siempre puede
+ * iniciar la actualización dentro de la app (descarga ya en curso, el tipo de
+ * actualización pedido no está permitido, la versión aún se está propagando o la
+ * app no se instaló desde Play Store). En la ficha el botón "Actualizar" siempre
+ * funciona, así que el usuario nunca se queda trabado con un mensaje.
+ */
+async function abrirPlayStore(): Promise<boolean> {
+  for (const url of [`market://details?id=${PAQUETE}`, `https://play.google.com/store/apps/details?id=${PAQUETE}`]) {
+    try {
+      await Linking.openURL(url);
+      return true;
+    } catch {
+      // probar la siguiente
+    }
+  }
+  return false;
+}
 
 interface EstadoActualizacion {
   disponible: boolean;
@@ -28,6 +49,7 @@ interface EstadoActualizacion {
 }
 
 export function useActualizacionApp() {
+  const [permitidos, setPermitidos] = useState<{ inmediata: boolean; flexible: boolean }>({ inmediata: true, flexible: true });
   const [estado, setEstado] = useState<EstadoActualizacion>({
     disponible: false,
     esInmediataSugerida: false,
@@ -54,6 +76,7 @@ export function useActualizacionApp() {
         return;
       }
 
+      setPermitidos({ inmediata: resultado.immediateAllowed !== false, flexible: resultado.flexibleAllowed !== false });
       setEstado({
         disponible: true,
         esInmediataSugerida: Boolean(resultado.serverUpdateType === 'IMMEDIATE' && resultado.immediateAllowed),
@@ -73,29 +96,29 @@ export function useActualizacionApp() {
   }, [verificar]);
 
   const actualizar = useCallback(async (inmediata: boolean) => {
-    try {
-      // Play Core puede resolver `false` SIN lanzar excepción (ej. si el
-      // tipo de actualización pedido ya no está disponible en ese momento)
-      // — antes esto se ignoraba y el botón "Actualizar" no hacía nada
-      // visible. Ahora, si no se pudo iniciar, se lo decimos al usuario en
-      // vez de quedarnos callados.
-      const iniciada = await ExpoInAppUpdates.startUpdate(inmediata);
-      if (!iniciada) {
-        Toast.show({
-          type: 'info',
-          text1: 'No se pudo iniciar la actualización',
-          text2: 'Intenta de nuevo en unos minutos, o actualiza desde Play Store',
-        });
+    // Se pide el tipo que Play permite (si la flexible no está permitida, la
+    // inmediata, y al revés). Si Play no deja iniciar ninguno, se abre la ficha
+    // de Play Store en vez de mostrar "intenta en unos minutos".
+    const preferida = inmediata ? permitidos.inmediata : !permitidos.flexible && permitidos.inmediata;
+    const intentos = [preferida, !preferida];
+    for (const tipo of intentos) {
+      try {
+        if (await ExpoInAppUpdates.startUpdate(tipo)) {
+          if (!tipo) {
+            Toast.show({ type: 'info', text1: 'Descargando la actualización', text2: 'Se instalará sola al terminar. Puedes seguir usando la app.' });
+          }
+          return;
+        }
+      } catch (error) {
+        console.warn('[useActualizacionApp] No se pudo iniciar la actualización:', error);
       }
-    } catch (error) {
-      console.warn('[useActualizacionApp] No se pudo iniciar la actualización:', error);
-      Toast.show({
-        type: 'error',
-        text1: 'No se pudo iniciar la actualización',
-        text2: 'Verifica tu conexión e intenta de nuevo',
-      });
     }
-  }, []);
+    if (await abrirPlayStore()) {
+      Toast.show({ type: 'info', text1: 'Abriendo Play Store', text2: 'Toca "Actualizar" en la ficha de CaseritoAI' });
+    } else {
+      Toast.show({ type: 'error', text1: 'No se pudo abrir Play Store', text2: 'Búscala como CaseritoAI y toca "Actualizar"' });
+    }
+  }, [permitidos]);
 
   const descartar = useCallback(async () => {
     if (estado.storeVersion) {
