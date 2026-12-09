@@ -13,8 +13,9 @@
  * se muestra un aviso no intrusivo y el usuario decide cuándo actualizar
  * — por eso este hook por defecto invita, no obliga.
  */
-import { useCallback, useEffect, useState } from 'react';
-import { Linking, Platform } from 'react-native';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { AppState, Linking, Platform } from 'react-native';
+import * as Application from 'expo-application';
 import Constants from 'expo-constants';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as ExpoInAppUpdates from 'expo-in-app-updates';
@@ -22,6 +23,25 @@ import Toast from 'react-native-toast-message';
 
 const CLAVE_VERSION_DESCARTADA = '@caseritoai:version_actualizacion_descartada';
 const PAQUETE = (Constants.expoConfig?.android?.package as string | undefined) || 'com.caseritoai.app';
+/** versionCode real del build instalado (el de app.json no cambia entre builds). */
+export const VERSION_INSTALADA = Application.nativeBuildVersion ?? null;
+// [v2.2] Se vuelve a revisar al volver a la app (no solo al abrirla de cero)
+const REVISAR_CADA_MS = 10 * 60 * 1000;
+
+export type ResultadoVerificacion =
+  | { tipo: 'disponible'; storeVersion: string | null }
+  | { tipo: 'al_dia' }
+  | { tipo: 'error'; mensaje: string };
+
+/** Traduce los errores de Play Core a algo que el usuario entienda. */
+function explicarError(error: any): string {
+  const t = String(error?.message || error || '');
+  if (/-10|APP_NOT_OWNED|not owned/i.test(t)) return 'Esta copia de la app no se instaló desde Google Play (o no con esta cuenta), por eso Play no puede avisar de versiones nuevas. Instálala desde Play Store.';
+  if (/-9|PLAY_STORE_NOT_FOUND|not found/i.test(t)) return 'Este celular no tiene Google Play Store.';
+  if (/-2|API_NOT_AVAILABLE/i.test(t)) return 'Google Play no permite revisar actualizaciones en este celular. Actualiza desde Play Store.';
+  if (/network|-3|timeout/i.test(t)) return 'Sin conexión con Google Play. Revisa tu internet.';
+  return 'Google Play no respondió. Abre Play Store → Mis apps para actualizar.';
+}
 
 /**
  * Plan B: abrir la ficha de CaseritoAI en Play Store. Play Core no siempre puede
@@ -56,24 +76,27 @@ export function useActualizacionApp() {
     storeVersion: null,
   });
   const [verificando, setVerificando] = useState(false);
+  const ultima = useRef(0);
 
-  const verificar = useCallback(async () => {
-    if (__DEV__ || Platform.OS !== 'android') return;
+  /** manual = true: botón "Buscar actualizaciones" (ignora el "Después" y devuelve el resultado). */
+  const verificar = useCallback(async (manual = false): Promise<ResultadoVerificacion | undefined> => {
+    if (__DEV__ || Platform.OS !== 'android') return manual ? { tipo: 'error', mensaje: 'Solo disponible en la app instalada desde Google Play.' } : undefined;
 
+    ultima.current = Date.now();
     setVerificando(true);
     try {
       const resultado = await ExpoInAppUpdates.checkForUpdate();
       if (!resultado.updateAvailable) {
         setEstado({ disponible: false, esInmediataSugerida: false, storeVersion: null });
-        return;
+        return { tipo: 'al_dia' };
       }
 
       // Si el usuario ya descartó el aviso para esta misma versión, no
       // volver a mostrarlo hasta que Play Store publique una versión nueva.
       const versionDescartada = await AsyncStorage.getItem(CLAVE_VERSION_DESCARTADA);
-      if (versionDescartada === resultado.storeVersion) {
+      if (!manual && versionDescartada === resultado.storeVersion) {
         setEstado({ disponible: false, esInmediataSugerida: false, storeVersion: null });
-        return;
+        return { tipo: 'disponible', storeVersion: resultado.storeVersion ?? null };
       }
 
       setPermitidos({ inmediata: resultado.immediateAllowed !== false, flexible: resultado.flexibleAllowed !== false });
@@ -82,10 +105,12 @@ export function useActualizacionApp() {
         esInmediataSugerida: Boolean(resultado.serverUpdateType === 'IMMEDIATE' && resultado.immediateAllowed),
         storeVersion: resultado.storeVersion ?? null,
       });
+      return { tipo: 'disponible', storeVersion: resultado.storeVersion ?? null };
     } catch (error) {
       // Fallo de red o de Play Services no debe romper la app — solo no
-      // se muestra el aviso.
+      // se muestra el aviso (y el botón manual explica qué pasó).
       console.warn('[useActualizacionApp] No se pudo verificar actualización:', error);
+      return { tipo: 'error', mensaje: explicarError(error) };
     } finally {
       setVerificando(false);
     }
@@ -93,6 +118,12 @@ export function useActualizacionApp() {
 
   useEffect(() => {
     verificar();
+    // [v2.2] Antes solo se revisaba al abrir la app de cero; si quedaba en
+    // segundo plano nunca se enteraba de la versión nueva.
+    const sub = AppState.addEventListener('change', (e) => {
+      if (e === 'active' && Date.now() - ultima.current > REVISAR_CADA_MS) verificar();
+    });
+    return () => sub.remove();
   }, [verificar]);
 
   const actualizar = useCallback(async (inmediata: boolean) => {
@@ -127,5 +158,5 @@ export function useActualizacionApp() {
     setEstado({ disponible: false, esInmediataSugerida: false, storeVersion: null });
   }, [estado.storeVersion]);
 
-  return { ...estado, verificando, actualizar, descartar };
+  return { ...estado, verificando, verificar, actualizar, descartar, abrirPlayStore };
 }

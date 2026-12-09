@@ -1,4 +1,6 @@
-import React, { memo } from 'react';
+import React, { memo, useState } from 'react';
+import { ActivityIndicator } from 'react-native';
+import { useActualizacionApp, VERSION_INSTALADA } from '../src/hooks/useActualizacionApp';
 import Constants from 'expo-constants';
 import { URL_WEB_PUBLICA } from '../src/services/api';
 import {
@@ -18,6 +20,38 @@ const SITIO_WEB = 'https://caserito.hameraidata.com/';
 const LINKEDIN = 'https://www.linkedin.com/company/hamer-ai-data';
 
 // [v2] La política de privacidad vive en la web (/privacidad), única fuente de verdad.
+
+// [v2.2] Revisar a mano si hay versión nueva en Google Play y explicar qué pasa si no se puede.
+function BuscarActualizacion() {
+  const upd = useActualizacionApp();
+  const [msg, setMsg] = useState<string | null>(null);
+  const [hay, setHay] = useState<string | null>(null);
+  const buscar = async () => {
+    setMsg(null); setHay(null);
+    const r = await upd.verificar(true);
+    if (!r) return;
+    if (r.tipo === 'disponible') { setHay(r.storeVersion || 'nueva'); setMsg(`Hay una versión nueva (${r.storeVersion ?? ''}).`); }
+    else if (r.tipo === 'al_dia') setMsg('Tienes la última versión que Google Play tiene para tu cuenta. Si acabamos de publicar una, puede tardar unos minutos en aparecer.');
+    else setMsg(r.mensaje);
+  };
+  return (
+    <View style={{ alignItems: 'center', marginTop: Spacing.sm, gap: 6 }}>
+      <TouchableOpacity onPress={buscar} disabled={upd.verificando}
+        style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 6, paddingHorizontal: Spacing.md, borderRadius: Radius.full, borderWidth: 1, borderColor: Colors.primary }}>
+        {upd.verificando ? <ActivityIndicator size="small" color={Colors.primary} /> : <Ionicons name="refresh" size={16} color={Colors.primary} />}
+        <Text style={{ color: Colors.primary, fontWeight: '700', fontSize: Typography.sm }}>Buscar actualizaciones</Text>
+      </TouchableOpacity>
+      {msg && <Text style={{ fontSize: Typography.sm, color: Colors.textSecondary, textAlign: 'center', paddingHorizontal: Spacing.lg }}>{msg}</Text>}
+      {hay ? (
+        <TouchableOpacity onPress={() => upd.actualizar(false)} style={{ paddingVertical: 8, paddingHorizontal: Spacing.lg, borderRadius: Radius.md, backgroundColor: Colors.primary }}>
+          <Text style={{ color: Colors.white, fontWeight: '700' }}>Actualizar ahora</Text>
+        </TouchableOpacity>
+      ) : msg ? (
+        <TouchableOpacity onPress={() => upd.abrirPlayStore()}><Text style={{ color: Colors.primary, fontWeight: '700', fontSize: Typography.sm }}>Abrir Play Store</Text></TouchableOpacity>
+      ) : null}
+    </View>
+  );
+}
 
 const TERMINOS = `TÉRMINOS Y CONDICIONES — CaseritoAI
 Desarrollado por hamer ai & data
@@ -91,7 +125,8 @@ export default function AcercaScreen() {
             resizeMode="contain"
           />
           <Text style={styles.appNombre}>CaseritoAI</Text>
-          <Text style={styles.appVersion}>Versión {VERSION}</Text>
+          <Text style={styles.appVersion}>Versión {VERSION}{VERSION_INSTALADA ? ` (${VERSION_INSTALADA})` : ''}</Text>
+          <BuscarActualizacion />
           <Text style={styles.empresa}>Desarrollado por Hamer AI & Data</Text>
         </View>
 
