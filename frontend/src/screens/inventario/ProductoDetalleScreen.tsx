@@ -36,6 +36,7 @@ export default function ProductoDetalleScreen() {
   // [v2.2] Último costo con cada proveedor y filtro del kárdex por proveedor
   const [costos, setCostos] = useState<any[]>([]);
   const [filtroProveedor, setFiltroProveedor] = useState<string | null>(null);
+  const [historial, setHistorial] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [ajusteVisible, setAjusteVisible] = useState(false);
 
@@ -59,6 +60,7 @@ export default function ProductoDetalleScreen() {
       setProducto(pRes.data);
       setKardex(kRes.data);
       setCostos(cRes.data);
+      inventarioApi.historialPrecios(id).then((r) => setHistorial(r.data)).catch(() => setHistorial([]));
     } catch {
       Toast.show({ type: 'error', text1: 'Error al cargar producto' });
     } finally {
@@ -242,6 +244,31 @@ export default function ProductoDetalleScreen() {
               <Ionicons name="refresh-circle-outline" size={moderateScale(20)} color={Colors.white} />
               <Text style={styles.accionText}>Regularizar stock a 0</Text>
             </TouchableOpacity>
+          </View>
+        )}
+
+        {/* [v2.2] Producto de una compra sin precio: bloqueado para la venta */}
+        {producto.precio_pendiente && (
+          <TouchableOpacity style={[styles.section, { backgroundColor: Colors.warningLight, borderRadius: Radius.md, padding: Spacing.md }]}
+            onPress={() => router.push('/precios-pendientes')}>
+            <Text style={{ color: Colors.warning, fontWeight: '700' }}>🔒 Bloqueado para la venta</Text>
+            <Text style={{ color: Colors.textPrimary, fontSize: Typography.sm }}>Llegó en una compra y aún no tiene precio de venta. Tócalo para ponérselo.</Text>
+          </TouchableOpacity>
+        )}
+
+        {historial.length > 0 && (
+          <View style={styles.section}>
+            <Text style={styles.sectionTitle}>Historial de precios</Text>
+            {historial.slice(0, 10).map((h, i) => (
+              <View key={i} style={styles.movItem}>
+                <View style={styles.movInfo}>
+                  <Text style={styles.movLabel}>S/{h.precio_anterior.toFixed(2)} → S/{h.precio_nuevo.toFixed(2)}</Text>
+                  <Text style={styles.movFecha}>
+                    {format(new Date(h.fecha), "d MMM yyyy · HH:mm", { locale: es })} · {h.usuario || '—'} · {h.origen === 'COMPRA' ? `compra ${h.comprobante || ''}` : h.origen === 'EXCEL' ? 'Excel' : 'manual'}
+                  </Text>
+                </View>
+              </View>
+            ))}
           </View>
         )}
 

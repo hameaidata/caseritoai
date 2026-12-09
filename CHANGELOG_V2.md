@@ -321,6 +321,38 @@ Cada compra es ahora el **comprobante** del proveedor (boleta, factura…) con s
   - No pide permisos nuevos: las fotos se eligen de la galería.
 - Pruebas: `tests/test_compras_v2.py`.
 
+## 1.15 Compras sincronizadas con el inventario y precio de venta controlado — v2.2
+
+Regla: **el costo se actualiza solo; el precio de venta lo pone siempre el administrador; un producto nuevo que entra por una compra no se vende hasta tener precio.**
+
+- **Migración 0019** (idempotente):
+  - `productos.precio_pendiente`.
+  - Tabla `historial_precios`.
+  - `detalles_compra.destino`.
+  - `movimientos_proveedores.inventario_estado`.
+  - Tres opciones en `configuracion_negocio`.
+  - Datos existentes: las compras sin productos de los últimos 30 días quedan PENDIENTE y las más antiguas NO_APLICA. Ningún producto existente se bloquea.
+- **Destino de cada línea** (la revisión lo propone; el administrador lo cambia):
+  - Mi producto: sube el stock, el costo y el kárdex.
+  - Producto nuevo: se crea con nombre, presentación, unidades y costo de la boleta, y queda bloqueado si no se le pone precio. Si ya existe uno con el mismo nombre, se usa ese.
+  - Ya lo ingresé: no mueve el stock, así que no se duplica; solo guarda costo, proveedor y equivalencia.
+  - No es mercadería: flete, bolsas o servicio; solo cuenta en la deuda.
+- **Precio de venta opcional en la revisión.** Muestra el costo por unidad nuevo y el anterior, y el precio actual. Alerta si se vende a pérdida. Cada cambio va al historial (COMPRA, EXCEL o MANUAL).
+- **Compras sin productos:** una compra registrada solo con el monto queda PENDIENTE. Se completa con `POST /compras/{id}/lineas`, que exige que los productos sumen el total, o se marca "No lleva productos". Las líneas sin decidir se resuelven con `PATCH /compras/{id}/lineas/{linea}` (los cuatro destinos).
+- **Productos sin precio** (`/inventario/precios/...`):
+  - Tres grupos: bloqueados; precio 0, que son productos antiguos que se venden pero quedan marcados; y a pérdida.
+  - Precio en la app o con un Excel solo de pendientes. El Excel tiene una columna "PRECIO DE VENTA NUEVO", vista previa antes de aplicar, y solo cambia precios.
+- **Venta y fiado:** rechazan un producto bloqueado (409) y la app lo muestra con candado.
+- **Pendientes** (`GET /compras/pendientes`): compras sin productos, productos sin precio y por revisar, y pagos vencidos o por vencer. Se muestra como tarjeta en Proveedores y como aviso en Inventario.
+- **Configuración del administrador** (Panel → Compras, `GET/PUT /compras/configuracion`): alertar si se vende a pérdida, crear productos nuevos automáticamente (bloqueados) o preguntar uno por uno, y pedir el precio al registrar la compra.
+- **Permisos:**
+  - Todo `/compras`, el historial de proveedores, crear o editar proveedores, el endpoint antiguo de movimientos y la voz de proveedores son solo para el administrador.
+  - Los empleados solo ven la lista de proveedores sin montos (`saldo` = null) y sin la ficha.
+  - Solo el administrador puede desbloquear un producto con precio pendiente.
+- **Anular una compra** que creó un producto: si el producto queda sin stock y sin precio, se desactiva. Las líneas "Ya lo ingresé" no revierten stock.
+- **Producto:** muestra el historial de precios, el aviso de bloqueo y el último costo por proveedor.
+- Pruebas: `tests/test_compras_inventario_v2.py`.
+
 ## 2. Pipeline backend (`.github/workflows/deploy-caseritoai.yml`)
 
 | # | Cambio | Por qué |

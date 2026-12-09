@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity,
-  ActivityIndicator, Alert, TextInput, Modal, Image,
+  ActivityIndicator, Alert, TextInput, Modal, Image, Switch,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
@@ -11,7 +11,7 @@ import { es } from 'date-fns/locale';
 import * as ImagePicker from 'expo-image-picker';
 import Toast from 'react-native-toast-message';
 
-import { adminApi, negocioApi } from '../src/services/api';
+import { adminApi, negocioApi, comprasApi } from '../src/services/api';
 import { useAuthStore } from '../src/store/authStore';
 import { solicitarPermisoGaleria } from '../src/services/permisos';
 import { Card } from '../src/components/common/Card';
@@ -468,13 +468,51 @@ function TabPersonalizacion() {
 // ─────────────────────────────────────────────────────────────────────────────
 // PANTALLA PRINCIPAL
 // ─────────────────────────────────────────────────────────────────────────────
+// [v2.2] Compras e inventario: solo 3 opciones, simples
+function TabConfigCompras() {
+  const [cfg, setCfg] = useState<{ alerta_perdida: boolean; productos_nuevos: 'BLOQUEADOS' | 'PREGUNTAR'; pedir_precio: boolean } | null>(null);
+  const [guardando, setGuardando] = useState(false);
+  useEffect(() => { comprasApi.configuracion().then((r) => setCfg(r.data)).catch(() => {}); }, []);
+  const cambiar = async (c: NonNullable<typeof cfg>) => {
+    const anterior = cfg;
+    setCfg(c);
+    setGuardando(true);
+    try { await comprasApi.guardarConfiguracion(c); Toast.show({ type: 'success', text1: 'Guardado' }); }
+    catch (e: any) { setCfg(anterior); Toast.show({ type: 'error', text1: mensajeErrorApi(e, 'No se pudo guardar') }); }
+    finally { setGuardando(false); }
+  };
+  if (!cfg) return <ActivityIndicator color={Colors.primary} style={{ marginTop: Spacing.lg }} />;
+  const Opcion = ({ titulo, ayuda, valor, onCambiar }: { titulo: string; ayuda: string; valor: boolean; onCambiar: (v: boolean) => void }) => (
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: Spacing.md }}>
+      <View style={{ flex: 1 }}>
+        <Text style={{ fontSize: Typography.base, fontWeight: '600', color: Colors.textPrimary }}>{titulo}</Text>
+        <Text style={{ fontSize: Typography.sm, color: Colors.textSecondary }}>{ayuda}</Text>
+      </View>
+      <Switch value={valor} onValueChange={onCambiar} disabled={guardando} />
+    </View>
+  );
+  return (
+    <Card style={{ gap: Spacing.lg }}>
+      <Text style={{ fontSize: Typography.sm, color: Colors.textSecondary }}>
+        Cómo se sincronizan las compras a proveedores con tu inventario. Los costos se actualizan solos; el precio de venta siempre lo pones tú.
+      </Text>
+      <Opcion titulo="Alertarme si vendo a pérdida" ayuda="Avisa cuando el costo de compra iguala o supera tu precio de venta."
+        valor={cfg.alerta_perdida} onCambiar={(v) => cambiar({ ...cfg, alerta_perdida: v })} />
+      <Opcion titulo="Crear productos nuevos automáticamente" ayuda="Lo que no está en tu inventario se crea bloqueado hasta que le pongas precio. Si lo apagas, te pregunta uno por uno."
+        valor={cfg.productos_nuevos === 'BLOQUEADOS'} onCambiar={(v) => cambiar({ ...cfg, productos_nuevos: v ? 'BLOQUEADOS' : 'PREGUNTAR' })} />
+      <Opcion titulo="Pedir precio de venta al registrar la compra" ayuda="Si lo apagas, pones los precios después en Productos sin precio."
+        valor={cfg.pedir_precio} onCambiar={(v) => cambiar({ ...cfg, pedir_precio: v })} />
+    </Card>
+  );
+}
+
 export default function AdminScreen() {
   const router = useRouter();
   const [usuarios, setUsuarios] = useState<any[]>([]);
   const [sesiones, setSesiones] = useState<any[]>([]);
   const [cupo, setCupo] = useState<{ max_dispositivos: number; en_uso: number; ultimo_intento_bloqueado: { fecha: string; detalle: string } | null } | null>(null);
   const [loading, setLoading] = useState(true);
-  const [tab, setTab] = useState<'usuarios' | 'sesiones' | 'personalizacion' | 'qr'>('usuarios');
+  const [tab, setTab] = useState<'usuarios' | 'sesiones' | 'personalizacion' | 'qr' | 'compras'>('usuarios');
   const [modalPass, setModalPass] = useState<any>(null);
   const [modalCrear, setModalCrear] = useState(false);
 
@@ -548,6 +586,7 @@ export default function AdminScreen() {
     { key: 'sesiones', icon: 'phone-portrait', label: `Dispositivos (${sesiones.length})` },
     { key: 'personalizacion', icon: 'color-palette', label: 'Diseño' },
     { key: 'qr', icon: 'qr-code', label: 'Cobro QR' },
+    { key: 'compras', icon: 'cube', label: 'Compras' },
   ] as const;
 
   return (
@@ -709,6 +748,7 @@ export default function AdminScreen() {
 
         {/* TAB COBRO QR */}
         {tab === 'qr' && <TabCobroQR />}
+        {tab === 'compras' && <TabConfigCompras />}
 
       </ScrollView>
     </SafeAreaView>

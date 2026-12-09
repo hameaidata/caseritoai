@@ -1,6 +1,8 @@
 /** [v2.2] Compras a proveedores y cuentas por pagar (mismos nombres que el backend). */
 export type EstadoCompra = 'PENDIENTE' | 'PARCIAL' | 'PAGADA' | 'VENCIDA';
 export type Origen = 'MANUAL' | 'EXCEL' | 'VOZ' | 'XML' | 'DOCUMENTO';
+/** [v2.2] Qué pasa con cada línea en el inventario */
+export type Destino = 'INVENTARIO' | 'NUEVO' | 'YA_INGRESADO' | 'NO_INVENTARIO' | 'PENDIENTE';
 
 export interface Catalogos {
   pais: string; nombre_pais: string; etiqueta_id: string;
@@ -21,6 +23,14 @@ export interface LineaCompra {
   factor?: number | null;
   costo_unitario: number;
   subtotal?: number | null;
+  destino?: Destino | null;
+  precio_venta?: number | null;
+  nombre_producto?: string | null;
+  // informativo (lo llena la revisión)
+  producto_nombre?: string | null;
+  precio_venta_actual?: number | null;
+  costo_actual?: number | null;
+  unidad_venta?: string | null;
 }
 
 export interface BorradorCompra {
@@ -51,6 +61,8 @@ export interface LineaResponse {
   id: string; producto_id: string | null; producto_nombre: string | null; codigo_proveedor: string | null;
   descripcion: string; presentacion: string | null; cantidad: number; factor: number; cantidad_stock: number;
   costo_unitario: number; subtotal: number; por_asociar: boolean;
+  destino: Destino | null; costo_por_unidad: number | null; precio_venta: number | null;
+  producto_bloqueado: boolean; a_perdida: boolean;
 }
 
 export interface Aplicacion { pago_id: string; compra_id: string; monto: number; fecha: string | null; medio_pago: string | null; comprobante: string | null }
@@ -62,7 +74,8 @@ export interface Compra {
   moneda: string | null; tipo_cambio: number | null; monto_moneda: number | null;
   total: number; subtotal: number | null; impuesto: number | null; pagado: number; saldo: number;
   estado: EstadoCompra; dias_para_vencer: number | null; descripcion: string | null; origen: string | null;
-  lineas_por_asociar: number; lineas: LineaResponse[]; pagos: Aplicacion[]; created_at: string;
+  lineas_por_asociar: number; inventario_estado: 'COMPLETO' | 'PENDIENTE' | 'NO_APLICA' | null;
+  productos_sin_precio: number; lineas: LineaResponse[]; pagos: Aplicacion[]; created_at: string;
 }
 
 export interface Pago {
@@ -120,3 +133,29 @@ export interface CostoProveedor {
   proveedor_id: string; proveedor_nombre: string; codigo_proveedor: string | null;
   ultimo_costo: number | null; ultima_compra: string | null; mas_barato: boolean;
 }
+
+export interface ConfigCompras { alerta_perdida: boolean; productos_nuevos: 'BLOQUEADOS' | 'PREGUNTAR'; pedir_precio: boolean }
+
+export interface Pendientes {
+  compras_sin_productos: number; productos_sin_precio: number; productos_por_revisar: number;
+  pagos_vencidos: number; pagos_por_vencer: number;
+}
+
+export interface ProductoPrecio {
+  producto_id: string; nombre: string; unidad_venta: string; stock_actual: number; costo_por_unidad: number;
+  precio_venta: number; ultimo_proveedor: string | null; motivo: 'BLOQUEADO' | 'SIN_PRECIO' | 'PERDIDA';
+}
+
+export interface FilaPrecio {
+  producto_id: string | null; nombre: string; costo_por_unidad: number | null; precio_actual: number | null;
+  precio_nuevo: number | null; error: string | null;
+}
+
+export interface ResultadoPrecios { actualizados: number; desbloqueados: number; a_perdida: string[]; errores: string[] }
+
+export const DESTINOS: { valor: Destino; texto: string; ayuda: string }[] = [
+  { valor: 'INVENTARIO', texto: 'Mi producto', ayuda: 'Sube el stock de un producto que ya tienes' },
+  { valor: 'NUEVO', texto: 'Producto nuevo', ayuda: 'Se crea en tu inventario (bloqueado hasta tener precio)' },
+  { valor: 'YA_INGRESADO', texto: 'Ya lo ingresé', ayuda: 'Ya lo cargaste a mano: no se duplica el stock' },
+  { valor: 'NO_INVENTARIO', texto: 'No es mercadería', ayuda: 'Flete, bolsas, servicio: solo cuenta en la deuda' },
+];

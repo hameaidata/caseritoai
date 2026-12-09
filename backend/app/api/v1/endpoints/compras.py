@@ -20,8 +20,9 @@ from app.db.base import get_db
 from app.middleware.suscripcion import registrar_operacion, verificar_limite_operacion
 from app.models.proveedor import MovimientoProveedor, ProductoProveedor, Proveedor, TipoMovimientoProveedor
 from app.models.usuario import Usuario
-from app.schemas.compras import (AsociarLinea, BorradorCompra, CompraCreate, CompraResponse, CostoProveedor,
-                                 CuentasPorPagar, EstadoCuenta, LoteCompras, PagoCreate, PagoResponse,
+from app.schemas.compras import (AgregarLineas, AsociarLinea, BorradorCompra, CompraCreate, CompraResponse,
+                                 ConfigCompras, CostoProveedor, CuentasPorPagar, EstadoCuenta,
+                                 EstadoInventarioRequest, LoteCompras, PagoCreate, PagoResponse, Pendientes,
                                  PrevisualizacionExcel, ResultadoLote, ServicioDocumentos)
 from app.schemas.proveedor import VozRequest
 from app.services import compras_excel, compras_ia, compras_service as svc, paises
@@ -39,20 +40,30 @@ def _solo_admin(u: Usuario, accion: str) -> None:
         raise HTTPException(403, f"Solo el administrador del negocio puede {accion}")
 
 
+async def _admin(u: Usuario = Depends(get_current_usuario)) -> None:
+    """[v2.2] Todo lo de compras y proveedores lo maneja el administrador del negocio."""
+    if not u.es_admin:
+        raise HTTPException(403, "Solo el administrador del negocio puede ver y registrar compras y pagos a proveedores")
+
+
+ADMIN = [Depends(_admin)]
+
+
 @router.get("/catalogos")
 async def catalogos(u: Usuario = Depends(get_current_usuario), db: AsyncSession = Depends(get_db)):
     """Tipos de comprobante, impuesto, moneda y medios de pago del país del negocio."""
     return paises.catalogo(await svc.pais_negocio(db, u.negocio_id))
 
 
-@router.get("", response_model=list[CompraResponse])
+@router.get("", response_model=list[CompraResponse], dependencies=ADMIN)
 async def listar(proveedor_id: Optional[UUID] = None, estado: Optional[str] = Query(None, pattern="^(PENDIENTE|PARCIAL|VENCIDA|PAGADA|POR_PAGAR)$"),
                  desde: Optional[date] = None, hasta: Optional[date] = None, limite: int = 100,
+                 inventario: Optional[str] = Query(None, pattern="^(COMPLETO|PENDIENTE|NO_APLICA)$"),
                  u: Usuario = Depends(get_current_usuario), db: AsyncSession = Depends(get_db)):
-    return await svc.listar_compras(db, u.negocio_id, proveedor_id, estado, desde, hasta, limite)
+    return await svc.listar_compras(db, u.negocio_id, proveedor_id, estado, desde, hasta, limite, inventario)
 
 
-@router.post("", response_model=CompraResponse, status_code=201, dependencies=[Depends(verificar_limite_operacion)])
+@router.post("", response_model=CompraResponse, status_code=201, dependencies=[*ADMIN, Depends(verificar_limite_operacion)])
 async def registrar(data: CompraCreate, u: Usuario = Depends(get_current_usuario), db: AsyncSession = Depends(get_db)):
     compra = await svc.registrar_compra(db, u, data)
     await registrar_operacion(u.negocio_id, db)
@@ -60,7 +71,7 @@ async def registrar(data: CompraCreate, u: Usuario = Depends(get_current_usuario
     return await svc.compra_response(db, await svc.obtener_compra(db, u.negocio_id, compra.id))
 
 
-@router.post("/lote", response_model=ResultadoLote)
+@router.post("/lote", response_model=ResultadoLote, dependencies=ADMIN)
 async def registrar_lote(data: LoteCompras, u: Usuario = Depends(get_current_usuario), db: AsyncSession = Depends(get_db)):
     """Confirmación de un Excel: cada comprobante va en su propia transacción; los ya
     registrados se omiten (subir el mismo archivo dos veces no duplica)."""
@@ -108,12 +119,38 @@ async def registrar_lote(data: LoteCompras, u: Usuario = Depends(get_current_usu
     return ResultadoLote(creadas=creadas, pagos=pagos, omitidas=omitidas, errores=errores)
 
 
-@router.get("/cuentas-por-pagar", response_model=CuentasPorPagar)
+@router.get("/pendientes", response_model=Pendientes, dependencies=ADMIN)
+async def pendientes(u: Usuario = Depends(get_current_usuario), db: AsyncSession = Depends(get_db)):
+    """Contadores de la tarjeta "Pendientes": compras sin productos, productos sin precio y pagos."""
+    return await svc.pendientes(db, u.negocio_id)
+
+
+@router.get("/configuracion", response_model=ConfigCompras, dependencies=ADMIN)
+async def leer_configuracion(u: Usuario = Depends(get_current_usuario), db: AsyncSession = Depends(get_db)):
+    return await svc.config_compras(db, u.negocio_id)
+
+
+@router.put("/configuracion", response_model=ConfigCompras, dependencies=ADMIN)
+async def guardar_configuracion(data: ConfigCompras, u: Usuario = Depends(get_current_usuario),
+                                db: AsyncSession = Depends(get_db)):
+    from app.models.configuracion import ConfiguracionNegocio
+    c = (await db.execute(select(ConfiguracionNegocio).where(
+        ConfiguracionNegocio.negocio_id == u.negocio_id))).scalar_one_or_none()
+    if c is None:
+        c = ConfiguracionNegocio(negocio_id=u.negocio_id)
+        db.add(c)
+    c.compras_alerta_perdida, c.compras_productos_nuevos, c.compras_pedir_precio = (
+        data.alerta_perdida, data.productos_nuevos, data.pedir_precio)
+    await db.commit()
+    return data
+
+
+@router.get("/cuentas-por-pagar", response_model=CuentasPorPagar, dependencies=ADMIN)
 async def cuentas_por_pagar(u: Usuario = Depends(get_current_usuario), db: AsyncSession = Depends(get_db)):
     return await svc.cuentas_por_pagar(db, u.negocio_id)
 
 
-@router.get("/estado-cuenta/{proveedor_id}", response_model=EstadoCuenta)
+@router.get("/estado-cuenta/{proveedor_id}", response_model=EstadoCuenta, dependencies=ADMIN)
 async def estado_cuenta(proveedor_id: UUID, desde: Optional[date] = None, hasta: Optional[date] = None,
                         formato: str = Query("json", pattern="^(json|xlsx)$"),
                         u: Usuario = Depends(get_current_usuario), db: AsyncSession = Depends(get_db)):
@@ -155,7 +192,7 @@ async def estado_cuenta(proveedor_id: UUID, desde: Optional[date] = None, hasta:
 
 # ── Excel ────────────────────────────────────────────────────────────────────
 
-@router.get("/plantilla-excel")
+@router.get("/plantilla-excel", dependencies=ADMIN)
 async def plantilla_excel(u: Usuario = Depends(get_current_usuario), db: AsyncSession = Depends(get_db)):
     contenido = compras_excel.plantilla(await svc.pais_negocio(db, u.negocio_id))
     return StreamingResponse(io.BytesIO(contenido),
@@ -163,7 +200,7 @@ async def plantilla_excel(u: Usuario = Depends(get_current_usuario), db: AsyncSe
                              headers={"Content-Disposition": 'attachment; filename="plantilla_compras_caseritoai.xlsx"'})
 
 
-@router.post("/importar-excel", response_model=PrevisualizacionExcel)
+@router.post("/importar-excel", response_model=PrevisualizacionExcel, dependencies=ADMIN)
 async def importar_excel(archivo: UploadFile = File(...), u: Usuario = Depends(get_current_usuario),
                          db: AsyncSession = Depends(get_db)):
     """Solo previsualiza: la app muestra lo leído y confirma con POST /compras/lote."""
@@ -177,7 +214,7 @@ async def importar_excel(archivo: UploadFile = File(...), u: Usuario = Depends(g
 
 # ── Voz y documentos ─────────────────────────────────────────────────────────
 
-@router.post("/voz/interpretar", response_model=BorradorCompra)
+@router.post("/voz/interpretar", response_model=BorradorCompra, dependencies=ADMIN)
 async def voz(data: VozRequest, u: Usuario = Depends(get_current_usuario), db: AsyncSession = Depends(get_db)):
     if not (data.audio_base64 or data.texto):
         raise HTTPException(422, "Envía el audio o el texto")
@@ -193,7 +230,7 @@ async def voz(data: VozRequest, u: Usuario = Depends(get_current_usuario), db: A
         raise error_voz_http(e) from None
 
 
-@router.get("/documentos/servicio", response_model=ServicioDocumentos)
+@router.get("/documentos/servicio", response_model=ServicioDocumentos, dependencies=ADMIN)
 async def servicio_documentos(u: Usuario = Depends(get_current_usuario), db: AsyncSession = Depends(get_db)):
     return await compras_ia.estado_servicio(db, u.negocio_id)
 
@@ -202,14 +239,14 @@ class SolicitudServicio(BaseModel):
     mensaje: Optional[str] = None
 
 
-@router.post("/documentos/solicitar", response_model=ServicioDocumentos)
+@router.post("/documentos/solicitar", response_model=ServicioDocumentos, dependencies=ADMIN)
 async def solicitar_documentos(data: SolicitudServicio, u: Usuario = Depends(get_current_usuario),
                                db: AsyncSession = Depends(get_db)):
     _solo_admin(u, "solicitar servicios adicionales")
     return await compras_ia.solicitar_servicio(db, u, data.mensaje)
 
 
-@router.post("/documentos/leer", response_model=BorradorCompra)
+@router.post("/documentos/leer", response_model=BorradorCompra, dependencies=ADMIN)
 async def leer_documento(archivo: UploadFile = File(...), proveedor_id: Optional[UUID] = Form(None),
                          u: Usuario = Depends(get_current_usuario), db: AsyncSession = Depends(get_db)):
     contenido = await archivo.read(compras_ia.MAX_BYTES + 1)
@@ -220,7 +257,7 @@ async def leer_documento(archivo: UploadFile = File(...), proveedor_id: Optional
     return b
 
 
-@router.post("/borrador", response_model=BorradorCompra)
+@router.post("/borrador", response_model=BorradorCompra, dependencies=ADMIN)
 async def revisar_borrador(data: BorradorCompra, u: Usuario = Depends(get_current_usuario),
                            db: AsyncSession = Depends(get_db)):
     """Vuelve a reconocer proveedor y productos (p. ej. tras cambiar el proveedor en el formulario)."""
@@ -228,7 +265,7 @@ async def revisar_borrador(data: BorradorCompra, u: Usuario = Depends(get_curren
     return await svc.completar_borrador(db, u, data)
 
 
-@router.get("/productos/{producto_id}/proveedores", response_model=list[CostoProveedor])
+@router.get("/productos/{producto_id}/proveedores", response_model=list[CostoProveedor], dependencies=ADMIN)
 async def costos_por_proveedor(producto_id: UUID, u: Usuario = Depends(get_current_usuario),
                                db: AsyncSession = Depends(get_db)):
     filas = (await db.execute(select(ProductoProveedor, Proveedor.nombre).join(
@@ -245,14 +282,14 @@ async def costos_por_proveedor(producto_id: UUID, u: Usuario = Depends(get_curre
 
 # ── Pagos ────────────────────────────────────────────────────────────────────
 
-@router.post("/pagos", response_model=PagoResponse, status_code=201)
+@router.post("/pagos", response_model=PagoResponse, status_code=201, dependencies=ADMIN)
 async def registrar_pago(data: PagoCreate, u: Usuario = Depends(get_current_usuario), db: AsyncSession = Depends(get_db)):
     pago = await svc.registrar_pago(db, u, data)
     await _avisar(u, pago.proveedor_id)
     return await svc.pago_response(db, pago)
 
 
-@router.delete("/pagos/{pago_id}", status_code=204)
+@router.delete("/pagos/{pago_id}", status_code=204, dependencies=ADMIN)
 async def eliminar_pago(pago_id: UUID, u: Usuario = Depends(get_current_usuario), db: AsyncSession = Depends(get_db)):
     _solo_admin(u, "eliminar pagos")
     pago = (await db.execute(select(MovimientoProveedor).where(
@@ -268,12 +305,12 @@ async def eliminar_pago(pago_id: UUID, u: Usuario = Depends(get_current_usuario)
 
 # ── Una compra ───────────────────────────────────────────────────────────────
 
-@router.get("/{compra_id}", response_model=CompraResponse)
+@router.get("/{compra_id}", response_model=CompraResponse, dependencies=ADMIN)
 async def obtener(compra_id: UUID, u: Usuario = Depends(get_current_usuario), db: AsyncSession = Depends(get_db)):
     return await svc.compra_response(db, await svc.obtener_compra(db, u.negocio_id, compra_id))
 
 
-@router.delete("/{compra_id}", status_code=204)
+@router.delete("/{compra_id}", status_code=204, dependencies=ADMIN)
 async def eliminar(compra_id: UUID, u: Usuario = Depends(get_current_usuario), db: AsyncSession = Depends(get_db)):
     _solo_admin(u, "anular compras")
     compra = await svc.obtener_compra(db, u.negocio_id, compra_id)
@@ -283,8 +320,28 @@ async def eliminar(compra_id: UUID, u: Usuario = Depends(get_current_usuario), d
     await _avisar(u, proveedor_id)
 
 
-@router.patch("/{compra_id}/lineas/{linea_id}", response_model=CompraResponse)
+@router.patch("/{compra_id}/lineas/{linea_id}", response_model=CompraResponse, dependencies=ADMIN)
 async def asociar_linea(compra_id: UUID, linea_id: UUID, data: AsociarLinea, u: Usuario = Depends(get_current_usuario),
                         db: AsyncSession = Depends(get_db)):
-    await svc.asociar_linea(db, u, compra_id, linea_id, data.producto_id, data.factor)
+    """Resolver una línea pendiente: su producto, producto nuevo, ya lo ingresé o no es mercadería."""
+    await svc.resolver_linea(db, u, compra_id, linea_id, data.destino, data.producto_id, data.factor,
+                             data.precio_venta, data.nombre_producto)
+    return await svc.compra_response(db, await svc.obtener_compra(db, u.negocio_id, compra_id))
+
+
+@router.post("/{compra_id}/lineas", response_model=CompraResponse, dependencies=ADMIN)
+async def agregar_lineas(compra_id: UUID, data: AgregarLineas, u: Usuario = Depends(get_current_usuario),
+                         db: AsyncSession = Depends(get_db)):
+    """Completar una compra registrada solo con el monto: sus productos entran al inventario."""
+    await svc.agregar_lineas(db, u, compra_id, data.lineas)
+    c = await svc.obtener_compra(db, u.negocio_id, compra_id)
+    await _avisar(u, c.proveedor_id)
+    return await svc.compra_response(db, c)
+
+
+@router.patch("/{compra_id}/inventario", response_model=CompraResponse, dependencies=ADMIN)
+async def estado_inventario(compra_id: UUID, data: EstadoInventarioRequest, u: Usuario = Depends(get_current_usuario),
+                            db: AsyncSession = Depends(get_db)):
+    """"No lleva productos" (flete, servicio…): sale de la bandeja de compras sin productos."""
+    await svc.marcar_estado_inventario(db, u, compra_id, data.estado)
     return await svc.compra_response(db, await svc.obtener_compra(db, u.negocio_id, compra_id))

@@ -63,6 +63,7 @@ ORDEN_PURGA: list[tuple[str, str]] = [
     ("detalles_venta", "negocio_id = :n"),
     ("ventas", "negocio_id = :n"),
     ("movimientos_clientes", "negocio_id = :n"),
+    ("historial_precios", "negocio_id = :n"),
     ("aplicaciones_pago", "negocio_id = :n"),
     ("productos_proveedor", "negocio_id = :n"),
     ("kardex", "negocio_id = :n"),

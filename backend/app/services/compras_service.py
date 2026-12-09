@@ -21,17 +21,18 @@ from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.inventario import MovimientoKardex, Producto, TipoKardex
+from app.models.configuracion import ConfiguracionNegocio
+from app.models.inventario import HistorialPrecio, MovimientoKardex, Producto, TipoKardex, UnidadMedida
 from app.models.negocio import Negocio
 from app.models.proveedor import (AplicacionPago, DetalleCompra, MovimientoProveedor, ProductoProveedor,
                                   Proveedor, TipoMovimientoProveedor)
 from app.schemas.compras import (AlertaPago, AplicacionResponse, BorradorCompra, CompraCreate, CompraResponse,
-                                 CuentasPorPagar, EstadoCuenta, LineaCompra, LineaResponse,
-                                 MovimientoEstadoCuenta, PagoCreate, PagoResponse, ResumenProveedor)
+                                 ConfigCompras, CuentasPorPagar, EstadoCuenta, LineaCompra, LineaResponse,
+                                 MovimientoEstadoCuenta, PagoCreate, PagoResponse, Pendientes, ResumenProveedor)
 from app.services import paises
 from app.services.identidad_fiscal import etiqueta, validar_id_fiscal
 
@@ -212,6 +213,9 @@ async def _producto(db, negocio_id, producto_id) -> Producto:
 
 async def _entrar_a_stock(db, usuario, compra: MovimientoProveedor, det: DetalleCompra, p: Producto) -> None:
     """Sube el stock, recalcula el costo promedio, escribe el kárdex y guarda la equivalencia."""
+    if p.unidad_venta == UnidadMedida.SRV:
+        await _equivalencia(db, usuario, compra, det, p)   # servicio: sin stock físico
+        return
     stock_ant, costo_ant = float(p.stock_actual or 0), float(p.costo_promedio or 0)
     nuevo = stock_ant + det.cantidad_stock
     costo = float(det.costo_unitario_stock)
@@ -224,6 +228,12 @@ async def _entrar_a_stock(db, usuario, compra: MovimientoProveedor, det: Detalle
         cantidad=det.cantidad_stock, costo_unitario=costo, saldo_resultante=nuevo,
         referencia_tipo="COMPRA", referencia_id=compra.id, proveedor_id=compra.proveedor_id, compra_id=compra.id,
         descripcion=f"Compra {texto_comprobante(compra)}"[:500]))
+    await _equivalencia(db, usuario, compra, det, p)
+
+
+async def _equivalencia(db, usuario, compra: MovimientoProveedor, det: DetalleCompra, p: Producto) -> None:
+    """Código del proveedor → producto y último costo con ese proveedor."""
+    costo = float(det.costo_unitario_stock)
     eq = (await db.execute(select(ProductoProveedor).where(ProductoProveedor.proveedor_id == compra.proveedor_id,
                                                            ProductoProveedor.producto_id == p.id))).scalar_one_or_none()
     if not eq:
@@ -242,6 +252,81 @@ async def _entrar_a_stock(db, usuario, compra: MovimientoProveedor, det: Detalle
     eq.ultima_compra = compra.fecha_emision
     if not p.proveedor_id:
         p.proveedor_id = compra.proveedor_id
+
+
+# ── [v2.2] Configuración, precios y productos nuevos ─────────────────────────
+
+async def config_compras(db, negocio_id) -> ConfigCompras:
+    c = (await db.execute(select(ConfiguracionNegocio).where(
+        ConfiguracionNegocio.negocio_id == negocio_id))).scalar_one_or_none()
+    if not c:
+        return ConfigCompras()
+    return ConfigCompras(alerta_perdida=bool(c.compras_alerta_perdida),
+                         productos_nuevos=c.compras_productos_nuevos or "BLOQUEADOS",
+                         pedir_precio=bool(c.compras_pedir_precio))
+
+
+async def aplicar_precio(db, usuario, p: Producto, precio, origen: str, compra_id=None) -> bool:
+    """Pone el precio de venta (y desbloquea el producto). Devuelve True si cambió algo."""
+    nuevo = d2(precio)
+    if nuevo <= 0:
+        raise HTTPException(422, f"El precio de \"{p.nombre}\" debe ser mayor a 0")
+    anterior = d2(p.precio_venta)
+    cambio = nuevo != anterior or p.precio_pendiente
+    if nuevo != anterior:
+        db.add(HistorialPrecio(negocio_id=usuario.negocio_id, producto_id=p.id, usuario_id=usuario.id,
+                               compra_id=compra_id, precio_anterior=anterior, precio_nuevo=nuevo,
+                               costo_unitario=p.costo_promedio, origen=origen))
+        p.precio_venta = nuevo
+    p.precio_pendiente = False
+    return cambio
+
+
+_PRESENTACION = {"CAJA": UnidadMedida.CJA, "CJA": UnidadMedida.CJA, "CJ": UnidadMedida.CJA, "PAQUETE": UnidadMedida.PAQ,
+                 "PAQ": UnidadMedida.PAQ, "PQT": UnidadMedida.PAQ, "BOLSA": UnidadMedida.BOL, "BOL": UnidadMedida.BOL,
+                 "DOCENA": UnidadMedida.DOC, "DOC": UnidadMedida.DOC, "SACO": UnidadMedida.BOL, "FARDO": UnidadMedida.PAQ,
+                 "PACA": UnidadMedida.PAQ, "SIXPACK": UnidadMedida.PAQ}
+
+
+def _unidad_compra(presentacion: str | None, factor: float) -> UnidadMedida:
+    if factor == 1:
+        return UnidadMedida.UND
+    for palabra in re.findall(r"[A-Za-zÁÉÍÓÚáéíóú]+", (presentacion or "").upper()):
+        if palabra in _PRESENTACION:
+            return _PRESENTACION[palabra]
+    return UnidadMedida.CJA
+
+
+async def _producto_nuevo(db, usuario, compra, l: LineaCompra, factor: float) -> tuple[Producto, bool]:
+    """Crea el producto de una línea (bloqueado hasta tener precio). Si ya existe uno con
+    el mismo nombre, se usa ese (no se duplican productos). Devuelve (producto, creado)."""
+    nombre = re.sub(r"\s+", " ", (l.nombre_producto or l.descripcion or "").strip())[:200]
+    if not nombre or nombre == "-":
+        raise HTTPException(422, "Escribe el nombre del producto nuevo")
+    existentes = (await db.execute(select(Producto).where(Producto.negocio_id == usuario.negocio_id))).scalars().all()
+    for p in existentes:
+        if _norm(p.nombre) == _norm(nombre):
+            if not p.activo:
+                p.activo = True
+            return await _producto(db, usuario.negocio_id, p.id), False
+    p = Producto(negocio_id=usuario.negocio_id, nombre=nombre, unidad_venta=UnidadMedida.UND,
+                 unidad_compra=_unidad_compra(l.presentacion, factor), factor_conversion=factor,
+                 precio_venta=0, costo_promedio=0, stock_actual=0, stock_minimo=0,
+                 proveedor_id=compra.proveedor_id, precio_pendiente=True,
+                 codigo=None)
+    db.add(p)
+    await db.flush()
+    return p, True
+
+
+async def recalcular_estado_inventario(db, compra: MovimientoProveedor) -> None:
+    destinos = (await db.execute(select(DetalleCompra.destino).where(
+        DetalleCompra.movimiento_id == compra.id))).scalars().all()
+    if not destinos:
+        if compra.inventario_estado != "NO_APLICA":
+            compra.inventario_estado = "PENDIENTE"
+    else:
+        compra.inventario_estado = "PENDIENTE" if any(d in (None, "PENDIENTE") for d in destinos) else "COMPLETO"
 
 
 # ── Registrar compra ─────────────────────────────────────────────────────────
@@ -324,6 +409,8 @@ async def registrar_compra(db: AsyncSession, usuario, data: CompraCreate) -> Mov
 
     for l in data.lineas:
         await _agregar_linea(db, usuario, compra, l, tc)
+    await db.flush()
+    await recalcular_estado_inventario(db, compra)
 
     if data.condicion == "CONTADO":
         await _crear_pago(db, usuario, proveedor, monto, emision, data.medio_pago or "EFECTIVO",
@@ -339,38 +426,113 @@ async def registrar_compra(db: AsyncSession, usuario, data: CompraCreate) -> Mov
 
 
 async def _agregar_linea(db, usuario, compra, l: LineaCompra, tc: Decimal) -> DetalleCompra:
-    p = await _producto(db, usuario.negocio_id, l.producto_id) if l.producto_id else None
-    factor = float(l.factor or (p.factor_conversion if p and p.factor_conversion else 1) or 1)
+    destino = l.destino or ("INVENTARIO" if l.producto_id else "PENDIENTE")
+    if destino in ("INVENTARIO", "YA_INGRESADO") and not l.producto_id:
+        raise HTTPException(422, f"Elige el producto de \"{l.descripcion}\"")
+    p, creado = None, False
+    factor = float(l.factor or 1)
+    if destino == "NUEVO":
+        p, creado = await _producto_nuevo(db, usuario, compra, l, factor)
+        if not creado:
+            destino = "INVENTARIO"
+    elif destino in ("INVENTARIO", "YA_INGRESADO"):
+        p = await _producto(db, usuario.negocio_id, l.producto_id)
+        factor = float(l.factor or p.factor_conversion or 1)
     costo_compra = Decimal(str(l.costo_unitario)) * tc
     sub = d2((d2(l.subtotal) if l.subtotal is not None else Decimal(str(l.cantidad)) * Decimal(str(l.costo_unitario))) * tc)
     det = DetalleCompra(
         movimiento_id=compra.id, negocio_id=usuario.negocio_id, producto_id=(p.id if p else None),
         codigo_proveedor=(l.codigo_proveedor or "").strip() or None, presentacion=l.presentacion,
-        descripcion=l.descripcion.strip()[:300],
+        descripcion=l.descripcion.strip()[:300], destino=destino,
         unidad_compra=(p.unidad_compra.value if p and factor != 1 else (p.unidad_venta.value if p else "UND")),
         cantidad_compra=l.cantidad, factor_conversion=factor, cantidad_stock=l.cantidad * factor,
         costo_unitario_compra=costo_compra.quantize(Decimal("0.0001")),
         costo_unitario_stock=(costo_compra / Decimal(str(factor))).quantize(Decimal("0.0001")), subtotal=sub)
     db.add(det)
-    if p:
-        await _entrar_a_stock(db, usuario, compra, det, p)
+    await _destino_al_inventario(db, usuario, compra, det, p, l.precio_venta)
     return det
 
 
-async def asociar_linea(db, usuario, compra_id: UUID, linea_id: UUID, producto_id: UUID, factor: float | None):
-    """Una línea "por asociar" se vincula a un producto: recién ahí entra al stock."""
+async def _destino_al_inventario(db, usuario, compra, det: DetalleCompra, p: Producto | None, precio) -> None:
+    if p is None:
+        return
+    if det.destino in ("INVENTARIO", "NUEVO"):
+        await _entrar_a_stock(db, usuario, compra, det, p)
+    elif det.destino == "YA_INGRESADO":
+        await _equivalencia(db, usuario, compra, det, p)    # ya estaba en el stock: no se mueve
+    if precio:
+        await aplicar_precio(db, usuario, p, precio, "COMPRA", compra.id)
+
+
+async def resolver_linea(db, usuario, compra_id: UUID, linea_id: UUID, destino: str, producto_id: UUID | None,
+                         factor: float | None, precio: float | None, nombre: str | None) -> None:
+    """Una línea pendiente pasa a su producto, a un producto nuevo, a "ya lo ingresé" o
+    a "no es mercadería". Recién ahí mueve el stock."""
     compra = await obtener_compra(db, usuario.negocio_id, compra_id)
     det = (await db.execute(select(DetalleCompra).where(DetalleCompra.id == linea_id,
                                                         DetalleCompra.movimiento_id == compra.id))).scalar_one_or_none()
     if not det:
         raise HTTPException(404, "Línea no encontrada")
-    if det.producto_id:
-        raise HTTPException(409, "Esta línea ya está asociada a un producto")
-    p = await _producto(db, usuario.negocio_id, producto_id)
+    if det.producto_id or det.destino not in (None, "PENDIENTE"):
+        raise HTTPException(409, "Esta línea ya está resuelta")
+    if destino == "PENDIENTE":
+        raise HTTPException(422, "Elige qué hacer con la línea")
     f = float(factor or det.factor_conversion or 1)
-    det.producto_id, det.factor_conversion, det.cantidad_stock = p.id, f, det.cantidad_compra * f
-    det.costo_unitario_stock = (Decimal(str(det.costo_unitario_compra)) / Decimal(str(f))).quantize(Decimal("0.0001"))
-    await _entrar_a_stock(db, usuario, compra, det, p)
+    p = None
+    if destino == "NUEVO":
+        p, creado = await _producto_nuevo(db, usuario, compra, LineaCompra(
+            descripcion=det.descripcion, nombre_producto=nombre, presentacion=det.presentacion,
+            cantidad=det.cantidad_compra, costo_unitario=float(det.costo_unitario_compra)), f)
+        if not creado:
+            destino = "INVENTARIO"
+    elif destino in ("INVENTARIO", "YA_INGRESADO"):
+        if not producto_id:
+            raise HTTPException(422, "Elige el producto")
+        p = await _producto(db, usuario.negocio_id, producto_id)
+    det.destino = destino
+    if p:
+        det.producto_id, det.factor_conversion, det.cantidad_stock = p.id, f, det.cantidad_compra * f
+        det.costo_unitario_stock = (Decimal(str(det.costo_unitario_compra)) / Decimal(str(f))).quantize(Decimal("0.0001"))
+    await _destino_al_inventario(db, usuario, compra, det, p, precio)
+    await db.flush()
+    await recalcular_estado_inventario(db, compra)
+    await db.commit()
+
+
+async def agregar_lineas(db, usuario, compra_id: UUID, lineas: list[LineaCompra]) -> None:
+    """Completa una compra registrada solo con el monto (o le suma líneas)."""
+    compra = await obtener_compra(db, usuario.negocio_id, compra_id)
+    cfg = paises.config(await pais_negocio(db, usuario.negocio_id))
+    tc = Decimal(str(compra.tipo_cambio)) if compra.tipo_cambio else Decimal("1")
+    total = d2(compra.monto_moneda if compra.monto_moneda is not None else compra.monto)
+    previas = sum((d2(Decimal(str(x))) for x in (await db.execute(select(DetalleCompra.subtotal).where(
+        DetalleCompra.movimiento_id == compra.id))).scalars().all()), Decimal(0)) / tc
+    nuevas = sum((d2(l.subtotal) if l.subtotal is not None else d2(Decimal(str(l.cantidad)) * Decimal(str(l.costo_unitario))))
+                 for l in lineas)
+    suma = d2(previas + nuevas)
+    if not (_cerca(total, suma) or _cerca(total, d2(suma * Decimal(str(1 + cfg.tasa))))):
+        raise HTTPException(422, f"Los productos suman {suma} y el comprobante es de {total}. "
+                                 "Agrega lo que falta (flete, bolsas… como \"No es mercadería\") o corrige las cantidades.")
+    for l in lineas:
+        await _agregar_linea(db, usuario, compra, l, tc)
+    if compra.inventario_estado == "NO_APLICA":
+        compra.inventario_estado = None
+    await db.flush()
+    await recalcular_estado_inventario(db, compra)
+    await db.commit()
+
+
+async def marcar_estado_inventario(db, usuario, compra_id: UUID, estado: str) -> None:
+    compra = await obtener_compra(db, usuario.negocio_id, compra_id)
+    if estado == "NO_APLICA":
+        pendientes = (await db.execute(select(func.count()).select_from(DetalleCompra).where(
+            DetalleCompra.movimiento_id == compra.id, DetalleCompra.destino == "PENDIENTE"))).scalar_one()
+        if pendientes:
+            raise HTTPException(409, "Esta compra tiene productos por resolver: elige qué hacer con cada uno")
+        compra.inventario_estado = "NO_APLICA"
+    else:
+        compra.inventario_estado = None
+        await recalcular_estado_inventario(db, compra)
     await db.commit()
 
 
@@ -478,18 +640,19 @@ async def eliminar_movimiento(db: AsyncSession, usuario, mov: MovimientoProveedo
         pagos_propios.append(p)
 
     detalles = (await db.execute(select(DetalleCompra).where(DetalleCompra.movimiento_id == mov.id))).scalars().all()
+    detalles = [d for d in detalles if d.producto_id and d.destino in (None, "INVENTARIO", "NUEVO")]
     for det in detalles:
-        if not det.producto_id:
-            continue
         p = await _producto(db, usuario.negocio_id, det.producto_id)
+        if p.unidad_venta == UnidadMedida.SRV:
+            continue
         if float(p.stock_actual or 0) + 1e-9 < det.cantidad_stock:
             raise HTTPException(409, f"No se puede anular: ya vendiste parte de \"{p.nombre}\" de esta compra "
                                      f"(quedan {p.stock_actual:g} y la compra trajo {det.cantidad_stock:g}). "
                                      "Corrige con un ajuste de inventario.")
     for det in detalles:
-        if not det.producto_id:
-            continue
         p = await _producto(db, usuario.negocio_id, det.producto_id)
+        if p.unidad_venta == UnidadMedida.SRV:
+            continue
         stock, costo = float(p.stock_actual), float(p.costo_promedio or 0)
         nuevo = stock - det.cantidad_stock
         if nuevo > 0:
@@ -500,6 +663,8 @@ async def eliminar_movimiento(db: AsyncSession, usuario, mov: MovimientoProveedo
             cantidad=det.cantidad_stock, costo_unitario=float(det.costo_unitario_stock), saldo_resultante=nuevo,
             referencia_tipo="COMPRA", referencia_id=mov.id, proveedor_id=mov.proveedor_id, compra_id=mov.id,
             descripcion=f"Anulación compra {texto_comprobante(mov)}"[:500]))
+        if det.destino == "NUEVO" and nuevo <= 0 and p.precio_pendiente:
+            p.activo = False        # producto creado por esta compra que queda vacío y sin precio
     for p in pagos_propios:
         for a in (await db.execute(select(AplicacionPago).where(AplicacionPago.pago_id == p.id))).scalars().all():
             await db.delete(a)
@@ -538,15 +703,21 @@ async def compra_response(db, c: MovimientoProveedor, proveedor: Proveedor | Non
     est, dias = estado(c)
     lineas, pagos, por_asociar = [], [], 0
     if detalle:
-        filas = (await db.execute(select(DetalleCompra, Producto.nombre).outerjoin(
+        filas = (await db.execute(select(DetalleCompra, Producto).outerjoin(
             Producto, Producto.id == DetalleCompra.producto_id).where(DetalleCompra.movimiento_id == c.id))).all()
-        for d, nombre in filas:
+        for d, prod in filas:
+            costo_u = float(d.costo_unitario_stock)
+            precio = float(prod.precio_venta) if prod else None
             lineas.append(LineaResponse(
-                id=d.id, producto_id=d.producto_id, producto_nombre=nombre, codigo_proveedor=d.codigo_proveedor,
-                descripcion=d.descripcion, presentacion=d.presentacion, cantidad=d.cantidad_compra,
-                factor=d.factor_conversion, cantidad_stock=d.cantidad_stock,
+                id=d.id, producto_id=d.producto_id, producto_nombre=prod.nombre if prod else None,
+                codigo_proveedor=d.codigo_proveedor, descripcion=d.descripcion, presentacion=d.presentacion,
+                cantidad=d.cantidad_compra, factor=d.factor_conversion, cantidad_stock=d.cantidad_stock,
                 costo_unitario=float(d.costo_unitario_compra), subtotal=float(d.subtotal),
-                por_asociar=d.producto_id is None))
+                por_asociar=(d.destino or ("PENDIENTE" if d.producto_id is None else "INVENTARIO")) == "PENDIENTE",
+                destino=d.destino or ("PENDIENTE" if d.producto_id is None else "INVENTARIO"),
+                costo_por_unidad=costo_u, precio_venta=precio,
+                producto_bloqueado=bool(prod and prod.precio_pendiente),
+                a_perdida=bool(prod and precio and not prod.precio_pendiente and costo_u >= precio)))
         por_asociar = sum(1 for l in lineas if l.por_asociar)
         for a, p in (await db.execute(select(AplicacionPago, MovimientoProveedor).join(
                 MovimientoProveedor, MovimientoProveedor.id == AplicacionPago.pago_id)
@@ -555,7 +726,7 @@ async def compra_response(db, c: MovimientoProveedor, proveedor: Proveedor | Non
                                             medio_pago=p.medio_pago, comprobante=texto_comprobante(c)))
     else:
         por_asociar = (await db.execute(select(func.count()).select_from(DetalleCompra).where(
-            DetalleCompra.movimiento_id == c.id, DetalleCompra.producto_id.is_(None)))).scalar_one()
+            DetalleCompra.movimiento_id == c.id, DetalleCompra.destino == "PENDIENTE"))).scalar_one()
     return CompraResponse(
         id=c.id, proveedor_id=proveedor.id, proveedor_nombre=proveedor.nombre, proveedor_ruc=proveedor.ruc,
         tipo_comprobante=c.tipo_comprobante, comprobante=texto_comprobante(c), serie=c.serie, numero=c.numero,
@@ -565,7 +736,9 @@ async def compra_response(db, c: MovimientoProveedor, proveedor: Proveedor | Non
         total=float(c.monto), subtotal=float(c.subtotal_sin_igv) if c.subtotal_sin_igv is not None else None,
         impuesto=float(c.monto_igv) if c.monto_igv is not None else None, pagado=float(c.monto_pagado or 0),
         saldo=float(d2(c.monto) - d2(c.monto_pagado)), estado=est, dias_para_vencer=dias, descripcion=c.descripcion,
-        origen=c.origen, lineas_por_asociar=por_asociar, lineas=lineas, pagos=pagos, created_at=c.created_at)
+        origen=c.origen, lineas_por_asociar=por_asociar, inventario_estado=c.inventario_estado,
+        productos_sin_precio=len({l.producto_id for l in lineas if l.producto_bloqueado}),
+        lineas=lineas, pagos=pagos, created_at=c.created_at)
 
 
 async def pago_response(db, pago: MovimientoProveedor) -> PagoResponse:
@@ -584,12 +757,14 @@ async def pago_response(db, pago: MovimientoProveedor) -> PagoResponse:
 
 
 async def listar_compras(db, negocio_id, proveedor_id=None, estado_f=None, desde=None, hasta=None,
-                         limite=100) -> list[CompraResponse]:
+                         limite=100, inventario: str | None = None) -> list[CompraResponse]:
     q = select(MovimientoProveedor, Proveedor).join(Proveedor, Proveedor.id == MovimientoProveedor.proveedor_id).where(
         MovimientoProveedor.negocio_id == negocio_id, MovimientoProveedor.tipo == COMPRA,
         MovimientoProveedor.eliminado == False)  # noqa: E712
     if proveedor_id:
         q = q.where(MovimientoProveedor.proveedor_id == proveedor_id)
+    if inventario:
+        q = q.where(MovimientoProveedor.inventario_estado == inventario)
     if desde:
         q = q.where(MovimientoProveedor.fecha_emision >= desde)
     if hasta:
@@ -724,15 +899,101 @@ async def completar_borrador(db, usuario, b: BorradorCompra) -> BorradorCompra:
             b.avisos.append(f"El comprobante {b.serie}-{b.numero} ya está registrado")
     productos = (await db.execute(select(Producto).where(Producto.negocio_id == usuario.negocio_id,
                                                          Producto.activo == True))).scalars().all()  # noqa: E712
-    validos = {p.id for p in productos}
-    sin = 0
+    por_id = {p.id: p for p in productos}
+    cfg = await config_compras(db, usuario.negocio_id)
+    nuevos = pendientes = perdida = 0
     for l in b.lineas:
-        if l.producto_id and l.producto_id not in validos:
+        if l.producto_id and l.producto_id not in por_id:
             l.producto_id = None
-        if not l.producto_id:
+        if not l.producto_id and l.destino not in ("NO_INVENTARIO", "NUEVO"):
             l.producto_id = await sugerir_producto(db, usuario.negocio_id, b.proveedor_id, l.codigo_proveedor,
                                                    l.descripcion, productos)
-        sin += l.producto_id is None
-    if sin:
-        b.avisos.append(f"{sin} producto(s) por asociar: elígelos o se guardarán sin mover el stock")
+        p = por_id.get(l.producto_id) if l.producto_id else None
+        if p:
+            l.destino = l.destino if l.destino in ("INVENTARIO", "YA_INGRESADO") else "INVENTARIO"
+            l.producto_nombre, l.unidad_venta = p.nombre, p.unidad_venta.value
+            l.precio_venta_actual, l.costo_actual = float(p.precio_venta), float(p.costo_promedio or 0)
+            factor = float(l.factor or p.factor_conversion or 1)
+            if cfg.alerta_perdida and not p.precio_pendiente and float(p.precio_venta) > 0 \
+                    and (l.costo_unitario * float(b.tipo_cambio or 1)) / factor >= float(p.precio_venta):
+                perdida += 1
+        elif l.destino not in ("NO_INVENTARIO", "NUEVO"):
+            # sin nombre legible ("-") no se puede crear: queda para decidir
+            l.destino = "NUEVO" if cfg.productos_nuevos == "BLOQUEADOS" and len(_norm(l.descripcion)) > 2 else "PENDIENTE"
+        nuevos += l.destino == "NUEVO"
+        pendientes += l.destino == "PENDIENTE"
+    if nuevos:
+        b.avisos.append(f"{nuevos} producto(s) nuevo(s): se crearán en tu inventario bloqueados para la venta "
+                        "hasta que les pongas precio")
+    if pendientes:
+        b.avisos.append(f"{pendientes} producto(s) sin decidir: elige qué hacer con cada uno o se guardarán sin mover el stock")
+    if perdida:
+        b.avisos.append(f"{perdida} producto(s) ahora cuestan igual o más que tu precio de venta: revisa el precio")
     return b
+
+
+# ── [v2.2] Pendientes y precios ──────────────────────────────────────────────
+
+async def pendientes(db, negocio_id) -> Pendientes:
+    sin_prod = (await db.execute(select(func.count()).select_from(MovimientoProveedor).where(
+        MovimientoProveedor.negocio_id == negocio_id, MovimientoProveedor.tipo == COMPRA,
+        MovimientoProveedor.eliminado == False,  # noqa: E712
+        MovimientoProveedor.inventario_estado == "PENDIENTE"))).scalar_one()
+    precios = await productos_por_precio(db, negocio_id)
+    cxp = await cuentas_por_pagar(db, negocio_id)
+    return Pendientes(compras_sin_productos=sin_prod,
+                      productos_sin_precio=sum(1 for p in precios if p.motivo == "BLOQUEADO"),
+                      productos_por_revisar=sum(1 for p in precios if p.motivo != "BLOQUEADO"),
+                      pagos_vencidos=sum(1 for a in cxp.alertas if a.tipo == "VENCIDA"),
+                      pagos_por_vencer=sum(1 for a in cxp.alertas if a.tipo == "POR_VENCER"))
+
+
+async def productos_por_precio(db, negocio_id):
+    """BLOQUEADO: creado desde una compra sin precio (no se vende). SIN_PRECIO: producto
+    antiguo con precio 0 (se vende, solo se marca). PERDIDA: el costo ya alcanzó al precio."""
+    from app.schemas.inventario import ProductoPrecio
+    cfg = await config_compras(db, negocio_id)
+    filtro = [Producto.precio_pendiente == True, Producto.precio_venta <= 0]  # noqa: E712
+    if cfg.alerta_perdida:
+        filtro.append(Producto.costo_promedio >= Producto.precio_venta)
+    filas = (await db.execute(select(Producto, Proveedor.nombre).outerjoin(
+        Proveedor, Proveedor.id == Producto.proveedor_id).where(
+        Producto.negocio_id == negocio_id, Producto.activo == True,  # noqa: E712
+        Producto.unidad_venta != UnidadMedida.SRV, func.coalesce(Producto.costo_promedio, 0) >= 0,
+        or_(*filtro)).order_by(Producto.precio_pendiente.desc(), Producto.nombre))).all()
+    out = []
+    for p, prov in filas:
+        precio, costo = float(p.precio_venta or 0), float(p.costo_promedio or 0)
+        if p.precio_pendiente:
+            motivo = "BLOQUEADO"
+        elif precio <= 0:
+            motivo = "SIN_PRECIO"
+        elif costo > 0 and costo >= precio:
+            motivo = "PERDIDA"
+        else:
+            continue
+        out.append(ProductoPrecio(producto_id=p.id, nombre=p.nombre, unidad_venta=p.unidad_venta.value,
+                                  stock_actual=float(p.stock_actual or 0), costo_por_unidad=round(costo, 4),
+                                  precio_venta=precio, ultimo_proveedor=prov, motivo=motivo))
+    return out
+
+
+async def guardar_precios(db, usuario, items, origen: str):
+    from app.schemas.inventario import ResultadoPrecios
+    ids = [i.producto_id for i in items]
+    prods = {p.id: p for p in (await db.execute(select(Producto).where(
+        Producto.negocio_id == usuario.negocio_id, Producto.id.in_(ids)).with_for_update())).scalars().all()}
+    res = ResultadoPrecios(actualizados=0, desbloqueados=0)
+    for i in items:
+        p = prods.get(i.producto_id)
+        if not p:
+            res.errores.append(f"Producto {i.producto_id} no encontrado")
+            continue
+        estaba = p.precio_pendiente
+        if await aplicar_precio(db, usuario, p, i.precio_venta, origen):
+            res.actualizados += 1
+            res.desbloqueados += bool(estaba)
+        if p.costo_promedio and float(p.costo_promedio) >= float(p.precio_venta):
+            res.a_perdida.append(p.nombre)
+    await db.commit()
+    return res

@@ -37,7 +37,7 @@ class ProveedorResponse(BaseModel):
     celular: Optional[str]
     ruc: Optional[str]
     activo: bool
-    saldo: float
+    saldo: Optional[float] = None     # [v2.2] None para empleados (no ven montos)
     created_at: datetime
     nombre_comercial: Optional[str] = None
     direccion: Optional[str] = None

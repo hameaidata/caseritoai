@@ -41,6 +41,7 @@ delete from reporte_financiero_mensual where negocio_id in (select id from _purg
 delete from detalles_venta             where negocio_id in (select id from _purgar);
 delete from ventas                     where negocio_id in (select id from _purgar);
 delete from movimientos_clientes       where negocio_id in (select id from _purgar);
+delete from historial_precios          where negocio_id in (select id from _purgar);
 delete from aplicaciones_pago          where negocio_id in (select id from _purgar);
 delete from productos_proveedor        where negocio_id in (select id from _purgar);
 delete from kardex                     where negocio_id in (select id from _purgar);

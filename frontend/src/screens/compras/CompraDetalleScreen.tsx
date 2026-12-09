@@ -13,7 +13,8 @@ import { SelectorProducto, ProductoElegido } from '../../components/compras/Sele
 import { Colors, Typography, Spacing, Radius, moderateScale, Shadow } from '../../theme';
 import { mensajeErrorApi } from '../../utils/mensajeErrorApi';
 import { ESTADO_COMPRA, aNumero, dinero, isoAFecha, nombreMedio, textoVencimiento } from '../../utils/compras';
-import type { Compra, LineaResponse } from '../../types/compras';
+import { DESTINOS } from '../../types/compras';
+import type { Compra, Destino, LineaResponse } from '../../types/compras';
 
 export default function CompraDetalleScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -27,6 +28,10 @@ export default function CompraDetalleScreen() {
   const [producto, setProducto] = useState<ProductoElegido | null>(null);
   const [factor, setFactor] = useState('1');
   const [elegir, setElegir] = useState(false);
+  const [destino, setDestino] = useState<Destino>('INVENTARIO');
+  const [nuevo, setNuevo] = useState<LineaResponse | null>(null);   // modal "producto nuevo"
+  const [nombreNuevo, setNombreNuevo] = useState('');
+  const [precioNuevo, setPrecioNuevo] = useState('');
 
   const cargar = async () => {
     try { setC((await comprasApi.obtener(id)).data); setError(null); }
@@ -42,14 +47,40 @@ export default function CompraDetalleScreen() {
     } },
   ]);
 
+  const resolver = async (l: LineaResponse, data: any, mensaje: string) => {
+    try {
+      const r = await comprasApi.asociarLinea(id, l.id, data);
+      setC(r.data); setLinea(null); setProducto(null); setNuevo(null);
+      Toast.show({ type: 'success', text1: mensaje });
+    } catch (e: any) { Alert.alert('No se pudo guardar', mensajeErrorApi(e, 'Intenta de nuevo')); }
+  };
+
   const asociar = async () => {
     if (!linea || !producto) return;
-    try {
-      const r = await comprasApi.asociarLinea(id, linea.id, { producto_id: producto.id, factor: aNumero(factor) || 1 });
-      setC(r.data); setLinea(null); setProducto(null);
-      Toast.show({ type: 'success', text1: 'Producto asociado', text2: 'El stock y el kárdex ya se actualizaron' });
-    } catch (e: any) { Alert.alert('No se pudo asociar', mensajeErrorApi(e, 'Intenta de nuevo')); }
+    await resolver(linea, { destino, producto_id: producto.id, factor: aNumero(factor) || 1 },
+      destino === 'YA_INGRESADO' ? 'Vinculado sin mover el stock' : 'Producto asociado: stock y kárdex actualizados');
   };
+
+  // [v2.2] Qué hacer con una línea pendiente
+  const elegirDestino = (l: LineaResponse) => Alert.alert(l.descripcion, '¿Qué es este producto?', [
+    ...DESTINOS.map((d) => ({
+      text: d.texto,
+      onPress: () => {
+        if (d.valor === 'NO_INVENTARIO') return resolver(l, { destino: 'NO_INVENTARIO' }, 'Marcado como no mercadería');
+        if (d.valor === 'NUEVO') { setNuevo(l); setNombreNuevo(l.descripcion); setPrecioNuevo(''); return; }
+        setDestino(d.valor); setLinea(l); setFactor(String(l.factor || 1)); setProducto(null); setElegir(true);
+      },
+    })),
+    { text: 'Cancelar', style: 'cancel' as const },
+  ]);
+
+  const noLlevaProductos = () => Alert.alert('Sin productos', 'Esta compra no lleva mercadería (flete, servicio…). Sale de "Compras sin productos".', [
+    { text: 'Cancelar', style: 'cancel' },
+    { text: 'Confirmar', onPress: async () => {
+      try { setC((await comprasApi.marcarInventario(id, 'NO_APLICA')).data); }
+      catch (e: any) { Alert.alert('No se pudo guardar', mensajeErrorApi(e, 'Intenta de nuevo')); }
+    } },
+  ]);
 
   if (!c) return (
     <SafeAreaView style={styles.safe}>
@@ -85,6 +116,29 @@ export default function CompraDetalleScreen() {
           {c.descripcion ? <Text style={styles.nota}>{c.descripcion}</Text> : null}
         </View>
 
+        {/* [v2.2] Sincronización con el inventario */}
+        {c.inventario_estado === 'PENDIENTE' && c.lineas.length === 0 && (
+          <View style={styles.pendiente}>
+            <Text style={styles.lineaNombre}>Esta compra aún no está en tu inventario</Text>
+            <Text style={styles.ayuda}>Agrega lo que llegó para que suba el stock y el kárdex, o indica que no lleva mercadería.</Text>
+            <View style={{ flexDirection: 'row', gap: Spacing.sm, marginTop: Spacing.sm }}>
+              <TouchableOpacity style={[styles.boton, { flex: 1, marginTop: 0 }]} onPress={() => router.push({ pathname: '/compras/nueva',
+                params: { compraId: c.id, comprobante: c.comprobante, totalCompra: String(c.monto_moneda ?? c.total), moneda: c.moneda || '' } })}>
+                <Text style={styles.botonTexto}>Agregar productos</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={[styles.boton, { flex: 1, marginTop: 0, backgroundColor: Colors.gray400 }]} onPress={noLlevaProductos}>
+                <Text style={styles.botonTexto}>No lleva productos</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        )}
+        {c.productos_sin_precio > 0 && (
+          <TouchableOpacity style={[styles.pendiente, { borderLeftColor: Colors.warning }]} onPress={() => router.push('/precios-pendientes')}>
+            <Text style={styles.lineaNombre}>🔒 {c.productos_sin_precio} producto(s) bloqueado(s) para la venta</Text>
+            <Text style={styles.link}>Ponerles precio de venta</Text>
+          </TouchableOpacity>
+        )}
+
         {c.saldo > 0 && (
           <TouchableOpacity style={styles.boton} onPress={() => router.push({ pathname: '/compras/pago', params: { proveedorId: c.proveedor_id, proveedorNombre: c.proveedor_nombre, compraId: c.id } })}>
             <Ionicons name="cash-outline" size={18} color={Colors.white} />
@@ -93,17 +147,25 @@ export default function CompraDetalleScreen() {
         )}
 
         <Text style={styles.seccion}>Productos ({c.lineas.length})</Text>
-        {c.lineas_por_asociar > 0 && <Text style={styles.alerta}>{c.lineas_por_asociar} producto(s) por asociar: no subieron el stock. Tócalos para elegir el producto.</Text>}
+        {c.lineas_por_asociar > 0 && <Text style={styles.alerta}>{c.lineas_por_asociar} producto(s) sin decidir: no subieron el stock. Tócalos para elegir qué hacer.</Text>}
         {c.lineas.length === 0 && <Text style={styles.ayuda}>Esta compra se registró sin detalle de productos.</Text>}
         {c.lineas.map((l) => (
-          <TouchableOpacity key={l.id} disabled={!l.por_asociar} style={[styles.linea, l.por_asociar && { borderColor: Colors.warning }]}
-            onPress={() => { setLinea(l); setFactor(String(l.factor || 1)); setProducto(null); setElegir(true); }}>
-            <Text style={styles.lineaNombre}>{l.producto_nombre || l.descripcion}</Text>
+          <TouchableOpacity key={l.id} disabled={!l.por_asociar && !l.producto_bloqueado}
+            style={[styles.linea, l.por_asociar && { borderColor: Colors.warning }, l.a_perdida && { borderColor: Colors.danger }]}
+            onPress={() => (l.por_asociar ? elegirDestino(l) : router.push('/precios-pendientes'))}>
+            <Text style={styles.lineaNombre}>{l.producto_bloqueado ? '🔒 ' : ''}{l.producto_nombre || l.descripcion}</Text>
             {l.producto_nombre && l.descripcion !== l.producto_nombre && <Text style={styles.ayuda}>{l.descripcion}</Text>}
             <Text style={styles.ayuda}>
               {l.codigo_proveedor ? `Cód. ${l.codigo_proveedor} · ` : ''}{l.cantidad} {l.presentacion || ''} × {dinero(l.costo_unitario, cat)}
-              {l.por_asociar ? ' · por asociar' : ` · +${l.cantidad_stock} unid.`}
+              {' · '}{l.por_asociar ? 'sin decidir (tocar)' : l.destino === 'NO_INVENTARIO' ? 'no es mercadería'
+                : l.destino === 'YA_INGRESADO' ? 'ya estaba en el stock' : `+${l.cantidad_stock} unid.${l.destino === 'NUEVO' ? ' (producto nuevo)' : ''}`}
             </Text>
+            {l.costo_por_unidad !== null && l.destino !== 'NO_INVENTARIO' && !l.por_asociar && (
+              <Text style={[styles.ayuda, l.a_perdida && { color: Colors.danger, fontWeight: '700' }]}>
+                Costo por unidad {dinero(l.costo_por_unidad, cat)} · {l.producto_bloqueado ? 'sin precio de venta' : `precio ${dinero(l.precio_venta, cat)}`}
+                {l.a_perdida ? ' · ⚠ a pérdida' : ''}
+              </Text>
+            )}
             <Text style={styles.lineaTotal}>{dinero(l.subtotal, cat)}</Text>
           </TouchableOpacity>
         ))}
@@ -123,14 +185,37 @@ export default function CompraDetalleScreen() {
       <Modal visible={!!producto && !!linea} transparent animationType="fade" onRequestClose={() => setProducto(null)}>
         <View style={styles.fondo}>
           <View style={styles.dialogo}>
-            <Text style={styles.seccion}>Asociar a {producto?.nombre}</Text>
+            <Text style={styles.seccion}>{destino === 'YA_INGRESADO' ? 'Ya ingresado como' : 'Asociar a'} {producto?.nombre}</Text>
             <Text style={styles.ayuda}>"{linea?.descripcion}" · {linea?.cantidad} {linea?.presentacion || ''}</Text>
             <Text style={styles.label}>¿Cuántas unidades de venta trae cada una?</Text>
             <TextInput style={styles.input} value={factor} onChangeText={setFactor} keyboardType="decimal-pad" />
-            <Text style={styles.ayuda}>Entrarán {((linea?.cantidad || 0) * (aNumero(factor) || 1)).toLocaleString('es-PE')} unidades al stock.</Text>
+            <Text style={styles.ayuda}>{destino === 'YA_INGRESADO' ? 'No se mueve el stock: solo se guarda el costo y el proveedor.'
+              : `Entrarán ${((linea?.cantidad || 0) * (aNumero(factor) || 1)).toLocaleString('es-PE')} unidades al stock.`}</Text>
             <View style={{ flexDirection: 'row', gap: Spacing.sm, marginTop: Spacing.md }}>
               <TouchableOpacity style={[styles.boton, { flex: 1, backgroundColor: Colors.gray400 }]} onPress={() => setProducto(null)}><Text style={styles.botonTexto}>Cancelar</Text></TouchableOpacity>
               <TouchableOpacity style={[styles.boton, { flex: 1 }]} onPress={asociar}><Text style={styles.botonTexto}>Asociar</Text></TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+      <Modal visible={!!nuevo} transparent animationType="fade" onRequestClose={() => setNuevo(null)}>
+        <View style={styles.fondo}>
+          <View style={styles.dialogo}>
+            <Text style={styles.seccion}>Producto nuevo</Text>
+            <Text style={styles.label}>Nombre</Text>
+            <TextInput style={styles.input} value={nombreNuevo} onChangeText={setNombreNuevo} />
+            <Text style={styles.label}>Unidades por presentación</Text>
+            <TextInput style={styles.input} value={factor} onChangeText={setFactor} keyboardType="decimal-pad" />
+            <Text style={styles.label}>Precio de venta por unidad (opcional)</Text>
+            <TextInput style={styles.input} value={precioNuevo} onChangeText={setPrecioNuevo} keyboardType="decimal-pad" placeholder="Vacío = bloqueado hasta ponerlo" placeholderTextColor={Colors.gray400} />
+            {nuevo && <Text style={styles.ayuda}>Costo por unidad: {dinero(nuevo.costo_unitario / (aNumero(factor) || 1), cat)}</Text>}
+            <View style={{ flexDirection: 'row', gap: Spacing.sm, marginTop: Spacing.md }}>
+              <TouchableOpacity style={[styles.boton, { flex: 1, backgroundColor: Colors.gray400 }]} onPress={() => setNuevo(null)}><Text style={styles.botonTexto}>Cancelar</Text></TouchableOpacity>
+              <TouchableOpacity style={[styles.boton, { flex: 1 }]} onPress={() => nuevo && resolver(nuevo, {
+                destino: 'NUEVO', nombre_producto: nombreNuevo.trim(), factor: aNumero(factor) || 1,
+                precio_venta: aNumero(precioNuevo) || undefined }, 'Producto creado en tu inventario')}>
+                <Text style={styles.botonTexto}>Crear</Text>
+              </TouchableOpacity>
             </View>
           </View>
         </View>
@@ -164,6 +249,8 @@ const styles = StyleSheet.create({
   seccion: { fontSize: Typography.base, fontWeight: '700', color: Colors.textPrimary, marginTop: Spacing.lg, marginBottom: Spacing.sm },
   ayuda: { fontSize: Typography.sm, color: Colors.textSecondary },
   alerta: { fontSize: Typography.sm, color: Colors.warning, marginBottom: Spacing.sm },
+  pendiente: { backgroundColor: Colors.white, borderRadius: Radius.md, padding: Spacing.md, marginTop: Spacing.md, borderLeftWidth: 3, borderLeftColor: Colors.primary },
+  link: { color: Colors.primary, fontWeight: '700', fontSize: Typography.sm, marginTop: 4 },
   error: { color: Colors.danger, margin: Spacing.lg, textAlign: 'center' },
   linea: { backgroundColor: Colors.white, borderRadius: Radius.md, padding: Spacing.sm, marginBottom: Spacing.xs, borderWidth: 1, borderColor: Colors.gray100 },
   lineaNombre: { fontSize: Typography.base, fontWeight: '600', color: Colors.textPrimary },

@@ -123,6 +123,9 @@ async def crear_venta(
             p = result.scalar_one_or_none()
             if not p:
                 raise HTTPException(404, f"Producto {det.producto_id} no encontrado")
+            if p.precio_pendiente:  # [v2.2] creado desde una compra y aún sin precio de venta
+                raise HTTPException(409, f"\"{p.nombre}\" todavía no tiene precio de venta. "
+                                         "Pídele al administrador que lo ponga en Inventario → Productos sin precio.")
             productos_map[det.producto_id] = p
 
     # Calcular totales

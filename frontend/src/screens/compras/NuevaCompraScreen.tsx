@@ -28,10 +28,16 @@ import { SelectorProveedor, ProveedorElegido } from '../../components/compras/Se
 import { Colors, Typography, Spacing, Radius, moderateScale, Shadow } from '../../theme';
 import { mensajeErrorApi } from '../../utils/mensajeErrorApi';
 import { MIME_XLSX, aNumero, compartirArchivo, dinero, fechaAISO, hoyISO, isoAFecha, nombreMedio, sumarDias } from '../../utils/compras';
-import type { BorradorCompra, Origen } from '../../types/compras';
+import { DESTINOS } from '../../types/compras';
+import type { BorradorCompra, ConfigCompras, Destino, Origen } from '../../types/compras';
 
 interface LineaForm {
   key: string;
+  destino: Destino;
+  precio: string;                 // precio de venta por unidad (lo pone el administrador)
+  precio_actual: number | null;
+  costo_actual: number | null;
+  nombre_producto: string;        // para "Producto nuevo"
   producto_id: string | null;
   producto_nombre: string | null;
   codigo_proveedor: string;
@@ -42,8 +48,9 @@ interface LineaForm {
   costo: string;
 }
 
-const nuevaLinea = (): LineaForm => ({
-  key: Math.random().toString(36).slice(2), producto_id: null, producto_nombre: null, codigo_proveedor: '',
+const nuevaLinea = (destino: Destino = 'NUEVO'): LineaForm => ({
+  key: Math.random().toString(36).slice(2), destino, precio: '', precio_actual: null, costo_actual: null,
+  nombre_producto: '', producto_id: null, producto_nombre: null, codigo_proveedor: '',
   descripcion: '', presentacion: '', cantidad: '1', factor: '1', costo: '',
 });
 
@@ -51,11 +58,17 @@ const txt = (n: number | null | undefined) => (n === null || n === undefined ? '
 
 export default function NuevaCompraScreen() {
   const router = useRouter();
-  const params = useLocalSearchParams<{ proveedorId?: string; proveedorNombre?: string; diasCredito?: string; borrador?: string }>();
+  const params = useLocalSearchParams<{ proveedorId?: string; proveedorNombre?: string; diasCredito?: string; borrador?: string;
+    compraId?: string; comprobante?: string; totalCompra?: string; moneda?: string }>();
+  // [v2.2] Modo "agregar productos" a una compra registrada solo con el monto
+  const agregarA = params.compraId || null;
   const { usuario } = useAuthStore();
   const esAdmin = usuario?.es_admin ?? false;
   const cat = useCatalogos(usuario?.negocio_id);
   const tomarBorrador = useCompraBorrador((s) => s.tomar);
+  const [cfg, setCfg] = useState<ConfigCompras>({ alerta_perdida: true, productos_nuevos: 'BLOQUEADOS', pedir_precio: true });
+  useEffect(() => { comprasApi.configuracion().then((r) => setCfg(r.data)).catch(() => {}); }, []);
+  const destinoNuevo: Destino = cfg.productos_nuevos === 'PREGUNTAR' ? 'PENDIENTE' : 'NUEVO';
 
   const [proveedor, setProveedor] = useState<ProveedorElegido | null>(
     params.proveedorId ? { id: params.proveedorId, nombre: params.proveedorNombre || 'Proveedor', dias_credito: Number(params.diasCredito || 0) } : null);
@@ -108,7 +121,10 @@ export default function NuevaCompraScreen() {
     setAvisos(b.avisos || []);
     setYaRegistrada(b.ya_registrada_id || null);
     setLineas((b.lineas || []).map((l) => ({
-      ...nuevaLinea(), producto_id: l.producto_id || null, producto_nombre: l.producto_id ? '(reconocido)' : null,
+      ...nuevaLinea(), destino: (l.destino || (l.producto_id ? 'INVENTARIO' : 'PENDIENTE')) as Destino,
+      producto_id: l.producto_id || null, producto_nombre: l.producto_nombre || (l.producto_id ? '(reconocido)' : null),
+      precio_actual: l.precio_venta_actual ?? null, costo_actual: l.costo_actual ?? null, precio: txt(l.precio_venta),
+      nombre_producto: l.nombre_producto || '',
       codigo_proveedor: l.codigo_proveedor || '', descripcion: l.descripcion, presentacion: l.presentacion || '',
       cantidad: txt(l.cantidad), factor: txt(l.factor ?? 1), costo: txt(l.costo_unitario),
     })));
@@ -133,7 +149,9 @@ export default function NuevaCompraScreen() {
   const totalNum = aNumero(total) ?? (lineas.length ? Math.round(sumaLineas * 100) / 100 : null);
   const tipoInfo = cat?.comprobantes.find((c) => c.codigo === tipo);
   const impuestoCalc = tipoInfo?.credito_fiscal && totalNum ? (impuesto ?? totalNum - totalNum / (1 + (cat?.tasa_impuesto || 0))) : null;
-  const porAsociar = lineas.filter((l) => !l.producto_id).length;
+  const porAsociar = lineas.filter((l) => l.destino === 'PENDIENTE').length;
+  const tcNum = extranjera ? (aNumero(tc) || 0) : 1;
+  const costoUnidad = (l: LineaForm) => ((aNumero(l.costo) || 0) * tcNum) / (aNumero(l.factor) || 1);
 
   const cambiarLinea = (key: string, cambios: Partial<LineaForm>) =>
     setLineas((ls) => ls.map((l) => (l.key === key ? { ...l, ...cambios } : l)));
@@ -230,13 +248,21 @@ export default function NuevaCompraScreen() {
 
   // ── Guardar ────────────────────────────────────────────────────────────
   const guardar = async () => {
+    for (const l of lineas) {
+      if ((l.destino === 'INVENTARIO' || l.destino === 'YA_INGRESADO') && !l.producto_id)
+        return Alert.alert('Productos', `Elige a qué producto de tu inventario corresponde "${l.descripcion || 'la línea'}".`);
+      if (l.destino === 'NUEVO' && !(l.nombre_producto || l.descripcion).trim())
+        return Alert.alert('Productos', 'Escribe el nombre del producto nuevo.');
+      if (l.precio.trim() && !(aNumero(l.precio)! > 0)) return Alert.alert('Precio de venta', `Revisa el precio de "${l.descripcion}".`);
+    }
+    if (agregarA) return enviarLineas();
     if (!proveedor) return Alert.alert('Falta el proveedor', 'Elige o escribe el proveedor de esta compra.');
     const fEmision = fechaAISO(emision);
     if (!fEmision) return Alert.alert('Fecha de emisión', 'Escríbela como día/mes/año, por ejemplo 29/11/2026.');
     const fVence = condicion === 'CREDITO' && vence.trim() ? fechaAISO(vence) : null;
     if (condicion === 'CREDITO' && vence.trim() && !fVence) return Alert.alert('Fecha de vencimiento', 'Escríbela como día/mes/año.');
     for (const l of lineas) {
-      if (!l.descripcion.trim() && !l.producto_id) return Alert.alert('Productos', 'Cada producto necesita una descripción.');
+      if (!l.descripcion.trim() && !l.producto_id && !l.nombre_producto.trim()) return Alert.alert('Productos', 'Cada producto necesita una descripción.');
       if (!(aNumero(l.cantidad)! > 0)) return Alert.alert('Productos', `Revisa la cantidad de "${l.descripcion || l.producto_nombre}".`);
       if (aNumero(l.costo) === null) return Alert.alert('Productos', `Falta el precio de "${l.descripcion || l.producto_nombre}".`);
     }
@@ -245,7 +271,7 @@ export default function NuevaCompraScreen() {
 
     const confirmar = () => enviar(fEmision, fVence);
     if (porAsociar > 0) {
-      Alert.alert('Productos por asociar', `${porAsociar} producto(s) no están vinculados a tu inventario: se guardan pero no suben el stock. Puedes asociarlos después en el detalle de la compra.`,
+      Alert.alert('Productos sin decidir', `${porAsociar} producto(s) no tienen destino: se guardan pero no suben el stock. Puedes decidirlo después en el detalle de la compra.`,
         [{ text: 'Revisar', style: 'cancel' }, { text: 'Guardar igual', onPress: confirmar }]);
     } else confirmar();
   };
@@ -260,17 +286,45 @@ export default function NuevaCompraScreen() {
         fecha_vencimiento: fVence, total: totalNum, impuesto: impuesto ?? undefined,
         medio_pago: condicion === 'CONTADO' ? medio : null, numero_operacion: operacion.trim() || null,
         descripcion: descripcion.trim() || null, origen, transcripcion_voz: transcripcion,
-        lineas: lineas.map((l) => ({
-          producto_id: l.producto_id, codigo_proveedor: l.codigo_proveedor.trim() || null,
-          descripcion: (l.descripcion || l.producto_nombre || '-').trim(), presentacion: l.presentacion.trim() || null,
-          cantidad: aNumero(l.cantidad), factor: aNumero(l.factor) || 1, costo_unitario: aNumero(l.costo),
-        })),
+        lineas: lineasBody(),
       };
       const r = await comprasApi.registrar(body);
       Toast.show({ type: 'success', text1: 'Compra registrada', text2: `${r.data.comprobante} · ${dinero(r.data.total, cat)}` });
-      router.replace({ pathname: '/compras/[id]', params: { id: r.data.id } });
+      despuesDeGuardar(r.data);
     } catch (e: any) {
       Alert.alert('No se pudo guardar', mensajeErrorApi(e, 'Revisa los datos e intenta de nuevo'));
+    } finally { setGuardando(false); }
+  };
+
+  const lineasBody = () => lineas.map((l) => ({
+    destino: l.destino, producto_id: l.destino === 'INVENTARIO' || l.destino === 'YA_INGRESADO' ? l.producto_id : null,
+    codigo_proveedor: l.codigo_proveedor.trim() || null,
+    descripcion: (l.descripcion || l.nombre_producto || l.producto_nombre || '-').trim(), presentacion: l.presentacion.trim() || null,
+    cantidad: aNumero(l.cantidad), factor: aNumero(l.factor) || 1, costo_unitario: aNumero(l.costo),
+    precio_venta: l.destino !== 'NO_INVENTARIO' && aNumero(l.precio) ? aNumero(l.precio) : null,
+    nombre_producto: l.destino === 'NUEVO' ? (l.nombre_producto || l.descripcion).trim() : null,
+  }));
+
+  // Si quedaron productos bloqueados (sin precio), se ofrece ponerles precio de una vez
+  const despuesDeGuardar = (compra: any) => {
+    const irDetalle = () => router.replace({ pathname: '/compras/[id]', params: { id: compra.id } });
+    if (compra.productos_sin_precio > 0) {
+      Alert.alert('Productos bloqueados',
+        `${compra.productos_sin_precio} producto(s) nuevo(s) quedaron bloqueados para la venta hasta que les pongas precio.`,
+        [{ text: 'Después', style: 'cancel', onPress: irDetalle },
+         { text: 'Poner precios ahora', onPress: () => router.replace('/precios-pendientes') }]);
+    } else irDetalle();
+  };
+
+  const enviarLineas = async () => {
+    if (!lineas.length) return Alert.alert('Productos', 'Agrega al menos un producto.');
+    setGuardando(true);
+    try {
+      const r = await comprasApi.agregarLineas(agregarA!, lineasBody());
+      Toast.show({ type: 'success', text1: 'Productos agregados', text2: 'El inventario ya se actualizó' });
+      despuesDeGuardar(r.data);
+    } catch (e: any) {
+      Alert.alert('No se pudo guardar', mensajeErrorApi(e, 'Revisa los productos'));
     } finally { setGuardando(false); }
   };
 
@@ -280,12 +334,21 @@ export default function NuevaCompraScreen() {
     <SafeAreaView style={styles.safe} edges={['top']}>
       <View style={styles.header}>
         <TouchableOpacity onPress={() => router.back()}><Ionicons name="arrow-back" size={moderateScale(22)} color={Colors.textPrimary} /></TouchableOpacity>
-        <Text style={styles.titulo}>{origen === 'MANUAL' ? 'Nueva compra' : 'Revisar y confirmar'}</Text>
+        <Text style={styles.titulo}>{agregarA ? 'Agregar productos' : origen === 'MANUAL' ? 'Nueva compra' : 'Revisar y confirmar'}</Text>
         <View style={{ width: moderateScale(22) }} />
       </View>
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
         <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
-          {origen === 'MANUAL' && (
+          {agregarA && (
+            <View style={styles.banner}>
+              <Text style={styles.bannerTexto}>
+                Compra {params.comprobante} · total {dinero(aNumero(params.totalCompra || '') || 0, cat, params.moneda || null)}.
+                Agrega lo que llegó: los productos deben sumar el total (pon flete o bolsas como "No es mercadería").
+              </Text>
+              <Text style={[styles.bannerTexto, { marginTop: 4, fontWeight: '700' }]}>Suma actual: {dinero(sumaLineas, cat, params.moneda || null)}</Text>
+            </View>
+          )}
+          {!agregarA && origen === 'MANUAL' && (
             <View style={styles.banner}>
               <Text style={styles.bannerTexto}>💡 Te recomendamos cargar tus compras desde Excel: es más rápido y evita errores.</Text>
               <View style={styles.bannerAcciones}>
@@ -319,6 +382,7 @@ export default function NuevaCompraScreen() {
           )}
           {transcripcion ? <Text style={styles.transcripcion}>“{transcripcion}”</Text> : null}
 
+          {!agregarA && <>
           <Text style={styles.seccion}>Proveedor</Text>
           <TouchableOpacity style={styles.selector} onPress={() => setVerProveedores(true)}>
             <Ionicons name="business-outline" size={20} color={Colors.textSecondary} />
@@ -356,25 +420,42 @@ export default function NuevaCompraScreen() {
           ) : (
             <Campo etiqueta="Fecha de vencimiento" valor={vence} onCambiar={setVence} placeholder="dd/mm/aaaa (vacío = sin fecha)" />
           )}
+          </>}
 
           <View style={styles.encabezadoLineas}>
             <Text style={styles.seccion}>Productos ({lineas.length})</Text>
-            <TouchableOpacity onPress={() => setLineas((ls) => [...ls, nuevaLinea()])}><Text style={styles.link}>+ Agregar producto</Text></TouchableOpacity>
+            <TouchableOpacity onPress={() => setLineas((ls) => [...ls, nuevaLinea(destinoNuevo)])}><Text style={styles.link}>+ Agregar producto</Text></TouchableOpacity>
           </View>
-          {lineas.length === 0 && <Text style={styles.ayuda}>Opcional: agrega lo que llegó para que suba el stock y quede en el kárdex con este proveedor.</Text>}
-          {lineas.map((l, i) => (
-            <View key={l.key} style={[styles.linea, !l.producto_id && styles.lineaPendiente]}>
+          {lineas.length === 0 && <Text style={styles.ayuda}>{agregarA ? 'Toca "+ Agregar producto".' : 'Opcional: agrega lo que llegó para que suba el stock y quede en el kárdex con este proveedor. Sin productos, la compra queda en "Compras sin productos" para completarla después.'}</Text>}
+          {lineas.map((l, i) => {
+            const cu = costoUnidad(l);
+            const precioRef = aNumero(l.precio) || l.precio_actual || 0;
+            const perdida = cfg.alerta_perdida && (l.destino === 'INVENTARIO' || l.destino === 'NUEVO') && precioRef > 0 && cu >= precioRef;
+            const conProducto = l.destino === 'INVENTARIO' || l.destino === 'YA_INGRESADO';
+            return (
+            <View key={l.key} style={[styles.linea, l.destino === 'PENDIENTE' && styles.lineaPendiente, perdida && { borderColor: Colors.danger }]}>
               <View style={styles.lineaCabecera}>
                 <Text style={styles.lineaNumero}>{i + 1}</Text>
-                <TouchableOpacity style={{ flex: 1 }} onPress={() => setLineaProducto(l.key)}>
-                  <Text style={[styles.lineaProducto, !l.producto_id && { color: Colors.warning }]}>
-                    {l.producto_id ? (l.producto_nombre && l.producto_nombre !== '(reconocido)' ? l.producto_nombre : `✓ ${l.descripcion}`) : 'Por asociar · tocar para elegir producto'}
-                  </Text>
-                </TouchableOpacity>
+                <Text style={[styles.lineaProducto, { flex: 1 }]} numberOfLines={2}>{l.descripcion || 'Producto'}</Text>
                 <TouchableOpacity onPress={() => setLineas((ls) => ls.filter((x) => x.key !== l.key))}>
                   <Ionicons name="trash-outline" size={18} color={Colors.danger} />
                 </TouchableOpacity>
               </View>
+              <Chips scroll opciones={DESTINOS.map((d) => ({ valor: d.valor, texto: d.texto }))} valor={l.destino === 'PENDIENTE' ? null : l.destino}
+                onCambiar={(d) => cambiarLinea(l.key, { destino: d })} />
+              {l.destino === 'PENDIENTE' && <Text style={[styles.ayuda, { color: Colors.warning }]}>Elige qué hacer con este producto.</Text>}
+              {conProducto && (
+                <TouchableOpacity style={styles.selectorProducto} onPress={() => setLineaProducto(l.key)}>
+                  <Ionicons name="cube-outline" size={18} color={l.producto_id ? Colors.primary : Colors.warning} />
+                  <Text style={[styles.lineaProducto, { flex: 1, color: l.producto_id ? Colors.textPrimary : Colors.warning }]}>
+                    {l.producto_id ? (l.producto_nombre && l.producto_nombre !== '(reconocido)' ? l.producto_nombre : `✓ ${l.descripcion}`) : 'Elegir producto de mi inventario'}
+                  </Text>
+                  <Ionicons name="chevron-forward" size={16} color={Colors.gray400} />
+                </TouchableOpacity>
+              )}
+              {l.destino === 'NUEVO' && (
+                <Campo etiqueta="Nombre del producto nuevo" valor={l.nombre_producto || l.descripcion} onCambiar={(v) => cambiarLinea(l.key, { nombre_producto: v })} />
+              )}
               <Campo etiqueta="Descripción en la boleta" valor={l.descripcion} onCambiar={(v) => cambiarLinea(l.key, { descripcion: v })} />
               <View style={styles.fila}>
                 <Campo etiqueta="Código prov." valor={l.codigo_proveedor} onCambiar={(v) => cambiarLinea(l.key, { codigo_proveedor: v })} ancho={0.5} />
@@ -386,11 +467,28 @@ export default function NuevaCompraScreen() {
                 <Campo etiqueta="Precio unit." valor={l.costo} onCambiar={(v) => cambiarLinea(l.key, { costo: v })} teclado="decimal-pad" ancho={0.4} />
               </View>
               <Text style={styles.lineaSubtotal}>
-                Entran {((aNumero(l.cantidad) || 0) * (aNumero(l.factor) || 1)).toLocaleString('es-PE')} unid. · Subtotal {dinero((aNumero(l.cantidad) || 0) * (aNumero(l.costo) || 0), cat, monedaActual)}
+                {l.destino === 'NO_INVENTARIO' || l.destino === 'YA_INGRESADO' ? 'No mueve el stock' : `Entran ${((aNumero(l.cantidad) || 0) * (aNumero(l.factor) || 1)).toLocaleString('es-PE')} unid.`} · Subtotal {dinero((aNumero(l.cantidad) || 0) * (aNumero(l.costo) || 0), cat, monedaActual)}
               </Text>
+              {l.destino !== 'NO_INVENTARIO' && l.destino !== 'PENDIENTE' && (
+                <View style={styles.precioCaja}>
+                  <Text style={styles.ayuda}>
+                    Costo por unidad: {dinero(cu, cat)}{l.costo_actual ? ` (antes ${dinero(l.costo_actual, cat)})` : ''}
+                    {l.precio_actual ? ` · tu precio: ${dinero(l.precio_actual, cat)}` : ''}
+                  </Text>
+                  {cfg.pedir_precio && l.destino !== 'YA_INGRESADO' && (
+                    <Campo etiqueta={l.precio_actual ? 'Nuevo precio de venta por unidad (opcional)' : 'Precio de venta por unidad'}
+                      valor={l.precio} onCambiar={(v) => cambiarLinea(l.key, { precio: v })} teclado="decimal-pad"
+                      placeholder={l.precio_actual ? String(l.precio_actual) : (l.destino === 'NUEVO' ? 'Vacío = bloqueado hasta ponerlo' : '')} />
+                  )}
+                  {l.destino === 'NUEVO' && !aNumero(l.precio) && <Text style={[styles.ayuda, { color: Colors.warning }]}>🔒 Se crea bloqueado para la venta hasta que tenga precio.</Text>}
+                  {perdida && <Text style={[styles.ayuda, { color: Colors.danger, fontWeight: '700' }]}>⚠ Con este costo vendes a pérdida: revisa el precio.</Text>}
+                </View>
+              )}
             </View>
-          ))}
+            );
+          })}
 
+          {!agregarA && <>
           <Text style={styles.seccion}>Total</Text>
           <Campo etiqueta={lineas.length ? `Total del comprobante (suma: ${dinero(sumaLineas, cat, monedaActual)})` : 'Total del comprobante'}
             valor={total} onCambiar={(v) => { setTotal(v); setImpuesto(null); }} teclado="decimal-pad"
@@ -399,10 +497,11 @@ export default function NuevaCompraScreen() {
             <Text style={styles.ayuda}>{etiquetaImpuesto} incluido: {dinero(impuestoCalc, cat, monedaActual)} · da crédito fiscal</Text>
           )}
           <Campo etiqueta="Nota (opcional)" valor={descripcion} onCambiar={setDescripcion} placeholder="Ej. pedido semanal" />
+          </>}
 
           <TouchableOpacity style={[styles.guardar, guardando && { opacity: 0.6 }]} onPress={guardar} disabled={guardando}>
             {guardando ? <ActivityIndicator color={Colors.white} /> : (
-              <Text style={styles.guardarTexto}>Guardar compra{totalNum ? ` · ${dinero(totalNum, cat, monedaActual)}` : ''}</Text>
+              <Text style={styles.guardarTexto}>{agregarA ? `Guardar ${lineas.length} producto(s)` : `Guardar compra${totalNum ? ` · ${dinero(totalNum, cat, monedaActual)}` : ''}`}</Text>
             )}
           </TouchableOpacity>
         </ScrollView>
@@ -423,6 +522,8 @@ export default function NuevaCompraScreen() {
           cambiarLinea(lineaProducto!, {
             producto_id: p.id, producto_nombre: p.nombre, descripcion: l?.descripcion || p.nombre,
             factor: l && l.factor !== '1' ? l.factor : String(p.factor_conversion || 1),
+            destino: l?.destino === 'YA_INGRESADO' ? 'YA_INGRESADO' : 'INVENTARIO',
+            precio_actual: p.precio_pendiente ? null : Number(p.precio_venta || 0) || null, costo_actual: Number(p.costo_promedio || 0) || null,
           });
         }} />
     </SafeAreaView>
@@ -471,6 +572,9 @@ const styles = StyleSheet.create({
   encabezadoLineas: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   linea: { backgroundColor: Colors.white, borderRadius: Radius.md, padding: Spacing.sm, marginBottom: Spacing.sm, borderWidth: 1, borderColor: Colors.gray200, ...Shadow.sm },
   lineaPendiente: { borderColor: Colors.warning },
+  selectorProducto: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm, padding: Spacing.sm, borderRadius: Radius.md,
+                      backgroundColor: Colors.gray100, marginBottom: Spacing.sm },
+  precioCaja: { marginTop: Spacing.sm, paddingTop: Spacing.sm, borderTopWidth: 1, borderTopColor: Colors.gray100 },
   lineaCabecera: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm, marginBottom: Spacing.sm },
   lineaNumero: { width: 22, height: 22, borderRadius: 11, backgroundColor: Colors.gray100, textAlign: 'center', lineHeight: 22, fontSize: Typography.sm, color: Colors.textSecondary },
   lineaProducto: { fontSize: Typography.base, fontWeight: '600', color: Colors.textPrimary },

@@ -6,7 +6,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { inventarioApi } from '../../services/api';
 import { Colors, Typography, Spacing, Radius, moderateScale } from '../../theme';
 
-export interface ProductoElegido { id: string; nombre: string; factor_conversion: number; unidad_compra: string; unidad_venta: string; costo_promedio: number; stock_actual: number }
+export interface ProductoElegido { id: string; nombre: string; factor_conversion: number; unidad_compra: string; unidad_venta: string; costo_promedio: number; stock_actual: number; precio_venta: number; precio_pendiente?: boolean }
 
 export const SelectorProducto: React.FC<{
   visible: boolean; onCerrar: () => void; onElegir: (p: ProductoElegido) => void; busquedaInicial?: string;

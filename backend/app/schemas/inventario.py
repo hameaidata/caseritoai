@@ -96,6 +96,7 @@ class ProductoResponse(BaseModel):
     afectacion_igv: str
 
     activo: bool
+    precio_pendiente: bool = False  # [v2.2] bloqueado para la venta hasta tener precio
     alerta_stock: bool = False   # computed: stock_actual <= stock_minimo
     alerta_vencimiento: bool = False  # computed: vence pronto
 
@@ -137,3 +138,52 @@ class KardexResponse(BaseModel):
 class AlertaResponse(BaseModel):
     productos_bajo_stock: list[ProductoResponse]
     productos_por_vencer: list[ProductoResponse]
+
+
+# ── [v2.2] Precios de venta ──────────────────────────────────────────────────
+
+class PrecioItem(BaseModel):
+    producto_id: UUID
+    precio_venta: float = Field(gt=0)
+
+
+class PreciosRequest(BaseModel):
+    items: list[PrecioItem] = Field(min_length=1, max_length=2000)
+    origen: str = Field("MANUAL", pattern="^(MANUAL|EXCEL)$")
+
+
+class ProductoPrecio(BaseModel):
+    producto_id: UUID
+    nombre: str
+    unidad_venta: str
+    stock_actual: float
+    costo_por_unidad: float
+    precio_venta: float
+    ultimo_proveedor: Optional[str] = None
+    motivo: str          # BLOQUEADO (creado desde una compra) | SIN_PRECIO (precio 0) | PERDIDA (costo ≥ precio)
+
+
+class ResultadoPrecios(BaseModel):
+    actualizados: int
+    desbloqueados: int
+    a_perdida: list[str] = []
+    errores: list[str] = []
+
+
+class FilaPrecio(BaseModel):
+    producto_id: Optional[UUID]
+    nombre: str
+    costo_por_unidad: Optional[float] = None
+    precio_actual: Optional[float] = None
+    precio_nuevo: Optional[float] = None
+    error: Optional[str] = None
+
+
+class HistorialPrecioResponse(BaseModel):
+    fecha: datetime
+    precio_anterior: float
+    precio_nuevo: float
+    costo_unitario: Optional[float]
+    origen: str
+    usuario: Optional[str]
+    comprobante: Optional[str]

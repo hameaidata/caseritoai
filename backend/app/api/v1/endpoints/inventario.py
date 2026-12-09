@@ -14,6 +14,7 @@ from app.schemas.inventario import (
     CategoriaCreate, CategoriaUpdate, CategoriaResponse,
     ProductoCreate, ProductoUpdate, ProductoResponse,
     AjusteStockRequest, KardexResponse, AlertaResponse,
+    FilaPrecio, HistorialPrecioResponse, PreciosRequest, ProductoPrecio, ResultadoPrecios,
 )
 from app.api.v1.deps import get_current_usuario
 from app.services.inventario_excel_service import (
@@ -63,6 +64,7 @@ def _producto_to_response(p: Producto) -> ProductoResponse:
         dias_alerta_vencimiento=p.dias_alerta_vencimiento,
         afectacion_igv=p.afectacion_igv.value,
         activo=p.activo,
+        precio_pendiente=bool(p.precio_pendiente),
         alerta_stock=alerta_stock,
         alerta_vencimiento=alerta_venc,
     )
@@ -263,8 +265,19 @@ async def actualizar_producto(
         raise HTTPException(404, "Producto no encontrado")
     cambios = data.model_dump(exclude_none=True)
     await _validar_referencias(db, current_user.negocio_id, cambios.get("categoria_id"), cambios.get("proveedor_id"))
+    # [v2.2] El precio va al historial; un producto bloqueado (creado desde una compra)
+    # solo lo desbloquea el administrador al ponerle precio.
+    precio = cambios.pop("precio_venta", None)
     for field, value in cambios.items():
         setattr(p, field, value)
+    if precio is not None and float(precio) != float(p.precio_venta or 0) or (precio and p.precio_pendiente):
+        if p.precio_pendiente and not current_user.es_admin:
+            raise HTTPException(403, "Solo el administrador puede ponerle precio a un producto nuevo de una compra")
+        if precio and precio > 0:
+            from app.services.compras_service import aplicar_precio
+            await aplicar_precio(db, current_user, p, precio, "MANUAL")
+        else:
+            p.precio_venta = 0
     await db.commit()
     await db.refresh(p)
     return _producto_to_response(p)
@@ -357,6 +370,138 @@ async def kardex_producto(
 
 
 # ── Alertas ───────────────────────────────────────────────────────────────────
+
+# ── [v2.2] Precios de venta: pendientes, guardar, Excel e historial (solo administrador) ──
+
+def _admin_precios(u: Usuario) -> None:
+    if not u.es_admin:
+        raise HTTPException(403, "Solo el administrador del negocio puede ver y cambiar precios pendientes")
+
+
+@router.get("/precios/pendientes", response_model=list[ProductoPrecio])
+async def precios_pendientes(current_user: Usuario = Depends(get_current_usuario), db: AsyncSession = Depends(get_db)):
+    _admin_precios(current_user)
+    from app.services.compras_service import productos_por_precio
+    return await productos_por_precio(db, current_user.negocio_id)
+
+
+@router.put("/precios", response_model=ResultadoPrecios)
+async def guardar_precios(data: PreciosRequest, current_user: Usuario = Depends(get_current_usuario),
+                          db: AsyncSession = Depends(get_db)):
+    _admin_precios(current_user)
+    from app.services.compras_service import guardar_precios as guardar
+    from app.services.realtime_service import notificar_negocio
+    res = await guardar(db, current_user, data.items, data.origen)
+    if res.actualizados:
+        await notificar_negocio(current_user.negocio_id, "productos_actualizados", {"precios": res.actualizados})
+    return res
+
+
+@router.get("/precios/excel")
+async def precios_excel(todos: bool = False, current_user: Usuario = Depends(get_current_usuario),
+                        db: AsyncSession = Depends(get_db)):
+    """Excel solo con los productos que necesitan precio (o todos con todos=true)."""
+    _admin_precios(current_user)
+    import io
+    from fastapi.responses import StreamingResponse
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill
+    from app.services.compras_service import productos_por_precio
+    if todos:
+        prods = (await db.execute(select(Producto).where(Producto.negocio_id == current_user.negocio_id,
+                                                         Producto.activo == True).order_by(Producto.nombre))).scalars().all()  # noqa: E712
+        filas = [(p.id, p.nombre, p.unidad_venta.value, p.stock_actual, float(p.costo_promedio or 0),
+                  "", float(p.precio_venta or 0), "Bloqueado" if p.precio_pendiente else "") for p in prods]
+    else:
+        filas = [(x.producto_id, x.nombre, x.unidad_venta, x.stock_actual, x.costo_por_unidad, x.ultimo_proveedor or "",
+                  x.precio_venta, {"BLOQUEADO": "Bloqueado: sin precio", "SIN_PRECIO": "Precio 0",
+                                   "PERDIDA": "Costo ≥ precio"}[x.motivo])
+                 for x in await productos_por_precio(db, current_user.negocio_id)]
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Precios"
+    ws.append(["ID (no tocar)", "Producto", "Unidad de venta", "Stock", "Costo por unidad", "Último proveedor",
+               "Precio actual", "Motivo", "PRECIO DE VENTA NUEVO"])
+    for c in ws[1]:
+        c.font = Font(bold=True, color="FFFFFF")
+        c.fill = PatternFill("solid", fgColor="1E3A8A")
+    ws["I1"].fill = PatternFill("solid", fgColor="A97A35")
+    for i, (pid, nombre, und, stock, costo, prov, precio, motivo) in enumerate(filas, 2):
+        ws.append([str(pid), nombre, und, stock, round(costo, 4), prov, precio, motivo, None])
+        ws.cell(i, 9).fill = PatternFill("solid", fgColor="FFF4D6")
+    ws.column_dimensions["A"].hidden = True
+    for col, w in zip("BCDEFGHI", (40, 10, 10, 14, 26, 13, 22, 22)):
+        ws.column_dimensions[col].width = w
+    ws.freeze_panes = "B2"
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return StreamingResponse(buf, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                             headers={"Content-Disposition": 'attachment; filename="precios_pendientes.xlsx"'})
+
+
+@router.post("/precios/importar-excel", response_model=list[FilaPrecio])
+async def precios_importar_excel(archivo: UploadFile = File(...), current_user: Usuario = Depends(get_current_usuario),
+                                 db: AsyncSession = Depends(get_db)):
+    """Lee el Excel de precios completado: devuelve la vista previa (solo filas con precio
+    nuevo). La app confirma con PUT /inventario/precios (origen EXCEL). Solo cambia precios."""
+    _admin_precios(current_user)
+    import io
+    from openpyxl import load_workbook
+    contenido = await archivo.read()
+    try:
+        ws = load_workbook(io.BytesIO(contenido), data_only=True, read_only=True).worksheets[0]
+    except Exception:
+        raise HTTPException(400, "No se pudo leer el archivo. Usa el Excel de precios descargado desde la app.") from None
+    filas = list(ws.iter_rows(values_only=True))
+    if not filas or "precio de venta nuevo" not in " ".join(str(c or "").lower() for c in filas[0]):
+        raise HTTPException(400, "Este no es el Excel de precios. Descárgalo desde Productos sin precio.")
+    cab = [str(c or "").lower() for c in filas[0]]
+    i_id, i_nom, i_precio = 0, cab.index("producto") if "producto" in cab else 1, \
+        next(i for i, c in enumerate(cab) if "precio de venta nuevo" in c)
+    prods = {str(p.id): p for p in (await db.execute(select(Producto).where(
+        Producto.negocio_id == current_user.negocio_id))).scalars().all()}
+    out = []
+    for f in filas[1:5001]:
+        valor = f[i_precio] if i_precio < len(f) else None
+        if valor in (None, ""):
+            continue
+        nombre = str(f[i_nom] or "")
+        p = prods.get(str(f[i_id] or "").strip())
+        try:
+            precio = float(str(valor).replace(",", ".")) if not isinstance(valor, (int, float)) else float(valor)
+        except ValueError:
+            out.append(FilaPrecio(producto_id=None, nombre=nombre, error=f"\"{valor}\" no es un número"))
+            continue
+        if not p:
+            out.append(FilaPrecio(producto_id=None, nombre=nombre, error="Producto no encontrado (no cambies la columna ID)"))
+        elif precio <= 0:
+            out.append(FilaPrecio(producto_id=p.id, nombre=p.nombre, error="El precio debe ser mayor a 0"))
+        else:
+            out.append(FilaPrecio(producto_id=p.id, nombre=p.nombre, costo_por_unidad=float(p.costo_promedio or 0),
+                                  precio_actual=float(p.precio_venta or 0), precio_nuevo=round(precio, 2)))
+    return out
+
+
+@router.get("/productos/{producto_id}/historial-precios", response_model=list[HistorialPrecioResponse])
+async def historial_precios(producto_id: UUID, current_user: Usuario = Depends(get_current_usuario),
+                            db: AsyncSession = Depends(get_db)):
+    _admin_precios(current_user)
+    from app.models.inventario import HistorialPrecio
+    from app.models.proveedor import MovimientoProveedor
+    from app.services.compras_service import texto_comprobante
+    filas = (await db.execute(select(HistorialPrecio, Usuario.nombre, MovimientoProveedor)
+                              .outerjoin(Usuario, Usuario.id == HistorialPrecio.usuario_id)
+                              .outerjoin(MovimientoProveedor, MovimientoProveedor.id == HistorialPrecio.compra_id)
+                              .where(HistorialPrecio.negocio_id == current_user.negocio_id,
+                                     HistorialPrecio.producto_id == producto_id)
+                              .order_by(HistorialPrecio.created_at.desc()).limit(100))).all()
+    return [HistorialPrecioResponse(fecha=h.created_at, precio_anterior=float(h.precio_anterior),
+                                    precio_nuevo=float(h.precio_nuevo),
+                                    costo_unitario=float(h.costo_unitario) if h.costo_unitario is not None else None,
+                                    origen=h.origen, usuario=nombre, comprobante=texto_comprobante(c) if c else None)
+            for h, nombre, c in filas]
+
 
 @router.get("/alertas", response_model=AlertaResponse)
 async def alertas(

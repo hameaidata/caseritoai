@@ -82,6 +82,10 @@ export default function ProveedorPerfilScreen() {
 
   const cargar = async () => {
     try {
+      if (!esAdmin) {   // [v2.2] el empleado solo ve los datos de contacto
+        setProveedor((await proveedoresApi.obtener(id)).data);
+        return;
+      }
       const [pRes, mRes, cRes] = await Promise.all([
         proveedoresApi.obtener(id),
         proveedoresApi.movimientos(id),
@@ -220,6 +224,24 @@ export default function ProveedorPerfilScreen() {
 
   if (loading) return <ActivityIndicator style={{ flex: 1 }} color={Colors.warning} size="large" />;
   if (!proveedor) return null;
+  if (!esAdmin) {
+    return (
+      <SafeAreaView style={styles.safe} edges={['top']}>
+        <View style={styles.header}>
+          <TouchableOpacity onPress={() => router.back()} style={styles.back}>
+            <Ionicons name="arrow-back" size={moderateScale(22)} color={Colors.textPrimary} />
+          </TouchableOpacity>
+          <View style={styles.headerCenter}><Text style={styles.headerTitle}>{proveedor.nombre}</Text></View>
+          <View style={{ width: moderateScale(32) }} />
+        </View>
+        <Card style={styles.card}>
+          {proveedor.celular ? <Text style={styles.sub}>Celular: {proveedor.celular}</Text> : null}
+          {proveedor.vendedor ? <Text style={styles.sub}>Vendedor: {proveedor.vendedor}</Text> : null}
+          <Text style={[styles.sub, { marginTop: Spacing.sm }]}>Las compras y pagos a proveedores los maneja el administrador del negocio.</Text>
+        </Card>
+      </SafeAreaView>
+    );
+  }
 
   const saldo = parseFloat(proveedor.saldo);
 

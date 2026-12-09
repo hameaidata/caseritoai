@@ -30,6 +30,7 @@ interface Producto {
   alerta_stock: boolean;
   alerta_vencimiento: boolean;
   activo: boolean;
+  precio_pendiente?: boolean;  // [v2.2] bloqueado para la venta hasta tener precio
 }
 
 const UNIDAD_LABEL: Record<string, string> = {
@@ -63,7 +64,9 @@ const ProductoItem = memo(({ item, onPress }: { item: Producto; onPress: (id: st
       </View>
       {item.codigo ? <Text style={styles.codigo}>{item.codigo}</Text> : null}
     </View>
-    <Text style={styles.precio}>S/{parseFloat(String(item.precio_venta)).toFixed(2)}</Text>
+    {item.precio_pendiente
+      ? <Text style={[styles.precio, { color: Colors.warning, fontSize: Typography.xs }]}>🔒 Sin precio</Text>
+      : <Text style={styles.precio}>S/{parseFloat(String(item.precio_venta)).toFixed(2)}</Text>}
   </TouchableOpacity>
 ));
 
@@ -78,6 +81,7 @@ export default function InventarioScreen() {
   const [search, setSearch] = useState('');
   const [soloAlertas, setSoloAlertas] = useState(false);
   const [alertaCount, setAlertaCount] = useState(0);
+  const [sinPrecio, setSinPrecio] = useState(0);
   const [procesandoExcel, setProcesandoExcel] = useState(false);
 
   const cargar = useCallback(async (q?: string, alertas?: boolean) => {
@@ -88,6 +92,7 @@ export default function InventarioScreen() {
         // contar alertas para el badge
         const total = res.data.filter((p: Producto) => p.alerta_stock || p.alerta_vencimiento).length;
         setAlertaCount(total);
+        setSinPrecio(res.data.filter((p: Producto) => p.precio_pendiente).length);
       }
     } catch {
       Toast.show({ type: 'error', text1: 'Error al cargar inventario' });
@@ -239,6 +244,15 @@ export default function InventarioScreen() {
           </View>
         )}
       </View>
+
+      {/* [v2.2] Productos de compras que aún no tienen precio de venta */}
+      {esAdmin && sinPrecio > 0 && (
+        <TouchableOpacity style={[styles.alertaBanner, { backgroundColor: Colors.warningLight }]} onPress={() => router.push('/precios-pendientes')}>
+          <Ionicons name="lock-closed" size={moderateScale(16)} color={Colors.warning} />
+          <Text style={[styles.alertaBannerText, { color: Colors.warning }]}>{sinPrecio} producto{sinPrecio > 1 ? 's' : ''} bloqueado{sinPrecio > 1 ? 's' : ''} hasta que les pongas precio</Text>
+          <Ionicons name="chevron-forward" size={moderateScale(14)} color={Colors.warning} />
+        </TouchableOpacity>
+      )}
 
       {/* Alertas banner */}
       {alertaCount > 0 && !soloAlertas && (

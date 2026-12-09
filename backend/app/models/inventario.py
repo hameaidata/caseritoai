@@ -98,6 +98,9 @@ class Producto(Base):
     )
 
     activo: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("true"))
+    # [v2.2] Producto creado desde una compra a proveedor sin precio de venta: no se
+    # puede vender hasta que el administrador le ponga precio.
+    precio_pendiente: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
@@ -146,3 +149,20 @@ class MovimientoKardex(Base):
     __table_args__ = (
         Index("ix_kardex_negocio_producto", "negocio_id", "producto_id"),
     )
+
+
+class HistorialPrecio(Base):
+    """[v2.2] Cada cambio del precio de venta: quién, cuándo, de cuánto a cuánto y
+    por qué (compra, Excel de precios o edición manual)."""
+    __tablename__ = "historial_precios"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    negocio_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("negocios.id"), index=True)
+    producto_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("productos.id"), index=True)
+    usuario_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("usuarios.id"), nullable=True)
+    compra_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("movimientos_proveedores.id"), nullable=True)
+    precio_anterior: Mapped[float] = mapped_column(Numeric(12, 2))
+    precio_nuevo: Mapped[float] = mapped_column(Numeric(12, 2))
+    costo_unitario: Mapped[float] = mapped_column(Numeric(12, 4), nullable=True)  # costo al momento
+    origen: Mapped[str] = mapped_column(String(10))   # COMPRA | EXCEL | MANUAL
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

@@ -10,23 +10,26 @@ import { Ionicons } from '@expo/vector-icons';
 import Toast from 'react-native-toast-message';
 
 import { proveedoresApi, comprasApi } from '../../services/api';
+import { useAuthStore } from '../../store/authStore';
+import type { Pendientes } from '../../types/compras';
 import { SaldoBadge } from '../../components/common/SaldoBadge';
 import { useRealtimeStore } from '../../store/realtimeStore';
 import { Colors, Typography, Spacing, Radius, moderateScale, Shadow } from '../../theme';
 
 // Definido fuera del componente para evitar recreación en cada render
-const ProveedorItem = memo(({ item, onPress }: { item: any; onPress: (id: string) => void }) => (
-  <TouchableOpacity style={styles.card} onPress={() => onPress(item.id)} activeOpacity={0.7}>
+// [v2.2] Los empleados solo ven la lista (sin saldo ni acceso a la ficha).
+const ProveedorItem = memo(({ item, onPress, esAdmin }: { item: any; onPress: (id: string) => void; esAdmin: boolean }) => (
+  <TouchableOpacity style={styles.card} onPress={() => onPress(item.id)} activeOpacity={0.7} disabled={!esAdmin}>
     <View style={[styles.avatar, { backgroundColor: Colors.warningLight }]}>
       <Text style={[styles.avatarText, { color: Colors.warning }]}>{item.nombre.charAt(0).toUpperCase()}</Text>
     </View>
     <View style={styles.info}>
       <Text style={styles.nombre} numberOfLines={1}>{item.nombre}</Text>
       {item.celular && <Text style={styles.celular}>{item.celular}</Text>}
-      {item.ruc && <Text style={styles.codigo}>RUC: {item.ruc}</Text>}
+      {item.ruc && <Text style={styles.codigo}>{item.ruc}</Text>}
       <Text style={styles.codigo}>{item.codigo}</Text>
     </View>
-    <SaldoBadge monto={item.saldo} size="sm" />
+    {esAdmin && item.saldo !== null && item.saldo !== undefined && <SaldoBadge monto={item.saldo} size="sm" />}
   </TouchableOpacity>
 ));
 
@@ -36,6 +39,8 @@ export default function ProveedoresListScreen() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [alertasPago, setAlertasPago] = useState(0);
+  const [pend, setPend] = useState<Pendientes | null>(null);
+  const esAdmin = useAuthStore((s) => s.usuario?.es_admin ?? false);
   const [search, setSearch] = useState('');
 
   const cargar = useCallback(async (q?: string) => {
@@ -79,8 +84,10 @@ export default function ProveedoresListScreen() {
   useFocusEffect(
     useCallback(() => {
       cargar(search);
-      comprasApi.cuentasPorPagar().then((r) => setAlertasPago(r.data.alertas.length)).catch(() => {});
-    }, [search])
+      if (esAdmin) {
+        comprasApi.pendientes().then((r) => { setPend(r.data); setAlertasPago(r.data.pagos_vencidos + r.data.pagos_por_vencer); }).catch(() => {});
+      }
+    }, [search, esAdmin])
   );
 
   const irAPerfil = useCallback((id: string) => {
@@ -88,17 +95,17 @@ export default function ProveedoresListScreen() {
   }, [router]);
 
   const renderItem = useCallback(({ item }: { item: any }) => (
-    <ProveedorItem item={item} onPress={irAPerfil} />
-  ), [irAPerfil]);
+    <ProveedorItem item={item} onPress={irAPerfil} esAdmin={esAdmin} />
+  ), [irAPerfil, esAdmin]);
 
   return (
     <SafeAreaView style={styles.safe} edges={['top']}>
       <View style={styles.header}>
         <View>
           <Text style={styles.title}>Proveedores</Text>
-          <Text style={styles.subtitle}>Compras y pagos</Text>
+          <Text style={styles.subtitle}>{esAdmin ? 'Compras y pagos' : 'Lista de proveedores'}</Text>
         </View>
-        <View style={{ flexDirection: 'row', gap: Spacing.sm }}>
+        {esAdmin && <View style={{ flexDirection: 'row', gap: Spacing.sm }}>
           {/* [v2.2] Cuentas por pagar: alertas de vencimiento */}
           <TouchableOpacity style={[styles.addBtn, { backgroundColor: Colors.primary }]} onPress={() => router.push('/cuentas-por-pagar')}>
             <Ionicons name="wallet-outline" size={moderateScale(20)} color={Colors.white} />
@@ -107,13 +114,47 @@ export default function ProveedoresListScreen() {
           <TouchableOpacity style={styles.addBtn} onPress={() => router.push('/proveedores/nuevo')}>
             <Ionicons name="add" size={moderateScale(22)} color={Colors.white} />
           </TouchableOpacity>
-        </View>
+        </View>}
       </View>
-      <TouchableOpacity style={styles.atajo} onPress={() => router.push('/compras/nueva')}>
-        <Ionicons name="receipt-outline" size={18} color={Colors.primary} />
-        <Text style={styles.atajoTexto}>Registrar compra (boleta o factura)</Text>
-        <Ionicons name="chevron-forward" size={16} color={Colors.gray400} />
-      </TouchableOpacity>
+      {esAdmin && (
+        <>
+          <TouchableOpacity style={styles.atajo} onPress={() => router.push('/compras/nueva')}>
+            <Ionicons name="receipt-outline" size={18} color={Colors.primary} />
+            <Text style={styles.atajoTexto}>Registrar compra (boleta o factura)</Text>
+            <Ionicons name="chevron-forward" size={16} color={Colors.gray400} />
+          </TouchableOpacity>
+          {/* [v2.2] Tarjeta "Pendientes": lo que falta sincronizar o pagar */}
+          {pend && (pend.compras_sin_productos + pend.productos_sin_precio + pend.pagos_vencidos + pend.pagos_por_vencer) > 0 && (
+            <View style={styles.pendientes}>
+              <Text style={styles.pendTitulo}>Pendientes</Text>
+              {pend.compras_sin_productos > 0 && (
+                <TouchableOpacity style={styles.pendFila} onPress={() => router.push('/compras/sin-productos')}>
+                  <Ionicons name="cube-outline" size={16} color={Colors.primary} />
+                  <Text style={styles.pendTexto}>{pend.compras_sin_productos} compra(s) sin productos en el inventario</Text>
+                  <Ionicons name="chevron-forward" size={14} color={Colors.gray400} />
+                </TouchableOpacity>
+              )}
+              {pend.productos_sin_precio > 0 && (
+                <TouchableOpacity style={styles.pendFila} onPress={() => router.push('/precios-pendientes')}>
+                  <Ionicons name="lock-closed-outline" size={16} color={Colors.warning} />
+                  <Text style={styles.pendTexto}>{pend.productos_sin_precio} producto(s) bloqueado(s) sin precio de venta</Text>
+                  <Ionicons name="chevron-forward" size={14} color={Colors.gray400} />
+                </TouchableOpacity>
+              )}
+              {pend.pagos_vencidos + pend.pagos_por_vencer > 0 && (
+                <TouchableOpacity style={styles.pendFila} onPress={() => router.push('/cuentas-por-pagar')}>
+                  <Ionicons name="time-outline" size={16} color={pend.pagos_vencidos ? Colors.danger : Colors.warning} />
+                  <Text style={styles.pendTexto}>
+                    {pend.pagos_vencidos ? `${pend.pagos_vencidos} pago(s) vencido(s)` : ''}{pend.pagos_vencidos && pend.pagos_por_vencer ? ' · ' : ''}
+                    {pend.pagos_por_vencer ? `${pend.pagos_por_vencer} por vencer` : ''}
+                  </Text>
+                  <Ionicons name="chevron-forward" size={14} color={Colors.gray400} />
+                </TouchableOpacity>
+              )}
+            </View>
+          )}
+        </>
+      )}
 
       <View style={styles.searchBox}>
         <Ionicons name="search" size={moderateScale(18)} color={Colors.gray400} />
@@ -158,6 +199,11 @@ const styles = StyleSheet.create({
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: Spacing.base, paddingVertical: Spacing.md },
   title: { fontSize: Typography['2xl'], fontWeight: Typography.bold, color: Colors.textPrimary },
   subtitle: { fontSize: Typography.xs, color: Colors.warning, fontWeight: Typography.medium },
+  pendientes: { marginHorizontal: Spacing.base, marginBottom: Spacing.md, backgroundColor: Colors.white, borderRadius: Radius.lg,
+                padding: Spacing.md, borderLeftWidth: 3, borderLeftColor: Colors.warning, gap: Spacing.xs },
+  pendTitulo: { fontSize: Typography.sm, fontWeight: '700', color: Colors.textPrimary },
+  pendFila: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm, paddingVertical: 4 },
+  pendTexto: { flex: 1, fontSize: Typography.sm, color: Colors.textPrimary },
   badgeAlerta: { position: 'absolute', top: -4, right: -4, minWidth: 18, height: 18, borderRadius: 9, backgroundColor: Colors.danger, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 3 },
   badgeAlertaTexto: { color: Colors.white, fontSize: 10, fontWeight: '700' },
   atajo: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm, marginHorizontal: Spacing.base, marginBottom: Spacing.md, padding: Spacing.md, backgroundColor: Colors.white, borderRadius: Radius.lg, borderWidth: 1, borderColor: Colors.border },

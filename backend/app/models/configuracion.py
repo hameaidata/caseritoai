@@ -87,6 +87,10 @@ class ConfiguracionNegocio(Base):
     lectura_documentos_activa: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
     lectura_documentos_cupo: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"))
     lectura_documentos_solicitada_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=True)
+    # [v2.2] Compras e inventario (solo 3 opciones, las cambia el administrador)
+    compras_alerta_perdida: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("true"))
+    compras_productos_nuevos: Mapped[str] = mapped_column(String(10), default="BLOQUEADOS", server_default="BLOQUEADOS")  # o PREGUNTAR
+    compras_pedir_precio: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("true"))
 
     # Personalización visual del negocio (el admin la configura desde el panel)
     color_primario: Mapped[str] = mapped_column(String(7), nullable=True)    # hex, p.ej. "#3B82F6"

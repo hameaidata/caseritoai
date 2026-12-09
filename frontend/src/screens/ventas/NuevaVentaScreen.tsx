@@ -36,6 +36,7 @@ interface Producto {
   precio_venta: number;
   stock_actual: number;
   unidad_venta: string;
+  precio_pendiente?: boolean;  // [v2.2] producto de una compra aún sin precio: no se vende
 }
 
 interface Linea {
@@ -140,6 +141,10 @@ export default function NuevaVentaScreen() {
   }, [searchProd]);
 
   const agregarProducto = useCallback((p: Producto) => {
+    if (p.precio_pendiente) {
+      Toast.show({ type: 'error', text1: `${p.nombre} aún no tiene precio`, text2: 'El administrador debe ponerlo en Productos sin precio' });
+      return;
+    }
     setLineas(prev => {
       const idx = prev.findIndex(l => l.producto_id === p.id);
       if (idx >= 0) {
@@ -164,6 +169,10 @@ export default function NuevaVentaScreen() {
   // Agrega (o suma cantidad si ya está) un producto emparejado al carrito.
   // No se limita a la cantidad en stock: las ventas no están sujetas al stock.
   const agregarLinea = useCallback((p: Producto, cantidad: number) => {
+    if (p.precio_pendiente) {
+      Toast.show({ type: 'error', text1: `${p.nombre} aún no tiene precio`, text2: 'El administrador debe ponerlo en Productos sin precio' });
+      return;
+    }
     setLineas(prev => {
       const idx = prev.findIndex(l => l.producto_id === p.id);
       if (idx >= 0) {
@@ -458,11 +467,11 @@ export default function NuevaVentaScreen() {
         {showProdList && productos.length > 0 && (
           <View style={styles.dropList}>
             {productos.slice(0, 7).map(p => (
-              <TouchableOpacity key={p.id} style={styles.dropItem} onPress={() => agregarProducto(p)}>
+              <TouchableOpacity key={p.id} style={[styles.dropItem, p.precio_pendiente && { opacity: 0.5 }]} onPress={() => agregarProducto(p)}>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.dropItemText}>{p.nombre}</Text>
+                  <Text style={styles.dropItemText}>{p.precio_pendiente ? '🔒 ' : ''}{p.nombre}</Text>
                   <Text style={styles.dropItemSub}>
-                    S/{parseFloat(String(p.precio_venta)).toFixed(2)} ·{' '}
+                    {p.precio_pendiente ? 'Falta precio de venta — avisa al administrador' : `S/${parseFloat(String(p.precio_venta)).toFixed(2)}`} ·{' '}
                     {p.stock_actual > 0 ? `Stock: ${p.stock_actual} ${p.unidad_venta}` : 'Sin stock registrado'}
                   </Text>
                 </View>

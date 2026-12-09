@@ -6,6 +6,8 @@ from uuid import UUID
 from pydantic import BaseModel, Field, field_validator
 
 Origen = Literal["MANUAL", "EXCEL", "VOZ", "XML", "DOCUMENTO"]
+# [v2.2] Qué pasa con cada línea en el inventario
+Destino = Literal["INVENTARIO", "NUEVO", "YA_INGRESADO", "NO_INVENTARIO", "PENDIENTE"]
 
 
 class ProveedorRef(BaseModel):
@@ -26,6 +28,15 @@ class LineaCompra(BaseModel):
     factor: Optional[float] = Field(None, gt=0)
     costo_unitario: float = Field(ge=0)           # por unidad comprada, en la moneda del comprobante
     subtotal: Optional[float] = Field(None, ge=0)
+    # [v2.2] None = INVENTARIO si hay producto, si no PENDIENTE
+    destino: Optional[Destino] = None
+    precio_venta: Optional[float] = Field(None, gt=0)   # por unidad de venta; lo pone el administrador
+    nombre_producto: Optional[str] = Field(None, max_length=200)  # para NUEVO (por defecto, la descripción)
+    # Solo informativo (lo llena la revisión del borrador; se ignora al guardar)
+    producto_nombre: Optional[str] = None
+    precio_venta_actual: Optional[float] = None
+    costo_actual: Optional[float] = None
+    unidad_venta: Optional[str] = None
 
 
 class CompraCreate(BaseModel):
@@ -66,8 +77,35 @@ class PagoCreate(BaseModel):
 
 
 class AsociarLinea(BaseModel):
-    producto_id: UUID
+    """[v2.2] Resolver una línea pendiente: a un producto (INVENTARIO o YA_INGRESADO),
+    crear el producto (NUEVO) o sacarla del inventario (NO_INVENTARIO)."""
+    destino: Destino = "INVENTARIO"
+    producto_id: Optional[UUID] = None
     factor: Optional[float] = Field(None, gt=0)
+    precio_venta: Optional[float] = Field(None, gt=0)
+    nombre_producto: Optional[str] = Field(None, max_length=200)
+
+
+class AgregarLineas(BaseModel):
+    lineas: list[LineaCompra] = Field(min_length=1)
+
+
+class EstadoInventarioRequest(BaseModel):
+    estado: Literal["NO_APLICA", "PENDIENTE"]
+
+
+class ConfigCompras(BaseModel):
+    alerta_perdida: bool = True
+    productos_nuevos: Literal["BLOQUEADOS", "PREGUNTAR"] = "BLOQUEADOS"
+    pedir_precio: bool = True
+
+
+class Pendientes(BaseModel):
+    compras_sin_productos: int
+    productos_sin_precio: int
+    productos_por_revisar: int
+    pagos_vencidos: int
+    pagos_por_vencer: int
 
 
 class LineaResponse(BaseModel):
@@ -83,6 +121,11 @@ class LineaResponse(BaseModel):
     costo_unitario: float
     subtotal: float
     por_asociar: bool
+    destino: Optional[str] = None
+    costo_por_unidad: Optional[float] = None      # costo por unidad de venta
+    precio_venta: Optional[float] = None          # precio actual del producto
+    producto_bloqueado: bool = False
+    a_perdida: bool = False
 
 
 class AplicacionResponse(BaseModel):
@@ -119,6 +162,8 @@ class CompraResponse(BaseModel):
     descripcion: Optional[str]
     origen: Optional[str]
     lineas_por_asociar: int = 0
+    inventario_estado: Optional[str] = None       # COMPLETO | PENDIENTE | NO_APLICA
+    productos_sin_precio: int = 0
     lineas: list[LineaResponse] = []
     pagos: list[AplicacionResponse] = []
     created_at: datetime

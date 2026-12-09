@@ -20,6 +20,24 @@ from app.services.realtime_service import notificar_negocio
 router = APIRouter(prefix="/proveedores", tags=["Proveedores"])
 
 
+# [v2.2] Todo lo de proveedores lo maneja el administrador del negocio. Los empleados
+# solo ven la lista de proveedores, sin montos (saldo) ni historial.
+async def _admin(current_user: Usuario = Depends(get_current_usuario)) -> None:
+    if not current_user.es_admin:
+        raise HTTPException(status_code=403, detail="Solo el administrador del negocio puede gestionar proveedores, compras y pagos")
+
+
+ADMIN = [Depends(_admin)]
+
+
+def _vista(p: Proveedor, usuario: Usuario) -> ProveedorResponse:
+    r = ProveedorResponse.model_validate(p)
+    if not usuario.es_admin:
+        r.saldo = None          # sin información de dinero para empleados
+        r.dias_credito = 0
+    return r
+
+
 def _generar_codigo(numero: int) -> str:
     return f"PROV-{numero:06d}"
 
@@ -53,7 +71,7 @@ def _movimiento_to_response(m: MovimientoProveedor, detalles: list[DetalleCompra
     )
 
 
-@router.post("", response_model=ProveedorResponse, status_code=201)
+@router.post("", response_model=ProveedorResponse, status_code=201, dependencies=ADMIN)
 async def crear_proveedor(
     data: ProveedorCreate,
     current_user: Usuario = Depends(get_current_usuario),
@@ -104,7 +122,7 @@ async def listar_proveedores(
         query = query.where(Proveedor.nombre.ilike(f"%{q}%"))
     query = query.order_by(Proveedor.nombre)
     result = await db.execute(query)
-    return result.scalars().all()
+    return [_vista(p, current_user) for p in result.scalars().all()]
 
 
 @router.get("/{proveedor_id}", response_model=ProveedorResponse)
@@ -119,7 +137,7 @@ async def obtener_proveedor(
     proveedor = result.scalar_one_or_none()
     if not proveedor:
         raise HTTPException(status_code=404, detail="Proveedor no encontrado")
-    return proveedor
+    return _vista(proveedor, current_user)
 
 
 @router.patch("/{proveedor_id}", response_model=ProveedorResponse)
@@ -182,7 +200,7 @@ async def eliminar_proveedor(
     await db.commit()
 
 
-@router.get("/{proveedor_id}/movimientos", response_model=list[MovimientoProveedorResponse])
+@router.get("/{proveedor_id}/movimientos", response_model=list[MovimientoProveedorResponse], dependencies=ADMIN)
 async def historial_movimientos(
     proveedor_id: UUID,
     current_user: Usuario = Depends(get_current_usuario),
@@ -257,7 +275,7 @@ async def eliminar_movimiento(
     await notificar_negocio(current_user.negocio_id, "movimiento_proveedor_creado", {"proveedor_id": str(proveedor_id)})
 
 
-@router.patch("/{proveedor_id}/movimientos/{movimiento_id}", response_model=MovimientoProveedorResponse)
+@router.patch("/{proveedor_id}/movimientos/{movimiento_id}", response_model=MovimientoProveedorResponse, dependencies=ADMIN)
 async def actualizar_movimiento(
     proveedor_id: UUID,
     movimiento_id: UUID,
@@ -298,7 +316,7 @@ async def actualizar_movimiento(
     "/{proveedor_id}/movimientos",
     response_model=MovimientoProveedorResponse,
     status_code=201,
-    dependencies=[Depends(verificar_limite_operacion)],
+    dependencies=[*ADMIN, Depends(verificar_limite_operacion)],
 )
 async def registrar_movimiento(
     proveedor_id: UUID,
@@ -347,7 +365,7 @@ async def registrar_movimiento(
     return _movimiento_to_response(m, detalles)
 
 
-@router.post("/voz/interpretar", response_model=VozInterpretado)
+@router.post("/voz/interpretar", response_model=VozInterpretado, dependencies=ADMIN)
 async def interpretar_voz(
     data: VozRequest,
     current_user: Usuario = Depends(get_current_usuario),

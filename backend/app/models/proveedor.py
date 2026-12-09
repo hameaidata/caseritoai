@@ -83,6 +83,9 @@ class MovimientoProveedor(Base):
     numero_operacion: Mapped[str] = mapped_column(String(50), nullable=True)
     origen: Mapped[str] = mapped_column(String(10), nullable=True)             # MANUAL, EXCEL, VOZ, XML, DOCUMENTO
     usuario_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("usuarios.id"), nullable=True)
+    # [v2.2] COMPRA: ¿ya está en el inventario? COMPLETO | PENDIENTE (sin productos o con
+    # líneas por resolver) | NO_APLICA (el administrador dijo que no lleva productos)
+    inventario_estado: Mapped[str] = mapped_column(String(10), nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
@@ -117,6 +120,10 @@ class DetalleCompra(Base):
     producto_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("productos.id"), index=True, nullable=True)
     codigo_proveedor: Mapped[str] = mapped_column(String(50), nullable=True)   # código en la boleta del proveedor
     presentacion: Mapped[str] = mapped_column(String(50), nullable=True)       # "1 CAJA", "3 UNDS"…
+    # [v2.2] INVENTARIO (su producto) | NUEVO (producto creado desde esta compra) |
+    # YA_INGRESADO (ya se había cargado a mano: no mueve stock) | NO_INVENTARIO
+    # (flete, bolsas…) | PENDIENTE (por resolver, no movió stock)
+    destino: Mapped[str] = mapped_column(String(15), nullable=True)
 
     descripcion: Mapped[str] = mapped_column(String(300))     # nombre del producto al momento
     unidad_compra: Mapped[str] = mapped_column(String(10))    # unidad en que llegó (CJA, DOC, UND…)

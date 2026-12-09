@@ -258,13 +258,19 @@ const archivoForm = (campo: string, archivo: { uri: string; name: string; mimeTy
 
 export const comprasApi = {
   catalogos: () => api.get('/compras/catalogos'),
-  listar: (params: { proveedor_id?: string; estado?: string; desde?: string; hasta?: string; limite?: number } = {}) =>
+  listar: (params: { proveedor_id?: string; estado?: string; desde?: string; hasta?: string; limite?: number; inventario?: string } = {}) =>
     api.get('/compras', { params }),
   obtener: (id: string) => api.get(`/compras/${id}`),
   registrar: (data: any) => api.post('/compras', data),
   anular: (id: string) => api.delete(`/compras/${id}`),
-  asociarLinea: (compraId: string, lineaId: string, data: { producto_id: string; factor?: number }) =>
+  asociarLinea: (compraId: string, lineaId: string, data: { destino?: string; producto_id?: string; factor?: number; precio_venta?: number; nombre_producto?: string }) =>
     api.patch(`/compras/${compraId}/lineas/${lineaId}`, data),
+  agregarLineas: (compraId: string, lineas: any[]) => api.post(`/compras/${compraId}/lineas`, { lineas }),
+  marcarInventario: (compraId: string, estado: 'NO_APLICA' | 'PENDIENTE') => api.patch(`/compras/${compraId}/inventario`, { estado }),
+  pendientes: () => api.get('/compras/pendientes'),
+  configuracion: () => api.get('/compras/configuracion'),
+  guardarConfiguracion: (data: { alerta_perdida: boolean; productos_nuevos: string; pedir_precio: boolean }) =>
+    api.put('/compras/configuracion', data),
   revisarBorrador: (data: any) => api.post('/compras/borrador', data),
   registrarPago: (data: { proveedor_id: string; monto: number; fecha?: string; medio_pago: string; numero_operacion?: string; compra_id?: string; descripcion?: string }) =>
     api.post('/compras/pagos', data),
@@ -361,6 +367,17 @@ export const inventarioApi = {
   eliminarProducto: (id: string) => api.delete(`/inventario/productos/${id}`),
   ajustarStock: (id: string, data: { cantidad: number; descripcion?: string }) =>
     api.post(`/inventario/productos/${id}/ajuste`, data),
+  // [v2.2] Precios de venta (solo administrador)
+  preciosPendientes: () => api.get('/inventario/precios/pendientes'),
+  guardarPrecios: (items: { producto_id: string; precio_venta: number }[], origen: 'MANUAL' | 'EXCEL' = 'MANUAL') =>
+    api.put('/inventario/precios', { items, origen }),
+  preciosExcel: (todos = false) => api.get('/inventario/precios/excel', { params: { todos }, responseType: 'blob' }),
+  importarPreciosExcel: (archivo: { uri: string; name: string; mimeType?: string }) => {
+    const form = new FormData();
+    form.append('archivo', { uri: archivo.uri, name: archivo.name, type: archivo.mimeType || 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' } as any);
+    return api.post('/inventario/precios/importar-excel', form, { headers: { 'Content-Type': 'multipart/form-data' }, timeout: 120000 });
+  },
+  historialPrecios: (id: string) => api.get(`/inventario/productos/${id}/historial-precios`),
   kardexProducto: (id: string, proveedorId?: string) =>
     api.get(`/inventario/productos/${id}/kardex`, { params: proveedorId ? { proveedor_id: proveedorId } : undefined }),
 

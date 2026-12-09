@@ -277,6 +277,9 @@ async def registrar_movimiento(
         ))
         if not producto:
             producto_id = None
+        elif producto.precio_pendiente:  # [v2.2] producto de una compra aún sin precio de venta
+            raise HTTPException(409, f"\"{producto.nombre}\" todavía no tiene precio de venta. "
+                                     "Pídele al administrador que lo ponga en Inventario → Productos sin precio.")
     cantidad = data.cantidad if producto_id else None
 
     movimiento = MovimientoCliente(
