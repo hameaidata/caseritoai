@@ -207,17 +207,17 @@ class DatosFiscales(BaseModel):
     ruc: Optional[str] = None
     direccion: Optional[str] = None
     regimen_tributario: Optional[str] = None
-    tipo_contribuyente: Optional[str] = None  # solo lectura: "Persona jurídica" / "Persona natural"
+    # Solo lectura (los da el servidor):
+    tipo_contribuyente: Optional[str] = None  # "Persona jurídica" / "Persona natural"…
+    pais: Optional[str] = None                # PE, CL, BO o CO (se elige al registrarse)
+    etiqueta_id: Optional[str] = None         # RUC, RUT o NIT
 
     @field_validator("ruc")
     @classmethod
     def _ruc(cls, v):
-        # [v2.1] Mismo validador que el registro (dígito de control incluido).
-        from app.services.identidad_fiscal import validar_id_fiscal
+        # [v2.1] Se valida en el endpoint con el país del negocio (mismo validador que el registro).
         v = (v or "").strip()
-        if not v:
-            return None
-        return validar_id_fiscal(v, "PE")[0]
+        return v or None
 
     @field_validator("direccion")
     @classmethod
@@ -237,9 +237,10 @@ class DatosFiscales(BaseModel):
 
 
 def _fiscales(n) -> "DatosFiscales":
-    from app.services.identidad_fiscal import tipo_contribuyente
+    from app.services.identidad_fiscal import etiqueta, tipo_contribuyente
     return DatosFiscales(ruc=n.ruc, direccion=n.direccion, regimen_tributario=n.regimen_tributario,
-                         tipo_contribuyente=tipo_contribuyente(n.ruc))
+                         tipo_contribuyente=tipo_contribuyente(n.ruc, n.pais), pais=n.pais or "PE",
+                         etiqueta_id=etiqueta(n.pais))
 
 
 @router.get("/datos-fiscales", response_model=DatosFiscales)
@@ -254,20 +255,30 @@ async def actualizar_datos_fiscales(data: DatosFiscales, current_user: Usuario =
     if not current_user.es_admin:
         raise HTTPException(status_code=403, detail="Solo el administrador puede modificar los datos fiscales")
     n = (await db.execute(select(Negocio).where(Negocio.id == current_user.negocio_id))).scalar_one()
+    from app.services.identidad_fiscal import etiqueta, validar_id_fiscal
     cambios = data.model_dump(exclude_unset=True)
-    cambios.pop("tipo_contribuyente", None)
+    for solo_lectura in ("tipo_contribuyente", "pais", "etiqueta_id"):
+        cambios.pop(solo_lectura, None)
+    et = etiqueta(n.pais)
+    repetido = f"Ese {et} ya está registrado en otro negocio de CaseritoAI"
     if "ruc" in cambios:
         nuevo = cambios["ruc"]
-        if nuevo is None and n.ruc:
-            raise HTTPException(status_code=400, detail="El RUC es obligatorio: no se puede quitar")
-        if nuevo and nuevo != n.ruc and (await db.execute(select(Negocio.id).where(
-                Negocio.ruc == nuevo, Negocio.id != n.id))).first():
-            raise HTTPException(status_code=409, detail="Ese RUC ya está registrado en otro negocio de CaseritoAI")
+        if nuevo is None:
+            if n.ruc:
+                raise HTTPException(status_code=400, detail=f"El {et} es obligatorio: no se puede quitar")
+        else:
+            try:
+                nuevo = cambios["ruc"] = validar_id_fiscal(nuevo, n.pais or "PE")[0]
+            except ValueError as e:
+                raise HTTPException(status_code=422, detail=str(e)) from None
+            if nuevo != n.ruc and (await db.execute(select(Negocio.id).where(
+                    Negocio.pais == n.pais, Negocio.ruc == nuevo, Negocio.id != n.id))).first():
+                raise HTTPException(status_code=409, detail=repetido)
     for campo, valor in cambios.items():
         setattr(n, campo, valor)
     try:
         await db.commit()
     except IntegrityError:
         await db.rollback()
-        raise HTTPException(status_code=409, detail="Ese RUC ya está registrado en otro negocio de CaseritoAI") from None
+        raise HTTPException(status_code=409, detail=repetido) from None
     return _fiscales(n)

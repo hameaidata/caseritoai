@@ -145,8 +145,10 @@ async def _sincronizar_cache_login(usuario: Usuario, nueva_sesion, expulsadas: l
     await sesion_cache.registrar(nueva_sesion.token_hash, usuario.id, usuario.negocio_id, nueva_sesion.expires_at)
 
 
-RUC_YA_REGISTRADO = ("Ya existe un negocio registrado con ese RUC. Si es tuyo, inicia sesión "
-                     "o usa \"Recuperar mi cuenta\".")
+def _ruc_ya_registrado(pais: str) -> str:
+    from app.services.identidad_fiscal import etiqueta
+    return (f"Ya existe un negocio registrado con ese {etiqueta(pais)}. Si es tuyo, inicia sesión "
+            "o usa \"Recuperar mi cuenta\".")
 
 
 @router.post("/register", response_model=TokenResponse, status_code=201)
@@ -156,20 +158,23 @@ async def register(data: RegisterRequest, request: Request, db: AsyncSession = D
     if result.scalar_one_or_none():
         raise HTTPException(status_code=400, detail="Email ya registrado")
 
-    # [v2.1] Un RUC = un solo negocio en CaseritoAI (índice único ux_negocios_ruc).
-    if (await db.execute(select(Negocio.id).where(Negocio.ruc == data.negocio.ruc))).first():
-        raise HTTPException(status_code=409, detail=RUC_YA_REGISTRADO)
+    # [v2.1] Un número fiscal = un solo negocio por país (índice único ux_negocios_pais_ruc).
+    ya_registrado = _ruc_ya_registrado(data.negocio.pais)
+    if (await db.execute(select(Negocio.id).where(Negocio.pais == data.negocio.pais,
+                                                  Negocio.ruc == data.negocio.ruc))).first():
+        raise HTTPException(status_code=409, detail=ya_registrado)
 
     config = await _get_config(db)
 
     # Crear negocio
-    negocio = Negocio(nombre=data.negocio.nombre, celular=data.negocio.celular, ruc=data.negocio.ruc)
+    negocio = Negocio(nombre=data.negocio.nombre, celular=data.negocio.celular,
+                      ruc=data.negocio.ruc, pais=data.negocio.pais)
     db.add(negocio)
     try:
         await db.flush()
-    except IntegrityError:  # otro registro con el mismo RUC ganó la carrera
+    except IntegrityError:  # otro registro con el mismo número ganó la carrera
         await db.rollback()
-        raise HTTPException(status_code=409, detail=RUC_YA_REGISTRADO) from None
+        raise HTTPException(status_code=409, detail=ya_registrado) from None
 
     # Crear configuración propia del negocio (el admin la completa después)
     conf_negocio = ConfiguracionNegocio(negocio_id=negocio.id)

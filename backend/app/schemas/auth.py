@@ -5,19 +5,20 @@ from uuid import UUID
 class NegocioCreate(BaseModel):
     nombre: str
     celular: str
-    # [v2.1] RUC obligatorio y único (persona natural 10…, jurídica 20…), validado
-    # con su dígito de control según el país (app/services/identidad_fiscal.py).
+    # [v2.1] Número fiscal obligatorio y único por país (RUC Perú, RUT Chile, NIT
+    # Colombia y Bolivia), validado según el país (app/services/identidad_fiscal.py).
     ruc: str
     pais: str = "PE"
 
     @model_validator(mode="after")
     def _ruc_valido(self):
-        from app.services.identidad_fiscal import validar_id_fiscal
+        # pais: PE (por defecto), CL, BO o CO; ruc: RUC / RUT / NIT según el país
+        from app.services.identidad_fiscal import normalizar_pais, validar_id_fiscal
         try:
+            self.pais = normalizar_pais(self.pais)
             self.ruc, _ = validar_id_fiscal(self.ruc, self.pais)
         except ValueError as e:
             raise ValueError(str(e)) from None
-        self.pais = (self.pais or "PE").upper()
         return self
 
 

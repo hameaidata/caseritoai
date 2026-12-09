@@ -171,7 +171,7 @@ def _numerado(cab: dict):
             self.drawString(MX, y1, cab["nombre"].upper(), charSpace=t * 0.08)
             self.setFont(REG, t)
             self.setFillColor(GRIS)
-            linea2 = " · ".join(x for x in (f"RUC {cab['ruc']}" if cab["ruc"] else "RUC no registrado",
+            linea2 = " · ".join(x for x in (f"{cab.get('etiqueta_id', 'RUC')} {cab['ruc']}" if cab["ruc"] else f"{cab.get('etiqueta_id', 'RUC')} no registrado",
                                             cab["direccion"]) if x)
             self.drawString(MX, y2, linea2)
             self.drawRightString(w - MX, y1, f"Emitido: {cab['emitido']}")
@@ -543,7 +543,7 @@ def _hoja(wb: Workbook, nombre: str, cab: dict, titulo: str, subtitulo: str, anc
         ws.column_dimensions[get_column_letter(i)].width = w
     ws["A1"] = cab["nombre"].upper()
     ws["A1"].font = F_ACENTO
-    ws["A2"] = " · ".join(x for x in (f"RUC {cab['ruc']}" if cab["ruc"] else "RUC no registrado", cab["direccion"]) if x)
+    ws["A2"] = " · ".join(x for x in (f"{cab.get('etiqueta_id', 'RUC')} {cab['ruc']}" if cab["ruc"] else f"{cab.get('etiqueta_id', 'RUC')} no registrado", cab["direccion"]) if x)
     ws["A2"].font = F_GRIS
     ws["A3"] = f"Emitido: {cab['emitido']} · Expresado en soles (S/)"
     ws["A3"].font = F_GRIS

@@ -96,12 +96,18 @@ class Periodo:
 
 # ── Cabecera ────────────────────────────────────────────────────────────────
 
+def _etiqueta_id(pais):
+    from app.services.identidad_fiscal import etiqueta
+    return etiqueta(pais)
+
+
 async def cabecera(negocio_id: UUID, db: AsyncSession) -> dict:
     n = (await db.execute(select(Negocio).where(Negocio.id == negocio_id))).scalar_one()
     regimen = (n.regimen_tributario or "").upper() or None
     return {
         "nombre": n.nombre,
         "ruc": n.ruc or None,
+        "etiqueta_id": _etiqueta_id(getattr(n, "pais", None)),  # [v2.1] RUC / RUT / NIT
         "direccion": n.direccion or None,
         "regimen": regimen,
         "regimen_texto": REGIMENES.get(regimen, "No indicado"),

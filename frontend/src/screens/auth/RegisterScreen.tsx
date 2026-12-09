@@ -15,21 +15,22 @@ import { Input } from '../../components/common/Input';
 import { Button } from '../../components/common/Button';
 import { useAuthStore } from '../../store/authStore';
 import { mensajeErrorApi } from '../../utils/mensajeErrorApi';
-import { errorRuc, limpiarRuc, tipoRuc } from '../../utils/ruc';
-import { Colors, Typography, Spacing, moderateScale } from '../../theme';
+import { PAISES, PAIS_POR_DEFECTO, errorRuc, etiquetaId, limpiarRuc, tipoRuc } from '../../utils/ruc';
+import { Colors, Typography, Spacing, Radius, moderateScale } from '../../theme';
 
 const schema = z.object({
   nombre_negocio: z.string().min(2, 'Nombre del negocio requerido'),
-  // [v2.1] RUC obligatorio (persona natural 10… o jurídica 20…), único por negocio
-  ruc: z.string().superRefine((v, ctx) => {
-    const e = errorRuc(v);
-    if (e) ctx.addIssue({ code: z.ZodIssueCode.custom, message: e });
-  }),
-  celular_negocio: z.string().min(9, 'Celular inválido'),
+  // [v2.1] País (Perú por defecto) y número fiscal obligatorio y único dentro del país
+  pais: z.enum(['PE', 'CL', 'BO', 'CO']),
+  ruc: z.string(),
+  celular_negocio: z.string().min(8, 'Celular inválido'),
   nombre_usuario: z.string().min(2, 'Tu nombre es requerido'),
   email: z.string().email('Email inválido'),
   password: z.string().min(6, 'Mínimo 6 caracteres'),
   confirmar_password: z.string(),
+}).superRefine((d, ctx) => {
+  const e = errorRuc(d.ruc || '', d.pais);
+  if (e) ctx.addIssue({ code: z.ZodIssueCode.custom, message: e, path: ['ruc'] });
 }).refine(d => d.password === d.confirmar_password, {
   message: 'Las contraseñas no coinciden',
   path: ['confirmar_password'],
@@ -42,27 +43,33 @@ export default function RegisterScreen() {
   const { register: registerUser, loading } = useAuthStore();
   const [paso, setPaso] = useState<1 | 2>(1);
 
-  const { control, handleSubmit, formState: { errors }, trigger, setError } = useForm<FormData>({
+  const { control, handleSubmit, formState: { errors }, trigger, setError, watch, setValue } = useForm<FormData>({
     resolver: zodResolver(schema),
+    defaultValues: { pais: PAIS_POR_DEFECTO },
     mode: 'onBlur',
   });
 
+  const pais = watch('pais') || PAIS_POR_DEFECTO;
+  const etiqueta = etiquetaId(pais);
+
   const irPaso2 = async () => {
-    const ok = await trigger(['nombre_negocio', 'ruc', 'celular_negocio']);
-    if (ok) setPaso(2);
+    const ok = await trigger(['nombre_negocio', 'celular_negocio']);
+    const e = errorRuc(watch('ruc') || '', pais);
+    if (e) setError('ruc', { type: 'validate', message: e });
+    if (ok && !e) setPaso(2);
   };
 
   const onSubmit = async (data: FormData) => {
     try {
       await registerUser(
-        { nombre: data.nombre_negocio, celular: data.celular_negocio, ruc: limpiarRuc(data.ruc) },
+        { nombre: data.nombre_negocio, celular: data.celular_negocio, ruc: limpiarRuc(data.ruc), pais: data.pais },
         { nombre: data.nombre_usuario, email: data.email, password: data.password }
       );
       router.replace('/(tabs)');
     } catch (e: any) {
       const msg = mensajeErrorApi(e, 'Error al registrar');
       // [v2.1] Un problema con el RUC se muestra en su campo (paso 1)
-      if (/RUC/i.test(msg)) {
+      if (/\b(RUC|RUT|NIT)\b/.test(msg)) {
         setPaso(1);
         setError('ruc', { type: 'server', message: msg });
         return;
@@ -118,16 +125,31 @@ export default function RegisterScreen() {
                 )}
               />
 
+              {/* [v2.1] País del negocio (Perú por defecto) */}
+              <Text style={styles.label}>País</Text>
+              <View style={styles.paises}>
+                {PAISES.map((p) => (
+                  <TouchableOpacity
+                    key={p.codigo}
+                    style={[styles.pais, pais === p.codigo && styles.paisActivo]}
+                    onPress={() => setValue('pais', p.codigo, { shouldValidate: false })}
+                  >
+                    <Text style={[styles.paisTexto, pais === p.codigo && styles.paisTextoActivo]}>{p.nombre}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+
               <Controller
                 control={control}
                 name="ruc"
                 render={({ field: { onChange, value } }) => (
                   <Input
-                    label={tipoRuc(value || '') ? `RUC · ${tipoRuc(value || '')}` : 'RUC del negocio'}
-                    placeholder="20xxxxxxxxx o 10xxxxxxxxx"
+                    label={tipoRuc(value || '', pais) ? `${etiqueta} · ${tipoRuc(value || '', pais)}` : `${etiqueta} del negocio`}
+                    placeholder={PAISES.find((p) => p.codigo === pais)?.ejemplo}
                     leftIcon="document-text-outline"
-                    keyboardType="number-pad"
-                    maxLength={13}
+                    keyboardType={pais === 'CL' ? 'default' : 'number-pad'}
+                    autoCapitalize="characters"
+                    maxLength={20}
                     onChangeText={onChange}
                     value={value}
                     error={errors.ruc?.message}
@@ -296,4 +318,12 @@ const styles = StyleSheet.create({
   footer: { flexDirection: 'row', justifyContent: 'center', marginTop: Spacing.xl },
   footerText: { fontSize: Typography.sm, color: Colors.textSecondary },
   footerLink: { fontSize: Typography.sm, color: Colors.primary, fontWeight: Typography.semibold },
+  // [v2.1] selector de país
+  label: { fontSize: Typography.sm, color: Colors.textSecondary, marginBottom: Spacing.xs },
+  paises: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.xs, marginBottom: Spacing.md },
+  pais: { paddingVertical: Spacing.xs, paddingHorizontal: Spacing.md, borderRadius: Radius.full,
+          borderWidth: 1, borderColor: Colors.gray200 },
+  paisActivo: { borderColor: Colors.primary, backgroundColor: Colors.primary },
+  paisTexto: { fontSize: Typography.sm, color: Colors.textPrimary },
+  paisTextoActivo: { color: Colors.white, fontWeight: '600' },
 });

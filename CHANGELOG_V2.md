@@ -260,14 +260,25 @@ Migración `0015`: tabla `parametros_precio` (una fila: tipo de cambio, segundos
 - Al terminar la prueba sin suscribirse se bloquea **toda la app** (reportes y voz incluidos), solo queda iniciar sesión y suscribirse. `bloquear_si_suscripcion_vencida` ahora aplica el vencimiento en el momento (prueba o plan pagado), no solo al iniciar sesión o en el job diario.
 - Al suscribirse se habilitan los dispositivos y minutos de voz del plan elegido.
 
-## 1.13 RUC obligatorio y único en el registro — v2.1
+## 1.13 Identificación fiscal obligatoria, única y por país — v2.1
 
-- El registro de negocio pide el **RUC** (obligatorio). Se valida por país (`app/services/identidad_fiscal.py`; hoy Perú): 11 dígitos, prefijo 20 (persona jurídica), 10/15/17 (persona natural) o 16, y **dígito de control** módulo 11. Se aceptan espacios o guiones y se guarda solo con dígitos.
-- **Único**: índice `ux_negocios_ruc` (migración 0016; si hubiera RUC repetidos, la migración se detiene y los lista). Registro con un RUC ya usado → 409 "Ya existe un negocio registrado con ese RUC…".
-- Datos fiscales (`/negocio/datos-fiscales`): mismo validador, no se puede cambiar al RUC de otro negocio (409) ni quitarlo (400); devuelve `tipo_contribuyente`.
-- App: campo RUC en el paso 1 del registro, con la misma validación y el tipo (persona natural / jurídica) a la vista; un error de RUC del servidor vuelve al paso 1 y se muestra en el campo.
-- Negocios antiguos sin RUC siguen funcionando; lo completan en Datos fiscales.
-- Pruebas: `tests/test_ruc_v2.py`.
+- **Países**: Perú (por defecto), Chile, Bolivia y Colombia. Cualquier otro país → 422 "CaseritoAI está disponible en Perú, Chile, Bolivia y Colombia". Columna `negocios.pais` (`PE` por defecto, con check `ck_negocios_pais`); los negocios existentes quedan como Perú.
+- El registro pide el **país** y el número fiscal (obligatorio), validado en `app/services/identidad_fiscal.py` (la app usa la misma lógica en `src/utils/ruc.ts`):
+
+  | País | Nombre | Regla | Se guarda | Tipo |
+  |---|---|---|---|---|
+  | PE | RUC | 11 dígitos, prefijo 20/10/15/16/17, control módulo 11 | `20131312955` | 20 jurídica, 10/15/17 natural |
+  | CL | RUT | 7-8 dígitos + DV (0-9 o K), módulo 11 pesos 2..7 | `76123456-K` | cuerpo ≥ 50.000.000 jurídica |
+  | CO | NIT | 6-15 dígitos + DV (pesos DIAN 3,7,13,17…) | `900123456-7` | 9 dígitos que empiezan en 8/9 jurídica |
+  | BO | NIT | 7-13 dígitos, código de tipo en los dígitos 3.º-2.º desde el final | `1020703023` | 01 natural, 02 jurídica, 03 unipersonal, 04 extranjera |
+
+  Se aceptan puntos, espacios y guiones al escribir.
+- **Único dentro del país**: índice `ux_negocios_pais_ruc (pais, ruc)` (migración 0016; si hubiera números repetidos, la migración se detiene y los lista). El mismo número en dos países distintos son contribuyentes distintos. Repetido → 409 "Ya existe un negocio registrado con ese RUC/RUT/NIT…".
+- Datos fiscales (`/negocio/datos-fiscales`): valida con el país del negocio, no permite el número de otro negocio (409) ni quitarlo (400); devuelve `tipo_contribuyente`, `pais` y `etiqueta_id`. El país no se cambia después del registro.
+- Reportes para el contador: la cabecera muestra "RUC/RUT/NIT número" según el país.
+- App: selector de país en el paso 1 del registro (Perú marcado), el campo cambia a RUC/RUT/NIT con su ejemplo y muestra el tipo de contribuyente; el celular acepta desde 8 dígitos (Bolivia).
+- Negocios antiguos sin número siguen funcionando; lo completan en Datos fiscales.
+- Pruebas: `tests/test_ruc_v2.py` (cada país válido e inválido, país no permitido, único dentro del país, Perú por defecto).
 
 ## 2. Pipeline backend (`.github/workflows/deploy-caseritoai.yml`)
 

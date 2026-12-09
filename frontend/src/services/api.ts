@@ -105,7 +105,7 @@ export const cuentaApi = {
 export const URL_WEB_PUBLICA = BASE_URL;
 
 export const authApi = {
-  register: (data: { negocio: { nombre: string; celular: string; ruc: string }; usuario: { nombre: string; email: string; password: string } }) =>
+  register: (data: { negocio: { nombre: string; celular: string; ruc: string; pais?: string }; usuario: { nombre: string; email: string; password: string } }) =>
     api.post('/auth/register', data),
   login: (email: string, password: string, liberarDispositivo = false) =>
     api.post('/auth/login', liberarDispositivo

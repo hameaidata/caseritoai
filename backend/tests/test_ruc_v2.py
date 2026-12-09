@@ -38,17 +38,73 @@ def test_ruc_invalido(ruc, msg):
         validar_id_fiscal(ruc)
 
 
-def test_otro_pais_aun_no_soportado():
-    with pytest.raises(ValueError, match="Perú"):
-        validar_id_fiscal("123", "CO")
+@pytest.mark.parametrize("numero,pais,normal,tipo", [
+    ("60.803.000-K", "CL", "60803000-K", "Persona jurídica"),   # RUT del SII
+    ("11.111.111-1", "cl", "11111111-1", "Persona natural"),
+    ("800.197.268-4", "CO", "800197268-4", "Persona jurídica"), # NIT de la DIAN
+    ("1020703023", "BO", "1020703023", "Persona jurídica"),
+    ("1119380018", "BO", "1119380018", "Persona natural"),
+])
+def test_otros_paises_validos(numero, pais, normal, tipo):
+    assert validar_id_fiscal(numero, pais) == (normal, tipo)
 
 
-async def _post_registro(c, ruc, email=None):
+@pytest.mark.parametrize("numero,pais,msg", [
+    ("60.803.000-1", "CL", "dígito verificador"),
+    ("800.197.268-5", "CO", "dígito de verificación"),
+    ("800197268", "CO", "dígito de verificación"),
+    ("1020703993", "BO", "bien escrito"),
+    ("123", "AR", "Perú, Chile, Bolivia y Colombia"),
+])
+def test_otros_paises_invalidos(numero, pais, msg):
+    with pytest.raises(ValueError, match=msg):
+        validar_id_fiscal(numero, pais)
+
+
+async def _post_registro(c, ruc, email=None, pais=None):
     body = {"negocio": {"nombre": "Bodega X", "celular": "999"},
             "usuario": {"nombre": "Dueño", "email": email or _email(), "password": "secreta123"}}
     if ruc is not None:
         body["negocio"]["ruc"] = ruc
+    if pais is not None:
+        body["negocio"]["pais"] = pais
     return await c.post(f"{V}/auth/register", json=body)
+
+
+def _rut_cl():
+    import random
+    cuerpo = str(random.randint(50_000_000, 99_999_999))
+    r = 11 - sum(int(d) * (2 + i % 6) for i, d in enumerate(reversed(cuerpo))) % 11
+    return f"{cuerpo}-" + {11: "0", 10: "K"}.get(r, str(r))
+
+
+@requiere_bd
+def test_registro_en_cada_pais_y_unico_dentro_del_pais():
+    async def go():
+        rut = _rut_cl()
+        async with await _cliente() as c:
+            cl = await _post_registro(c, rut, pais="CL")
+            cl_rep = await _post_registro(c, rut.replace("-", ""), pais="CL")
+            co_malo = await _post_registro(c, "800.197.268-5", pais="CO")
+            ar = await _post_registro(c, "123", pais="AR")
+            fila = (await _sql("select pais, ruc from negocios where id=$1", uuid.UUID(cl.json()["negocio_id"]),
+                               fetch=True))[0]
+            return cl, cl_rep, co_malo, ar, dict(fila), rut
+    cl, cl_rep, co_malo, ar, fila, rut = asyncio.run(go())
+    assert cl.status_code == 201 and fila == {"pais": "CL", "ruc": rut}
+    assert cl_rep.status_code == 409 and "ese RUT" in cl_rep.json()["detail"]
+    assert co_malo.status_code == 422 and ar.status_code == 422
+
+
+@requiere_bd
+def test_sin_pais_es_peru():
+    async def go():
+        ruc = _ruc()
+        async with await _cliente() as c:
+            r = await _post_registro(c, ruc)
+        return (await _sql("select pais from negocios where id=$1", uuid.UUID(r.json()["negocio_id"]),
+                           fetch=True))[0]["pais"]
+    assert asyncio.run(go()) == "PE"
 
 
 @requiere_bd
@@ -107,4 +163,4 @@ def test_la_base_de_datos_impide_ruc_repetido():
             return "insertó"
         except Exception as e:
             return type(e).__name__
-    assert asyncio.run(go()) == "UniqueViolationError"
+    assert asyncio.run(go()) == "UniqueViolationError"  # mismo país (PE por defecto) y mismo número

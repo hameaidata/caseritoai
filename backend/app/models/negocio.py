@@ -18,14 +18,16 @@ class Negocio(Base):
     eliminacion_programada_para: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
     # [v2.1] Datos fiscales para los reportes contables (migración 0011).
     # regimen_tributario: NRUS | RER | MYPE | GENERAL (None = no indicado).
-    ruc: Mapped[Optional[str]] = mapped_column(String(11), nullable=True)
+    # [v2.1] RUC (PE) / RUT (CL) / NIT (CO, BO), normalizado (app/services/identidad_fiscal.py)
+    ruc: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
+    pais: Mapped[str] = mapped_column(String(2), default="PE", server_default="PE")
     direccion: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)
     regimen_tributario: Mapped[Optional[str]] = mapped_column(String(10), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
-    # [v2.1] Un RUC solo puede pertenecer a un negocio (migración 0016).
-    __table_args__ = (Index("ux_negocios_ruc", "ruc", unique=True, postgresql_where=text("ruc is not null")),)
+    # [v2.1] Un número fiscal solo puede pertenecer a un negocio dentro de su país (migración 0016).
+    __table_args__ = (Index("ux_negocios_pais_ruc", "pais", "ruc", unique=True, postgresql_where=text("ruc is not null")),)
 
     # Relationships
     usuarios: Mapped[list["Usuario"]] = relationship("Usuario", back_populates="negocio")

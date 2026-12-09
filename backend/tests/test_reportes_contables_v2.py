@@ -214,5 +214,6 @@ def test_datos_fiscales_validan_ruc_y_regimen():
     assert malo.status_code == 422 and malo2.status_code == 422
     assert ok.status_code == 200 and leido.json() == {"ruc": "20601234565", "direccion": "Av. Lima 1",
                                                       "regimen_tributario": "NRUS",
-                                                      "tipo_contribuyente": "Persona jurídica"}
+                                                      "tipo_contribuyente": "Persona jurídica",
+                                                      "pais": "PE", "etiqueta_id": "RUC"}
     assert empleado.status_code == 403
