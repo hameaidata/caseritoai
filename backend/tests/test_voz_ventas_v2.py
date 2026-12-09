@@ -1,0 +1,215 @@
+"""
+[v2.2] Venta por voz rápida: audio como archivo, contexto con los productos del negocio,
+intérprete por reglas (sin segunda llamada a la IA), emparejamiento en el servidor y
+apodos aprendidos, cliente de OpenAI reutilizado y respaldo a whisper-1.
+"""
+import asyncio
+import base64
+import os
+import uuid
+from types import SimpleNamespace
+
+import pytest
+
+from app.services.voz_ventas import _Catalogo, _palabras_producto, emparejar, interpretar_reglas
+
+URL = os.environ.get("TEST_DATABASE_URL")
+CON_BD = bool(URL) and os.environ.get("DATABASE_URL") == URL
+if CON_BD:
+    from tests.test_cuenta_v2 import _sql, _cliente
+    from tests.test_compras_v2 import _negocio
+    from tests.test_culqi_v2 import _negocio_con_clave
+con_bd = pytest.mark.skipif(not CON_BD, reason="requiere TEST_DATABASE_URL con PostgreSQL real")
+V = "/api/v1"
+AUDIO = os.urandom(4000 * 5)      # ~5 s a 32 kbps
+
+
+# ── Reglas y emparejamiento (sin base de datos) ─────────────────────────────
+
+def _r(t):
+    r = interpretar_reglas(t)
+    return None if r is None else [(i.nombre_buscado, i.cantidad, i.unidad) for i in r]
+
+
+def test_reglas_entienden_pedidos_simples():
+    assert _r("Dos Inca Kola y un pan") == [("inca kola", 2, None), ("pan", 1, None)]
+    assert _r("deme 3 panes, 2 leches gloria y medio kilo de arroz") == [
+        ("panes", 3, None), ("leches gloria", 2, None), ("arroz", 0.5, "kg")]
+    assert _r("dos gaseosas tres panes") == [("gaseosas", 2, None), ("panes", 3, None)]
+    assert _r("media docena de huevos") == [("huevos", 6, None)]
+    assert _r("un par de galletas soda") == [("galletas soda", 2, None)]
+    assert _r("200 gramos de jamón") == [("jamon", 0.2, "kg")]
+    assert _r("aceite primor 1 litro") == [("aceite primor 1 litro", 1, None)]   # la medida es del nombre
+
+
+def test_reglas_dejan_los_casos_raros_a_la_ia():
+    for t in ["Dos Inca Kola a 3 soles", "dos panes, no no, mejor tres", "quítale el arroz", "cinco", "", "y"]:
+        assert _r(t) is None, t
+
+
+def _cat(nombres, alias=None, pop=None, pendiente=()):
+    prods = [SimpleNamespace(id=uuid.uuid4(), nombre=n, codigo=None, precio_venta=1,
+                             precio_pendiente=n in pendiente) for n in nombres]
+    cat = _Catalogo(prods, {}, {})
+    for p in prods:
+        cat.palabras[p.id] = _palabras_producto(p.nombre)
+    por_nombre = {p.nombre: p for p in prods}
+    cat.alias.update({k: por_nombre[v].id for k, v in (alias or {}).items()})
+    cat.populares.update({por_nombre[k].id: v for k, v in (pop or {}).items()})
+    return cat
+
+
+def _e(q, cat):
+    p, puntaje, cand = emparejar(q, cat)
+    return (p.nombre if p else None), puntaje, [c.nombre for c in cand]
+
+
+def test_emparejamiento_por_palabras_medidas_y_parecidos():
+    cat = _cat(["Inca Kola 500ml", "Inca Kola 1.5L", "Coca Cola 500ml", "Cocacola 1L", "Pan francés",
+                "Leche Gloria 400g", "Leche Ideal 395g", "Aceite Primor 1L", "Fideo Don Vittorio 250g", "Huevos"],
+               pop={"Inca Kola 500ml": 40})
+    assert _e("inca kola", cat)[0] == "Inca Kola 500ml"          # el más vendido
+    assert _e("inca kola 1.5 litros", cat)[0] == "Inca Kola 1.5L"
+    assert _e("coca cola 1 litro", cat)[0] == "Cocacola 1L"      # dicho separado, escrito junto
+    assert _e("panes", cat)[0] == "Pan francés"
+    assert _e("leches gloria", cat)[0] == "Leche Gloria 400g"
+    assert _e("fideo don vitorio", cat)[0] == "Fideo Don Vittorio 250g"
+    assert _e("huevos", cat)[1] == 100
+    assert _e("gaseosa", cat)[0] is None
+
+
+def test_alias_aprendido_y_productos_bloqueados():
+    cat = _cat(["Inca Kola 500ml", "Arroz nuevo"], alias={"gaseosa": "Inca Kola 500ml"}, pendiente={"Arroz nuevo"})
+    assert _e("gaseosas", cat)[:2] == ("Inca Kola 500ml", 100)
+    assert _e("arroz", cat)[0] is None        # sin precio de venta: no se ofrece
+
+
+def test_cliente_openai_se_reutiliza():
+    from app.services import voz_service
+
+    async def dos():
+        return voz_service.get_openai_client("sk-a"), voz_service.get_openai_client("sk-a")
+    a, b = asyncio.run(dos())
+    assert a is b
+
+
+# ── Endpoints (con base de datos) ───────────────────────────────────────────
+
+class _Falso:
+    def __init__(self, texto, items_ia='{"items": []}', falla_modelo=False):
+        self.transcripciones, self.completados = [], 0
+
+        async def transcribir(**kw):
+            self.transcripciones.append(kw)
+            if falla_modelo and kw["model"] != "whisper-1":
+                import httpx
+                import openai
+                req = httpx.Request("POST", "https://api.openai.com/v1/audio/transcriptions")
+                raise openai.NotFoundError("model not found", response=httpx.Response(404, request=req), body=None)
+            return texto
+
+        async def completar(**kw):
+            self.completados += 1
+            return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=items_ia))],
+                                   usage=SimpleNamespace(prompt_tokens=100, completion_tokens=20))
+        self.audio = SimpleNamespace(transcriptions=SimpleNamespace(create=transcribir))
+        self.chat = SimpleNamespace(completions=SimpleNamespace(create=completar))
+
+
+def _usar(monkeypatch, falso):
+    from app.services import voz_service
+    monkeypatch.setattr(voz_service, "get_openai_client", lambda clave: falso)
+
+
+async def _tienda(c):
+    h, j = await _negocio(c)
+    await _negocio_con_clave()        # asegura la fila de configuración del sistema
+    await _sql("update configuracion_sistema set openai_api_key='sk-test-plataforma', "
+               "modelo_transcripcion='gpt-transcribe', modelo_interpretacion='gpt-4o-mini' where id=1")
+    ids = {}
+    for n, precio in [("Inca Kola 500ml", 3), ("Pan francés", 0.3), ("Arroz Costeño 1kg", 5)]:
+        ids[n] = (await c.post(f"{V}/inventario/productos", headers=h, json={
+            "nombre": n, "precio_venta": precio, "costo_promedio": 1, "stock_actual": 50})).json()["id"]
+    return h, ids
+
+
+@con_bd
+def test_audio_como_archivo_reglas_sin_ia_de_texto(monkeypatch):
+    falso = _Falso("Dos Inca Kola y cuatro panes")
+    _usar(monkeypatch, falso)
+
+    async def go():
+        async with await _cliente() as c:
+            h, ids = await _tienda(c)
+            r = await c.post(f"{V}/ventas/voz", headers=h, files={"audio": ("venta.m4a", AUDIO, "audio/m4a")})
+            return r, ids
+    r, ids = asyncio.run(go())
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert d["fuente"] == "reglas" and falso.completados == 0
+    assert [(i["producto_id"], i["cantidad"]) for i in d["items"]] == [
+        (ids["Inca Kola 500ml"], 2), (ids["Pan francés"], 4)]
+    assert d["items"][0]["precio_venta"] == 3
+    kw = falso.transcripciones[0]
+    assert kw["model"] == "gpt-transcribe" and "Inca Kola 500ml" in kw["prompt"]
+
+
+@con_bd
+def test_base64_antiguo_y_ia_para_casos_raros(monkeypatch):
+    falso = _Falso("dos inca kola a tres soles", '{"items": [{"nombre_buscado": "Inca Kola 500ml", "cantidad": 2}]}')
+    _usar(monkeypatch, falso)
+
+    async def go():
+        async with await _cliente() as c:
+            h, ids = await _tienda(c)
+            r = await c.post(f"{V}/ventas/voz/interpretar", headers=h,
+                             json={"audio_base64": base64.b64encode(AUDIO).decode()})
+            return r, ids
+    r, ids = asyncio.run(go())
+    d = r.json()
+    assert r.status_code == 200 and d["fuente"] == "ia" and falso.completados == 1
+    assert d["items"][0]["producto_id"] == ids["Inca Kola 500ml"] and d["items"][0]["cantidad"] == 2
+
+
+@con_bd
+def test_texto_simple_no_usa_ia_y_alias_aprendido(monkeypatch):
+    falso = _Falso("")
+    _usar(monkeypatch, falso)
+
+    async def go():
+        async with await _cliente() as c:
+            h, ids = await _tienda(c)
+            antes = await c.post(f"{V}/ventas/voz", headers=h, data={"texto": "dos gaseosas"})
+            ap = await c.post(f"{V}/ventas/voz/aprender", headers=h,
+                              json={"alias": "gaseosas", "producto_id": ids["Inca Kola 500ml"]})
+            despues = await c.post(f"{V}/ventas/voz", headers=h, data={"texto": "tres gaseosas y un arroz"})
+            ajeno = await c.post(f"{V}/ventas/voz/aprender", headers=h,
+                                 json={"alias": "algo", "producto_id": str(uuid.uuid4())})
+            return antes, ap, despues, ajeno, ids
+    antes, ap, despues, ajeno, ids = asyncio.run(go())
+    assert antes.status_code == 200 and antes.json()["items"][0]["producto_id"] is None
+    assert ap.status_code == 200 and ap.json()["alias"] == "gaseosa"
+    d = despues.json()
+    assert d["fuente"] == "reglas" and falso.transcripciones == []
+    assert d["items"][0]["producto_id"] == ids["Inca Kola 500ml"] and d["items"][0]["confianza"] == "alta"
+    assert d["items"][1]["producto_id"] == ids["Arroz Costeño 1kg"]
+    assert ajeno.status_code == 404
+
+
+@con_bd
+def test_respaldo_whisper_si_el_modelo_no_existe(monkeypatch):
+    falso = _Falso("un pan", falla_modelo=True)
+    _usar(monkeypatch, falso)
+
+    async def go():
+        async with await _cliente() as c:
+            h, _ = await _tienda(c)
+            r = await c.post(f"{V}/ventas/voz", headers=h, files={"audio": ("v.m4a", AUDIO, "audio/m4a")})
+            grande = await c.post(f"{V}/ventas/voz", headers=h,
+                                  files={"audio": ("v.m4a", b"0" * (2 * 1024 * 1024 + 10), "audio/m4a")})
+            vacio = await c.post(f"{V}/ventas/voz", headers=h)
+            return r, grande, vacio
+    r, grande, vacio = asyncio.run(go())
+    assert r.status_code == 200 and r.json()["items"][0]["nombre_buscado"] == "pan"
+    assert [k["model"] for k in falso.transcripciones] == ["gpt-transcribe", "whisper-1"]
+    assert grande.status_code == 413 and vacio.status_code == 400

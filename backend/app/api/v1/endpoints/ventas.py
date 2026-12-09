@@ -1,9 +1,9 @@
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from typing import Optional
 from uuid import UUID
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.db.base import get_db
 from app.models.usuario import Usuario
@@ -350,15 +350,70 @@ class VozVentaRequest(BaseModel):
     audio_base64: Optional[str] = None
 
 
+class CandidatoVoz(BaseModel):
+    producto_id: str
+    nombre: str
+    precio_venta: float
+
+
 class ItemVozVenta(BaseModel):
     nombre_buscado: str       # lo que dijo el usuario
     cantidad: float
     unidad: Optional[str] = None
+    # [v2.2] Emparejado en el servidor (apodos aprendidos, código, nombre, palabras)
+    producto_id: Optional[str] = None
+    producto_nombre: Optional[str] = None
+    precio_venta: Optional[float] = None
+    confianza: str = "baja"   # alta | media | baja
+    candidatos: list[CandidatoVoz] = []
 
 
 class VozVentaResponse(BaseModel):
     items: list[ItemVozVenta]
     texto_original: str
+    fuente: str = "ia"        # reglas (sin IA de texto) | ia | vacio
+
+
+class AprenderAliasRequest(BaseModel):
+    alias: str = Field(min_length=2, max_length=120)
+    producto_id: UUID
+
+
+MAX_AUDIO_BYTES = 2 * 1024 * 1024   # ~8 min a 32 kbps; la app corta a los 30 s
+
+
+async def _voz_venta(db, usuario, audio: bytes | None, texto: str | None) -> VozVentaResponse:
+    from app.services import voz_ventas
+    from app.services.voz_service import error_voz_http
+
+    try:
+        r = await voz_ventas.procesar(db, usuario, audio, texto)
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise error_voz_http(e, "interpretar la voz") from None
+    return VozVentaResponse(texto_original=r.texto, fuente=r.fuente, items=[ItemVozVenta(
+        nombre_buscado=i.nombre_buscado, cantidad=i.cantidad, unidad=i.unidad,
+        producto_id=str(i.producto_id) if i.producto_id else None, producto_nombre=i.producto_nombre,
+        precio_venta=i.precio_venta, confianza=i.confianza,
+        candidatos=[CandidatoVoz(**c) for c in i.candidatos]) for i in r.items])
+
+
+@router.post("/voz", response_model=VozVentaResponse)
+async def voz_venta(
+    audio: Optional[UploadFile] = File(None),
+    texto: Optional[str] = Form(None),
+    current_user: Usuario = Depends(get_current_usuario),
+    db: AsyncSession = Depends(get_db),
+):
+    """[v2.2] Venta por voz con el audio como archivo (multipart): ~33% menos datos que base64
+    y sin decodificar en el servidor. Campo `audio` (m4a) o `texto`."""
+    datos = await audio.read(MAX_AUDIO_BYTES + 1) if audio is not None else None
+    if datos is not None and len(datos) > MAX_AUDIO_BYTES:
+        raise HTTPException(413, "El audio es muy largo. Dicta la venta en menos de 30 segundos.")
+    if not datos and not (texto or "").strip():
+        raise HTTPException(400, "Debes enviar texto o audio")
+    return await _voz_venta(db, current_user, datos or None, texto)
 
 
 @router.post("/voz/interpretar", response_model=VozVentaResponse)
@@ -367,63 +422,35 @@ async def interpretar_voz_venta(
     current_user: Usuario = Depends(get_current_usuario),
     db: AsyncSession = Depends(get_db),
 ):
-    """
-    Interpreta texto de voz para una venta rápida.
-    Extrae productos y cantidades mencionados.
-    Ejemplo: "2 gaseosas 1 chifle y 3 caramelos" →
-      items: [{nombre: "gaseosas", cantidad: 2}, {nombre: "chifle", cantidad: 1}, ...]
-    """
-    from app.services.voz_service import completar_json, error_voz_http, sesion_ia, transcribir_audio
+    """Versión anterior (audio en base64), para las apps que aún no se actualizan.
+    Usa el mismo flujo que POST /ventas/voz."""
+    import base64
+    import binascii
 
     if not data.texto and not data.audio_base64:
         raise HTTPException(400, "Debes enviar texto o audio")
-
-    # [v2.1] sesion_ia: verifica los minutos de voz del plan, usa los modelos
-    # configurados en el sistema y registra el consumo (segundos y tokens).
-    try:
-        async with sesion_ia(db, current_user, "voz_venta") as ctx:
-            if data.audio_base64 and not data.texto:
-                texto = await transcribir_audio(ctx.client, data.audio_base64, ctx.modelo_transcripcion, ctx)
-            else:
-                texto = (data.texto or "").strip()
-
-            if not texto:
-                return VozVentaResponse(items=[], texto_original="")
-
-            prompt = f"""Eres un asistente de ventas de bodega peruana.
-Extrae de este texto los productos y cantidades mencionados para una venta.
-Responde SOLO con JSON válido, sin explicaciones.
-
-Texto: "{texto}"
-
-Formato de respuesta:
-{{
-  "items": [
-    {{"nombre_buscado": "nombre del producto", "cantidad": número, "unidad": "und/kg/lt o null"}},
-    ...
-  ]
-}}
-
-Reglas:
-- Si no se indica cantidad, asume 1
-- Normaliza cantidades: "una" = 1, "dos" = 2, "media" = 0.5, "docena" = 12
-- nombre_buscado debe ser el nombre simple del producto (ej: "gaseosa", "arroz", "leche")
-- Si mencionan "kilo" o "kg", la unidad es "kg"
-- Si no hay productos reconocibles, devuelve items vacío: []"""
-
-            import json
-            result = json.loads(await completar_json(ctx, [{"role": "user", "content": prompt}], max_tokens=400))
-    except Exception as e:
-        raise error_voz_http(e, "interpretar la voz") from None  # [v2.1]
-
-    # Cada item se valida por separado: si uno viene mal formado (ej. el modelo
-    # devuelve un campo inesperado) se descarta ese item en vez de tirar toda
-    # la respuesta y dejar al usuario sin nada listado.
-    items: list[ItemVozVenta] = []
-    for i in result.get("items", []):
+    audio = None
+    if data.audio_base64 and not data.texto:
         try:
-            items.append(ItemVozVenta(**i))
-        except Exception:
-            continue
+            audio = base64.b64decode(data.audio_base64.split(",")[-1])
+        except (binascii.Error, ValueError):
+            raise HTTPException(400, "El audio no es válido") from None
+        if len(audio) > MAX_AUDIO_BYTES:
+            raise HTTPException(413, "El audio es muy largo. Dicta la venta en menos de 30 segundos.")
+    return await _voz_venta(db, current_user, audio, data.texto)
 
-    return VozVentaResponse(items=items, texto_original=texto)
+
+@router.post("/voz/aprender")
+async def aprender_alias_voz(
+    data: AprenderAliasRequest,
+    current_user: Usuario = Depends(get_current_usuario),
+    db: AsyncSession = Depends(get_db),
+):
+    """[v2.2] "Así llaman a este producto": cuando el vendedor elige a mano el producto de un
+    término que la voz no encontró (o corrigió), la próxima vez sale directo."""
+    from app.services import voz_ventas
+
+    clave = await voz_ventas.aprender(db, current_user.negocio_id, data.alias, data.producto_id)
+    if not clave:
+        raise HTTPException(404, "Producto no encontrado")
+    return {"alias": clave, "producto_id": str(data.producto_id)}

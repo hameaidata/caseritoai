@@ -5,7 +5,7 @@ from app.models.cliente import Cliente, MovimientoCliente, TipoMovimiento, Estad
 from app.models.proveedor import (Proveedor, MovimientoProveedor, DetalleCompra, TipoMovimientoProveedor,
                                   AplicacionPago, ProductoProveedor)
 from app.models.configuracion import ConfiguracionSistema, ConfiguracionNegocio, SesionUsuario
-from app.models.inventario import (HistorialPrecio,
+from app.models.inventario import (HistorialPrecio, AliasProducto,
     Categoria, Producto, MovimientoKardex,
     UnidadMedida, AfectacionIGV, TipoKardex,
 )
@@ -22,7 +22,7 @@ __all__ = [
     "Suscripcion", "PagoSuscripcion", "OperacionDiaria", "EstadoSuscripcion",
     "Cliente", "MovimientoCliente", "TipoMovimiento", "EstadoCliente",
     "Proveedor", "MovimientoProveedor", "DetalleCompra", "TipoMovimientoProveedor",
-    "AplicacionPago", "ProductoProveedor", "HistorialPrecio",
+    "AplicacionPago", "ProductoProveedor", "HistorialPrecio", "AliasProducto",
     "ConfiguracionSistema", "ConfiguracionNegocio", "SesionUsuario",
     "Categoria", "Producto", "MovimientoKardex", "UnidadMedida", "AfectacionIGV", "TipoKardex",
     "Venta", "DetalleVenta", "TipoPago", "MetodoPago", "EstadoVenta", "PagoVenta", "CambioVenta",

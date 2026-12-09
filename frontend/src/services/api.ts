@@ -17,6 +17,9 @@ const BASE_URL =
   process.env.EXPO_PUBLIC_API_URL ||
   (__DEV__ ? API_DESARROLLO_LOCAL : API_PRODUCCION);
 
+// [v2.2] Voz: transcribir + interpretar puede pasar de 15 s con señal débil o en frío
+export const VOZ_TIMEOUT = 45000;
+
 export const api = axios.create({
   baseURL: `${BASE_URL}/api/v1`,
   timeout: 15000,
@@ -430,5 +433,30 @@ export const ventasApi = {
   historial: (id: string) => api.get(`/ventas/${id}/historial`),
   solicitudesAnulacion: () => api.get('/ventas', { params: { solicitudes: true } }),
   interpretarVoz: (data: { texto?: string; audio_base64?: string }) =>
-    api.post('/ventas/voz/interpretar', data),
+    api.post('/ventas/voz/interpretar', data, { timeout: VOZ_TIMEOUT }),
+  // [v2.2] Audio como archivo (sin base64: ~33% menos datos y nada que convertir en el celular).
+  // El servidor devuelve los productos ya emparejados con el inventario.
+  voz: (data: { uri?: string; texto?: string }) => {
+    const form = new FormData();
+    if (data.uri) form.append('audio', { uri: data.uri, name: 'venta.m4a', type: 'audio/m4a' } as any);
+    if (data.texto) form.append('texto', data.texto);
+    return api.post<VozVentaRespuesta>('/ventas/voz', form, {
+      headers: { 'Content-Type': 'multipart/form-data' }, timeout: VOZ_TIMEOUT,
+    });
+  },
+  // "Así llaman a este producto": la próxima vez la voz lo encuentra directo
+  aprenderVoz: (alias: string, producto_id: string) => api.post('/ventas/voz/aprender', { alias, producto_id }),
 };
+
+export interface CandidatoVoz { producto_id: string; nombre: string; precio_venta: number }
+export interface ItemVozVenta {
+  nombre_buscado: string;
+  cantidad: number;
+  unidad?: string | null;
+  producto_id?: string | null;
+  producto_nombre?: string | null;
+  precio_venta?: number | null;
+  confianza?: 'alta' | 'media' | 'baja';
+  candidatos?: CandidatoVoz[];
+}
+export interface VozVentaRespuesta { items: ItemVozVenta[]; texto_original: string; fuente?: string }

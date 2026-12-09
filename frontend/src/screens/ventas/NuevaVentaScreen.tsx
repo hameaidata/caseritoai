@@ -21,15 +21,12 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { useFocusEffect } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
-import { Audio } from 'expo-av';
-import { readAsStringAsync, EncodingType } from 'expo-file-system/legacy'; // [v2] SDK 54: la API clásica pasó a /legacy
 import Toast from 'react-native-toast-message';
 
-import { inventarioApi, ventasApi, clientesApi } from '../../services/api';
+import { inventarioApi, ventasApi, clientesApi, ItemVozVenta, CandidatoVoz } from '../../services/api';
 import { EditorPagos, PagosForm, ClienteSel, pagosIniciales, pagosParaEnviar, errorPagos, ajustarPagos } from '../../components/ventas/EditorPagos';
 import { useAuthStore } from '../../store/authStore';
-import { solicitarPermisoMicrofono } from '../../services/permisos';
-import { VOZ_PRESET } from '../../components/common/BotonVoz';
+import { useGrabadorVoz } from '../../hooks/useGrabadorVoz';
 import { emparejarProducto } from '../../utils/matchProducto';
 import { Colors, Typography, Spacing, Radius, moderateScale, Shadow } from '../../theme';
 
@@ -86,11 +83,17 @@ export default function NuevaVentaScreen() {
   const [buscandoProd, setBuscandoProd] = useState(false);
   const [showProdList, setShowProdList] = useState(false);
 
-  // Voz
-  const [grabando, setGrabando] = useState(false);
+  // Voz [v2.2]: mantener para hablar (o tocar), corte por silencio, archivo liviano
   const [interpretando, setInterpretando] = useState(false);
   const [ultimaTranscripcion, setUltimaTranscripcion] = useState('');
-  const recordingRef = useRef<Audio.Recording | null>(null);
+  // Términos dictados que no se encontraron, con las opciones del servidor
+  const [sugerenciasVoz, setSugerenciasVoz] = useState<{ termino: string; cantidad: number; candidatos: CandidatoVoz[] }[]>([]);
+  // Término que se está buscando a mano tras la voz: al elegir el producto se aprende el apodo
+  const aliasPendienteRef = useRef<string | null>(null);
+  const pulsadoEnRef = useRef(0);
+  const enviarVozRef = useRef<() => void>(() => {});
+  const { grabando, segundos: segundosVoz, iniciar: iniciarVoz, detener: detenerVoz } =
+    useGrabadorVoz({ onAutoDetener: () => enviarVozRef.current() });
 
   // Catálogo precargado (con stock) para emparejar lo dictado por voz sin
   // ida-y-vuelta al servidor por cada producto — clave para que sea rápido.
@@ -137,7 +140,7 @@ export default function NuevaVentaScreen() {
 
   useEffect(() => {
     const t = setTimeout(async () => {
-      if (!searchProd.trim()) { setProductos([]); setShowProdList(false); return; }
+      if (!searchProd.trim()) { aliasPendienteRef.current = null; setProductos([]); setShowProdList(false); return; }
       setBuscandoProd(true);
       try {
         const r = await inventarioApi.listarProductos(searchProd);
@@ -153,6 +156,13 @@ export default function NuevaVentaScreen() {
     if (p.precio_pendiente) {
       Toast.show({ type: 'error', text1: `${p.nombre} aún no tiene precio`, text2: 'El administrador debe ponerlo en Productos sin precio' });
       return;
+    }
+    // [v2.2] Lo dictado no se encontró y el vendedor eligió el producto a mano: se aprende el apodo
+    const alias = aliasPendienteRef.current;
+    if (alias) {
+      aliasPendienteRef.current = null;
+      ventasApi.aprenderVoz(alias, p.id).catch(() => {});
+      setSugerenciasVoz(prev => prev.filter(x => x.termino !== alias));
     }
     setLineas(prev => {
       const idx = prev.findIndex(l => l.producto_id === p.id);
@@ -203,99 +213,96 @@ export default function NuevaVentaScreen() {
 
   // ── Voz ──────────────────────────────────────────────────────────────────────
 
-  const iniciarGrabacion = async () => {
-    try {
-      const concedido = await solicitarPermisoMicrofono();
-      if (!concedido) { Toast.show({ type: 'error', text1: 'Permiso de micrófono denegado' }); return; }
-      await Audio.setAudioModeAsync({ allowsRecordingIOS: true, playsInSilentModeIOS: true });
-      // Mismo preset que el módulo de fiados: 44.1kHz mono AAC, afinado para Whisper.
-      const recording = new Audio.Recording();
-      await recording.prepareToRecordAsync(VOZ_PRESET);
-      await recording.startAsync();
-      recordingRef.current = recording;
-      setGrabando(true);
-    } catch {
-      Toast.show({ type: 'error', text1: 'Error al iniciar grabación' });
-    }
+  // Pulsar: empieza a grabar. Soltar tras mantener (>400 ms): envía (mantener para hablar).
+  // Toque corto: sigue grabando hasta otro toque o hasta 1.5 s de silencio (máx. 30 s).
+  const alPulsarMic = () => {
+    if (interpretando) return;
+    if (grabando) { enviarVoz(); return; }
+    pulsadoEnRef.current = Date.now();
+    iniciarVoz().then(ok => {
+      if (!ok) { pulsadoEnRef.current = 0; Toast.show({ type: 'error', text1: 'No se pudo usar el micrófono', text2: 'Revisa el permiso de micrófono' }); }
+    });
   };
 
-  const detenerGrabacion = async () => {
-    if (!recordingRef.current) return;
-    setGrabando(false);
-    setInterpretando(true);
-    try {
-      await recordingRef.current.stopAndUnloadAsync();
-      const uri = recordingRef.current.getURI();
-      recordingRef.current = null;
-      if (!uri) throw new Error('Sin URI');
+  const alSoltarMic = () => {
+    const desde = pulsadoEnRef.current;
+    pulsadoEnRef.current = 0;
+    if (desde && Date.now() - desde > 400) enviarVoz();
+  };
 
-      // Convertir a base64 y pedir la interpretación al backend (Whisper + IA)
-      // en paralelo con asegurar que el catálogo esté cargado — así no se pierde
-      // tiempo esperando uno y luego el otro.
-      const [base64, catalogoInicial] = await Promise.all([
-        uriToBase64(uri),
-        catalogoRef.current.length > 0 ? Promise.resolve(catalogoRef.current) : cargarCatalogo(),
-      ]);
-      const r = await ventasApi.interpretarVoz({ audio_base64: base64 });
-      const items: { nombre_buscado: string; cantidad: number }[] = r.data.items;
+  const productoPorId = async (id: string): Promise<Producto | undefined> => {
+    let p = catalogoRef.current.find(x => x.id === id);
+    if (!p) p = (await cargarCatalogo()).find(x => x.id === id);   // producto creado en otro celular
+    return p;
+  };
+
+  const enviarVoz = async () => {
+    const uri = await detenerVoz();
+    if (!uri) return;                      // ya se estaba enviando (corte automático + toque)
+    setInterpretando(true);
+    setSugerenciasVoz([]);
+    aliasPendienteRef.current = null;
+    try {
+      const r = await ventasApi.voz({ uri });
+      const items: ItemVozVenta[] = r.data.items || [];
       setUltimaTranscripcion(r.data.texto_original || '');
 
       if (items.length === 0) {
-        Toast.show({ type: 'info', text1: 'No entendí productos en ese audio', text2: r.data.texto_original ? `Escuché: "${r.data.texto_original}"` : undefined, visibilityTime: 3000 });
+        Toast.show({ type: 'info', text1: 'No entendí productos en ese audio', text2: r.data.texto_original ? `Escuché: "${r.data.texto_original}"` : 'Habla más cerca del celular', visibilityTime: 3000 });
         return;
       }
 
-      // Si el catálogo no cargó (p. ej. falló la primera petición al abrir la
-      // pantalla), reintenta antes de decidir que "no se encontró" nada —
-      // evita el falso negativo de decir que no hay match cuando en realidad
-      // nunca se pudo comparar contra el inventario.
-      let catalogoActual = catalogoInicial;
-      if (catalogoActual.length === 0) {
-        catalogoActual = await cargarCatalogo();
-      }
-      if (catalogoActual.length === 0) {
-        Toast.show({
-          type: 'error',
-          text1: 'No se pudo cargar tu inventario',
-          text2: 'Revisa tu conexión y vuelve a intentar. Nada se comparó todavía.',
-          visibilityTime: 3500,
-        });
-        return;
-      }
-
-      // Emparejamiento local (instantáneo, sin ida-y-vuelta al servidor por item)
+      // El servidor ya emparejó (apodos aprendidos, código, nombre); si un servidor antiguo
+      // no manda producto_id, se empareja aquí como antes.
       const encontrados: { producto: Producto; cantidad: number }[] = [];
-      const noEncontrados: string[] = [];
+      const pendientes: { termino: string; cantidad: number; candidatos: CandidatoVoz[] }[] = [];
+      const catalogo = catalogoRef.current.length ? catalogoRef.current : await cargarCatalogo();
       for (const item of items) {
-        const producto = emparejarProducto(item.nombre_buscado, catalogoActual);
-        if (producto) encontrados.push({ producto, cantidad: item.cantidad || 1 });
-        else noEncontrados.push(item.nombre_buscado);
+        const cantidad = item.cantidad || 1;
+        let producto: Producto | undefined | null;
+        if (item.producto_id) producto = await productoPorId(item.producto_id);
+        else if (item.producto_id === undefined) producto = emparejarProducto(item.nombre_buscado, catalogo);
+        if (producto) encontrados.push({ producto, cantidad });
+        else pendientes.push({ termino: item.nombre_buscado, cantidad, candidatos: item.candidatos || [] });
       }
 
       encontrados.forEach(({ producto, cantidad }) => agregarLinea(producto, cantidad));
+      setSugerenciasVoz(pendientes);
+      if (pendientes.length) {
+        // Se deja el primer término en el buscador: al elegir el producto se aprende el apodo
+        aliasPendienteRef.current = pendientes[0].termino;
+        if (!pendientes[0].candidatos.length) setSearchProd(pendientes[0].termino);
+      }
 
       if (encontrados.length > 0) {
         Toast.show({
-          type: noEncontrados.length ? 'info' : 'success',
+          type: pendientes.length ? 'info' : 'success',
           text1: `${encontrados.length} producto(s) agregado(s) por voz`,
-          text2: noEncontrados.length ? `No encontrados: ${noEncontrados.join(', ')} — agrégalos con el buscador` : undefined,
-          visibilityTime: 3500,
+          text2: pendientes.length ? `Elige: ${pendientes.map(x => x.termino).join(', ')}` : undefined,
+          visibilityTime: 2500,
         });
       } else {
-        Toast.show({
-          type: 'info',
-          text1: 'No encontré esos productos en tu inventario',
-          text2: `Escuché: "${r.data.texto_original}" — busca "${noEncontrados[0]}" manualmente si el nombre no calza`,
-          visibilityTime: 4000,
-        });
-        setSearchProd(noEncontrados[0] || '');
+        Toast.show({ type: 'info', text1: 'Elige el producto que dijiste', text2: `Escuché: "${r.data.texto_original}"`, visibilityTime: 3000 });
       }
     } catch (e: any) {
       if (e?.manejado) return; // [v2.1] voz agotada: ya se mostró el aviso con su opción
-      Toast.show({ type: 'error', text1: e.response?.data?.detail || 'Error al interpretar voz' });
+      const lento = e?.code === 'ECONNABORTED';
+      Toast.show({ type: 'error', text1: lento ? 'La conexión está lenta' : (e.response?.data?.detail || 'Error al interpretar voz'),
+                   text2: lento ? 'Vuelve a dictar o busca el producto' : undefined });
     } finally {
       setInterpretando(false);
     }
+  };
+  enviarVozRef.current = enviarVoz;
+
+  // "¿Quisiste decir…?": agrega el producto y aprende el apodo para la próxima vez
+  const elegirSugerencia = async (termino: string, cantidad: number, c: CandidatoVoz) => {
+    const p = await productoPorId(c.producto_id);
+    if (!p) return;
+    agregarLinea(p, cantidad);
+    ventasApi.aprenderVoz(termino, p.id).catch(() => {});
+    if (aliasPendienteRef.current === termino) aliasPendienteRef.current = null;
+    setSugerenciasVoz(prev => prev.filter(x => x.termino !== termino));
   };
 
   // ── Controles de carrito ─────────────────────────────────────────────────────
@@ -481,8 +488,10 @@ export default function NuevaVentaScreen() {
           {/* Micrófono */}
           <TouchableOpacity
             style={[styles.micBtn, grabando && styles.micBtnActivo]}
-            onPress={grabando ? detenerGrabacion : iniciarGrabacion}
+            onPressIn={alPulsarMic}
+            onPressOut={alSoltarMic}
             disabled={interpretando}
+            accessibilityLabel={grabando ? 'Detener y enviar' : 'Mantén presionado para dictar la venta'}
           >
             {interpretando
               ? <ActivityIndicator size="small" color={Colors.white} />
@@ -498,7 +507,7 @@ export default function NuevaVentaScreen() {
         {grabando && (
           <View style={styles.grabandoBanner}>
             <View style={styles.grabandoDot} />
-            <Text style={styles.grabandoText}>Grabando... toca detener cuando termines</Text>
+            <Text style={styles.grabandoText}>Escuchando… {segundosVoz}s · se envía solo al dejar de hablar</Text>
           </View>
         )}
         {interpretando && (
@@ -507,6 +516,23 @@ export default function NuevaVentaScreen() {
             <Text style={styles.grabandoText}>Interpretando lo que dijiste...</Text>
           </View>
         )}
+
+        {/* [v2.2] Lo dictado que no se encontró: opciones para elegir (y aprender el apodo) */}
+        {!grabando && !interpretando && sugerenciasVoz.filter(x => x.candidatos.length).map(sg => (
+          <View key={sg.termino} style={styles.sugerenciaBox}>
+            <Text style={styles.sugerenciaTitulo}>¿"{sg.termino}" es…?</Text>
+            <View style={styles.sugerenciaFila}>
+              {sg.candidatos.map(c => (
+                <TouchableOpacity key={c.producto_id} style={styles.sugerenciaChip} onPress={() => elegirSugerencia(sg.termino, sg.cantidad, c)}>
+                  <Text style={styles.sugerenciaChipText} numberOfLines={1}>{c.nombre}</Text>
+                </TouchableOpacity>
+              ))}
+              <TouchableOpacity style={styles.sugerenciaChip} onPress={() => { aliasPendienteRef.current = sg.termino; setSearchProd(sg.termino); }}>
+                <Ionicons name="search" size={moderateScale(13)} color={Colors.primary} />
+              </TouchableOpacity>
+            </View>
+          </View>
+        ))}
 
         {/* Última transcripción — para verificar qué entendió la IA */}
         {!!ultimaTranscripcion && !grabando && !interpretando && (
@@ -660,10 +686,6 @@ export default function NuevaVentaScreen() {
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
-async function uriToBase64(uri: string): Promise<string> {
-  // En Expo, usamos FileSystem para leer como base64
-  return readAsStringAsync(uri, { encoding: EncodingType.Base64 });
-}
 
 // ─── Estilos ──────────────────────────────────────────────────────────────────
 
@@ -710,6 +732,12 @@ const styles = StyleSheet.create({
     ...Shadow.sm,
   },
   micBtnActivo: { backgroundColor: Colors.danger },
+  sugerenciaBox: { marginTop: Spacing.sm, padding: Spacing.sm, borderRadius: Radius.md, backgroundColor: Colors.primaryLight },
+  sugerenciaTitulo: { fontSize: Typography.sm, color: Colors.textPrimary, fontWeight: Typography.medium, marginBottom: Spacing.xs },
+  sugerenciaFila: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.xs },
+  sugerenciaChip: { flexDirection: 'row', alignItems: 'center', maxWidth: '100%', paddingHorizontal: Spacing.sm, paddingVertical: 6,
+                    borderRadius: Radius.full, backgroundColor: Colors.white, borderWidth: 1, borderColor: Colors.primary },
+  sugerenciaChipText: { fontSize: Typography.sm, color: Colors.primary },
   grabandoBanner: {
     flexDirection: 'row', alignItems: 'center', gap: Spacing.sm,
     backgroundColor: Colors.dangerLight, borderRadius: Radius.md, padding: Spacing.sm,

@@ -375,6 +375,29 @@ Regla: **el costo se actualiza solo; el precio de venta lo pone siempre el admin
 - **Reportes:** el desglose por método de pago, el registro de ventas (p. ej. "Efectivo + Yape") y los ingresos de contado usan las partes reales del pago. El fiado parcial cuenta como crédito.
 - Pruebas: `tests/test_ventas_correcciones_v2.py`.
 
+## 1.17 Venta por voz rápida, clara y liviana — v2.2
+
+Objetivo: dictar una venta y verla en el carrito en 1–3 s, con menos datos y menos batería.
+
+| # | Cambio | Dónde |
+|---|---|---|
+| 1 | Espera de 45 s para la voz (antes 15 s: con señal débil se cortaba) | `frontend/src/services/api.ts` (`VOZ_TIMEOUT`) |
+| 2 | Grabación 16 kHz mono AAC a 32 kbps (~4 KB/s, antes ~8 KB/s a 44.1 kHz) | `frontend/src/hooks/useGrabadorVoz.ts` |
+| 3 | Audio como archivo (`POST /ventas/voz`, multipart), sin base64 (~33% menos datos) | `endpoints/ventas.py`, `api.ts` |
+| 4 | La transcripción recibe los nombres de los productos del negocio (los más vendidos de 60 días al final), guardados 5 min por negocio | `services/voz_ventas.py` (`contexto`) |
+| 5 | Intérprete por reglas en el servidor ("dos inca kola y medio kilo de arroz"): sin segunda llamada a la IA. La IA de texto solo entra con precios dichos, correcciones ("no, mejor tres"), quitar productos o términos no encontrados | `voz_ventas.py` (`interpretar_reglas`, `procesar`) |
+| 6 | Cliente de OpenAI reutilizado entre ventas (conexión abierta; 30 s de espera, 1 reintento) | `voz_service.py` (`get_openai_client`) |
+| 7 | Emparejamiento en el servidor: apodo aprendido → código → nombre → palabras (plurales, medidas "1 litro" = "1L", "coca cola" = "Cocacola", parecidos "vitorio" ≈ "vittorio"); los productos sin precio de venta no se ofrecen. Si no se encuentra, la app muestra "¿… es?" con opciones; al elegir (o buscar y elegir) se aprende el apodo (`POST /ventas/voz/aprender`, tabla `alias_productos`) | `voz_ventas.py`, migración `0021` |
+| 8 | Mantener presionado para hablar (soltar = enviar) o toque corto; se envía solo tras 1.5 s de silencio o a los 30 s | `NuevaVentaScreen.tsx`, `useGrabadorVoz.ts` |
+| 9 | Modelo de transcripción `gpt-transcribe` (si existe en `modelos_ia`); si OpenAI no lo tiene disponible para la clave, se usa `whisper-1` automáticamente | migración `0021`, `voz_service.py` (`transcribir_bytes`) |
+
+- `POST /ventas/voz/interpretar` (base64) sigue funcionando para las apps sin actualizar y usa el mismo flujo; ahora responde también `producto_id`, `confianza`, `candidatos` y `fuente` (`reglas` | `ia`).
+- Un texto simple (`texto` sin audio) que las reglas entienden no consume IA ni minutos de voz.
+- La migración `0021` cambia `modelo_transcripcion` a `gpt-transcribe` con el trigger de precios de planes desactivado, para no recalcular los precios automáticos.
+- Pruebas: `tests/test_voz_ventas_v2.py`.
+
+---
+
 ## 2. Pipeline backend (`.github/workflows/deploy-caseritoai.yml`)
 
 | # | Cambio | Por qué |

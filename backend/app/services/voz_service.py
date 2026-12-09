@@ -104,9 +104,29 @@ async def get_openai_api_key(negocio_id: UUID | None, db: AsyncSession | None) -
     return settings.OPENAI_API_KEY
 
 
+# [v2.2] Un cliente por clave y por event loop: reutiliza la conexión HTTPS con OpenAI
+# entre pedidos (se ahorra el saludo TLS, ~0.3 s). Se separa por loop porque un
+# cliente httpx no puede usarse desde otro event loop (pasa en las pruebas).
+_CLIENTES: dict[tuple[str, int], AsyncOpenAI] = {}
+MODELO_RESPALDO_TRANSCRIPCION = "whisper-1"
+
+
 def get_openai_client(api_key: str) -> AsyncOpenAI:
-    """Crea un cliente AsyncOpenAI a partir de la clave resuelta (negocio → sistema → .env)."""
-    return AsyncOpenAI(api_key=api_key)
+    """Cliente AsyncOpenAI para la clave resuelta (negocio → sistema → .env), reutilizado
+    (la conexión queda abierta entre ventas). Espera amplia porque compras lee facturas con
+    imagen; la venta por voz usa su propia espera corta con `with_options`."""
+    import asyncio
+    try:
+        loop_id = id(asyncio.get_running_loop())
+    except RuntimeError:
+        return AsyncOpenAI(api_key=api_key, timeout=180)
+    clave = (api_key, loop_id)
+    cliente = _CLIENTES.get(clave)
+    if cliente is None:
+        if len(_CLIENTES) > 20:          # loops viejos: no acumular clientes
+            _CLIENTES.clear()
+        cliente = _CLIENTES[clave] = AsyncOpenAI(api_key=api_key, timeout=180)
+    return cliente
 
 
 def error_voz_http(e: Exception, accion: str = "procesar la voz") -> Exception:
@@ -198,34 +218,57 @@ def _nombre_por_formato(b: bytes) -> str:
 
 
 async def transcribir_audio(client: AsyncOpenAI, audio_base64: str, modelo: str = "whisper-1",
-                            ctx: "ContextoIA | None" = None) -> str:
-    """
-    Transcribe un audio en base64 (m4a) a texto en español.
-    Reutilizable por cualquier módulo que capture voz (clientes, proveedores, ventas).
-    """
-    audio_bytes = base64.b64decode(audio_base64)
+                            ctx: "ContextoIA | None" = None, prompt: str | None = None) -> str:
+    """Transcribe un audio en base64 (versión anterior de la app)."""
+    return await transcribir_bytes(client, base64.b64decode(audio_base64), modelo, ctx, prompt)
+
+
+async def _transcribir(client: AsyncOpenAI, audio_bytes: bytes, modelo: str, prompt: str):
     buf = io.BytesIO(audio_bytes)
     buf.name = _nombre_por_formato(audio_bytes)
-    segundos = duracion_audio(audio_bytes)
-
     if modelo == "whisper-1" or modelo.startswith("gpt-4o"):
-        transcript = await client.audio.transcriptions.create(
+        return await client.audio.transcriptions.create(
             model=modelo,
             file=buf,
             language="es",                 # español forzado
             response_format="text",        # más rápido que json
-            prompt=WHISPER_PROMPT,         # contexto bodega peruana
+            prompt=prompt,                 # contexto: tipo de negocio y sus productos
             temperature=0,                 # sin creatividad = más literal y preciso
         )
-    else:
-        # gpt-transcribe y sucesores: `languages` (lista) en vez de `language`.
-        # Si el modelo rechaza el contexto (prompt), se reintenta solo con lo mínimo.
-        try:
-            transcript = await client.audio.transcriptions.create(
-                model=modelo, file=buf, prompt=WHISPER_PROMPT, extra_body={"languages": ["es"]})
-        except openai.BadRequestError:
-            buf.seek(0)
-            transcript = await client.audio.transcriptions.create(model=modelo, file=buf)
+    # gpt-transcribe y sucesores: `languages` (lista) en vez de `language`.
+    # Si el modelo rechaza el contexto (prompt), se reintenta solo con lo mínimo.
+    try:
+        return await client.audio.transcriptions.create(
+            model=modelo, file=buf, prompt=prompt, extra_body={"languages": ["es"]})
+    except openai.BadRequestError as e:
+        if "model" in str(e).lower() and "prompt" not in str(e).lower():
+            raise
+        buf.seek(0)
+        return await client.audio.transcriptions.create(model=modelo, file=buf)
+
+
+async def transcribir_bytes(client: AsyncOpenAI, audio_bytes: bytes, modelo: str = "whisper-1",
+                            ctx: "ContextoIA | None" = None, prompt: str | None = None) -> str:
+    """
+    Transcribe audio (m4a de la app; también wav/ogg/webm/mp3) a texto en español.
+    [v2.2] `prompt`: nombres de los productos del negocio (mejora marcas y nombres).
+    Si el modelo configurado no existe o no está disponible para la clave, se usa
+    whisper-1 para que la venta por voz nunca se caiga por un cambio de modelo.
+    """
+    if not audio_bytes:
+        return ""
+    segundos = duracion_audio(audio_bytes)
+    prompt = (prompt or WHISPER_PROMPT)[:900]
+    usado = modelo
+    try:
+        transcript = await _transcribir(client, audio_bytes, modelo, prompt)
+    except (openai.NotFoundError, openai.PermissionDeniedError, openai.BadRequestError) as e:
+        if modelo == MODELO_RESPALDO_TRANSCRIPCION:
+            raise
+        logging.getLogger("voz").warning("Modelo de transcripción %s no disponible (%s); se usa %s",
+                                         modelo, str(e)[:200], MODELO_RESPALDO_TRANSCRIPCION)
+        usado = MODELO_RESPALDO_TRANSCRIPCION
+        transcript = await _transcribir(client, audio_bytes, usado, prompt)
 
     texto = transcript if isinstance(transcript, str) else getattr(transcript, "text", "") or ""
     usage = getattr(transcript, "usage", None)
@@ -234,6 +277,7 @@ async def transcribir_audio(client: AsyncOpenAI, audio_base64: str, modelo: str 
     if ctx is not None:
         ctx.segundos_audio += segundos
         ctx.transcribio = True
+        ctx.modelo_transcripcion = usado   # el consumo se cobra con el modelo realmente usado
     return texto.strip()
 
 

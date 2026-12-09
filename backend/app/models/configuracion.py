@@ -48,7 +48,7 @@ class ConfiguracionSistema(Base):
     # `cuentas_culqi` (app/models/plan.py, migración 0014).
     # Modelos de OpenAI en uso: se cambian desde la app sin desplegar (OpenAI
     # apaga gpt-4o/gpt-4o-mini el 14-ene-2027 y whisper-1 el 26-feb-2027).
-    modelo_transcripcion: Mapped[str] = mapped_column(String(60), default="whisper-1", server_default="whisper-1")
+    modelo_transcripcion: Mapped[str] = mapped_column(String(60), default="gpt-transcribe", server_default="gpt-transcribe")
     modelo_interpretacion: Mapped[str] = mapped_column(String(60), default="gpt-4o-mini", server_default="gpt-4o-mini")
     # Plan que se activa COMPLETO durante la prueba gratuita (dispositivos y
     # minutos de voz). Al terminar la prueba se corta y se ofrece el plan.

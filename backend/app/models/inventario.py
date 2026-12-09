@@ -166,3 +166,18 @@ class HistorialPrecio(Base):
     costo_unitario: Mapped[float] = mapped_column(Numeric(12, 4), nullable=True)  # costo al momento
     origen: Mapped[str] = mapped_column(String(10))   # COMPRA | EXCEL | MANUAL
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class AliasProducto(Base):
+    """[v2.2] Cómo llama el negocio a un producto al dictar ("gaseosa" → Inca Kola 500ml).
+    Se aprende cuando el vendedor corrige lo que la voz no encontró."""
+    __tablename__ = "alias_productos"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    negocio_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("negocios.id"), index=True)
+    alias: Mapped[str] = mapped_column(String(120))
+    producto_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("productos.id"), index=True)
+    usos: Mapped[int] = mapped_column(Integer, default=1, server_default=text("1"))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+    __table_args__ = (Index("ux_alias_productos", "negocio_id", "alias", unique=True),)
