@@ -16,7 +16,6 @@ from app.schemas.cliente import (
 )
 from app.api.v1.deps import get_current_usuario
 from app.middleware.suscripcion import verificar_limite_operacion, registrar_operacion
-from app.services.voz_service import procesar_voz
 from app.services.reporte_service import generar_pdf_cliente
 from app.services.realtime_service import notificar_negocio
 
@@ -332,32 +331,33 @@ async def interpretar_voz(
     current_user: Usuario = Depends(get_current_usuario),
     db: AsyncSession = Depends(get_db),
 ):
-    """Transcribe y/o interpreta audio/texto sin guardar nada. El usuario confirma antes de guardar."""
+    """Transcribe y/o interpreta audio/texto sin guardar nada. El usuario confirma antes de guardar.
+    [v2.2] Reconoce los productos del inventario: si no se dice el precio, usa el precio de venta."""
+    import base64
+    import binascii
+
+    from app.services import voz_ventas
+    from app.services.voz_service import error_voz_http
+
+    if not data.texto and not data.audio_base64:
+        raise HTTPException(400, "Debes enviar texto o audio")
+    audio = None
+    if data.audio_base64 and not data.texto:
+        try:
+            audio = base64.b64decode(data.audio_base64.split(",")[-1])
+        except (binascii.Error, ValueError):
+            raise HTTPException(400, "El audio no es válido") from None
     try:
-        resultado = await procesar_voz(
-            audio_base64=data.audio_base64,
-            texto=data.texto,
-            contexto="cliente",
-            negocio_id=current_user.negocio_id,
-            db=db,
-            usuario=current_user,  # [v2.1] minutos de voz del plan + registro de consumo
-        )
+        resultado = await voz_ventas.procesar_fiado(db, current_user, audio, data.texto)
+    except HTTPException:
+        raise
     except Exception as e:
-        from app.services.voz_service import error_voz_http
         raise error_voz_http(e) from None  # [v2.1] mensaje claro (sin saldo, clave inválida...)
 
     if resultado.get("error"):
         raise HTTPException(status_code=422, detail=resultado["error"])
-
-    items = [
-        ItemVoz(
-            descripcion=i.get("descripcion", "") or "",
-            monto=float(i.get("monto", 0) or 0),
-            confianza=i.get("confianza", "baja"),
-        )
-        for i in resultado.get("items", [])
-    ]
-    return VozInterpretado(items=items, transcripcion=resultado.get("transcripcion", "") or "")
+    return VozInterpretado(items=[ItemVoz(**i) for i in resultado.get("items", [])],
+                           transcripcion=resultado.get("transcripcion", "") or "")
 
 
 @router.delete("/{cliente_id}", status_code=204)

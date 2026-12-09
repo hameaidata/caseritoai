@@ -33,7 +33,13 @@ interface ItemEditable {
   productoNombre: string | null;
   stockDisponible: number;
   cantidadProducto: string;   // cantidad del producto vinculado (editable), default '1'
+  // [v2.2] Precio de venta del inventario: si el monto lo puso el sistema (no se dijo
+  // el precio), al cambiar la cantidad o el producto el monto se recalcula.
+  precioUnitario: number | null;
+  montoAuto: boolean;
 }
+
+const redondear = (n: number) => Math.round(n * 100) / 100;
 
 export default function MovimientoScreen() {
   const { id, tipo: tipoParam, entidad = 'cliente', saldoActual } = useLocalSearchParams<{
@@ -93,14 +99,35 @@ export default function MovimientoScreen() {
           productoNombre: null,
           stockDisponible: 0,
           cantidadProducto: '1',
+          precioUnitario: null,
+          montoAuto: false,
         };
+        // [v2.2] El servidor ya reconoció el producto (apodos, código, nombre) y, si no se
+        // dijo el precio, puso el precio de venta × cantidad.
+        if (esFiadoCliente && item.producto_id) {
+          const enCatalogo = catalogoRef.current.find(p => p.id === item.producto_id);
+          const cantidad = Number(item.cantidad) || 1;
+          const precio = item.precio_unitario != null ? Number(item.precio_unitario) : (enCatalogo ? Number(enCatalogo.precio_venta) : null);
+          base.productoId = item.producto_id;
+          base.productoNombre = item.producto_nombre || enCatalogo?.nombre || base.descripcion;
+          base.stockDisponible = enCatalogo?.stock_actual ?? 0;
+          base.cantidadProducto = String(cantidad);
+          base.precioUnitario = precio;
+          base.montoAuto = precio != null && Number(item.monto) === redondear(precio * cantidad);
+          return base;
+        }
         // Intenta vincular automáticamente contra el inventario (solo fiados de cliente)
-        if (esFiadoCliente && base.descripcion) {
+        if (esFiadoCliente && base.descripcion && item.producto_id === undefined) {
           const match = emparejarProducto(base.descripcion, catalogoRef.current);
           if (match) {
             base.productoId = match.id;
             base.productoNombre = match.nombre;
             base.stockDisponible = match.stock_actual;
+            base.precioUnitario = Number(match.precio_venta) || null;
+            if (!base.monto && base.precioUnitario) {     // servidor antiguo: precio del inventario
+              base.monto = String(redondear(base.precioUnitario));
+              base.montoAuto = true;
+            }
           }
         }
         return base;
@@ -121,24 +148,41 @@ export default function MovimientoScreen() {
   };
 
   const actualizarItem = (index: number, campo: 'descripcion' | 'monto' | 'cantidadProducto', valor: string) => {
-    setItems(prev => prev.map((item, i) => i === index ? { ...item, [campo]: valor } : item));
+    setItems(prev => prev.map((item, i) => {
+      if (i !== index) return item;
+      if (campo === 'monto') return { ...item, monto: valor, montoAuto: false };   // lo escribió el usuario
+      if (campo === 'cantidadProducto' && item.montoAuto && item.precioUnitario) {
+        const cant = parseFloat(valor.replace(',', '.'));
+        return { ...item, cantidadProducto: valor, monto: cant > 0 ? String(redondear(item.precioUnitario * cant)) : item.monto };
+      }
+      return { ...item, [campo]: valor };
+    }));
   };
 
   const vincularProducto = (index: number, producto: ProductoBase) => {
-    setItems(prev => prev.map((item, i) => i === index ? {
-      ...item,
-      productoId: producto.id,
-      productoNombre: producto.nombre,
-      stockDisponible: producto.stock_actual,
-      cantidadProducto: item.cantidadProducto || '1',
-    } : item));
+    setItems(prev => prev.map((item, i) => {
+      if (i !== index) return item;
+      const precio = Number(producto.precio_venta) || null;
+      const cantidad = parseFloat(item.cantidadProducto) || 1;
+      // Sin monto (o con monto puesto por el sistema): se usa el precio de venta del inventario
+      const usarPrecio = precio != null && (!item.monto || parseFloat(item.monto) <= 0 || item.montoAuto);
+      return {
+        ...item,
+        productoId: producto.id,
+        productoNombre: producto.nombre,
+        stockDisponible: producto.stock_actual,
+        cantidadProducto: item.cantidadProducto || '1',
+        precioUnitario: precio,
+        ...(usarPrecio ? { monto: String(redondear(precio! * cantidad)), montoAuto: true } : {}),
+      };
+    }));
     setBuscandoIdx(null);
     setBusquedaProducto('');
   };
 
   const desvincularProducto = (index: number) => {
     setItems(prev => prev.map((item, i) => i === index ? {
-      ...item, productoId: null, productoNombre: null, stockDisponible: 0,
+      ...item, productoId: null, productoNombre: null, stockDisponible: 0, precioUnitario: null, montoAuto: false,
     } : item));
   };
 
@@ -154,6 +198,7 @@ export default function MovimientoScreen() {
     setItems(prev => [...prev, {
       descripcion: '', monto: '', confianza: 'alta', activo: true,
       productoId: null, productoNombre: null, stockDisponible: 0, cantidadProducto: '1',
+      precioUnitario: null, montoAuto: false,
     }]);
   };
 
@@ -314,7 +359,9 @@ export default function MovimientoScreen() {
                tipoParam === 'PAGO' ? '¿Cuánto pagó?' : '¿Qué compraste?'}
             </Text>
             <Text style={styles.instruccionHint}>
-              Habla de corrido: "arroz 2 kilos 5 soles, azúcar 1 kilo 3 soles..."
+              {esFiadoCliente
+                ? 'Mantén presionado y di: "1 kilo de arroz y 2 inca kola" (el precio sale del inventario)'
+                : 'Mantén presionado y habla de corrido: "arroz 2 kilos 5 soles, azúcar 1 kilo 3 soles..."'}
             </Text>
             {cargandoVoz ? (
               <View style={styles.procesando}>
@@ -414,7 +461,7 @@ export default function MovimientoScreen() {
                         <View style={styles.vinculoChip}>
                           <Ionicons name="cube" size={moderateScale(14)} color={Colors.primary} />
                           <Text style={styles.vinculoChipText} numberOfLines={1}>
-                            {item.productoNombre} · stock: {item.stockDisponible}
+                            {item.productoNombre}{item.precioUnitario != null ? ` · S/${item.precioUnitario.toFixed(2)} c/u` : ''} · stock: {item.stockDisponible}
                           </Text>
                           <TextInput
                             style={styles.vinculoCantidad}

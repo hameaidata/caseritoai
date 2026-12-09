@@ -119,6 +119,11 @@ class ItemVoz(BaseModel):
     descripcion: str
     monto: float
     confianza: str  # "alta" | "media" | "baja"
+    # [v2.2] Producto del inventario reconocido: si no se dijo el precio, monto = precio de venta × cantidad
+    producto_id: Optional[str] = None
+    producto_nombre: Optional[str] = None
+    cantidad: float = 1
+    precio_unitario: Optional[float] = None
 
 
 class VozInterpretado(BaseModel):

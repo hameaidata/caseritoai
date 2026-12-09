@@ -213,3 +213,34 @@ def test_respaldo_whisper_si_el_modelo_no_existe(monkeypatch):
     assert r.status_code == 200 and r.json()["items"][0]["nombre_buscado"] == "pan"
     assert [k["model"] for k in falso.transcripciones] == ["gpt-transcribe", "whisper-1"]
     assert grande.status_code == 413 and vacio.status_code == 400
+
+
+# ── Fiados por voz: precio del inventario ──────────────────────────────────
+
+@con_bd
+def test_fiado_por_voz_toma_el_precio_del_inventario(monkeypatch):
+    falso = _Falso("un kilo de arroz y dos inca kola")
+    _usar(monkeypatch, falso)
+    ia = _Falso("arroz cinco soles y un pan",
+                '{"items": [{"descripcion": "Arroz 1 kg", "monto": 5, "producto": "arroz", "cantidad": 1, "confianza": "alta"},'
+                ' {"descripcion": "Pan", "monto": 0, "producto": "pan", "cantidad": 1, "confianza": "baja"},'
+                ' {"descripcion": "Pago", "monto": 20, "producto": "", "cantidad": 1, "confianza": "alta"}]}')
+
+    async def go():
+        async with await _cliente() as c:
+            h, ids = await _tienda(c)
+            audio = base64.b64encode(AUDIO).decode()
+            simple = await c.post(f"{V}/clientes/voz/interpretar", headers=h, json={"audio_base64": audio})
+            _usar(monkeypatch, ia)
+            con_precio = await c.post(f"{V}/clientes/voz/interpretar", headers=h, json={"audio_base64": audio})
+            return simple, con_precio, ids
+    simple, con_precio, ids = asyncio.run(go())
+    assert simple.status_code == 200, simple.text
+    a, b = simple.json()["items"]
+    assert falso.completados == 0                              # reglas: sin IA de texto
+    assert (a["producto_id"], a["cantidad"], a["monto"]) == (ids["Arroz Costeño 1kg"], 1, 5)
+    assert (b["producto_id"], b["cantidad"], b["monto"]) == (ids["Inca Kola 500ml"], 2, 6)
+    arroz, pan, pago = con_precio.json()["items"]
+    assert arroz["monto"] == 5 and arroz["producto_id"] == ids["Arroz Costeño 1kg"]   # precio dicho: se respeta
+    assert pan["monto"] == 0.3 and pan["producto_id"] == ids["Pan francés"]          # no dicho: del inventario
+    assert pago["monto"] == 20 and pago["producto_id"] is None

@@ -504,6 +504,9 @@ export default function NuevaVentaScreen() {
           </TouchableOpacity>
         </View>
 
+        {!grabando && !interpretando && lineas.length === 0 && (
+          <Text style={styles.hintVoz}>🎤 Mantén presionado el micrófono, di la venta y suelta. Ej.: "dos inca kola y medio kilo de arroz"</Text>
+        )}
         {grabando && (
           <View style={styles.grabandoBanner}>
             <View style={styles.grabandoDot} />
@@ -732,6 +735,7 @@ const styles = StyleSheet.create({
     ...Shadow.sm,
   },
   micBtnActivo: { backgroundColor: Colors.danger },
+  hintVoz: { marginTop: Spacing.xs, fontSize: Typography.xs, color: Colors.textSecondary },
   sugerenciaBox: { marginTop: Spacing.sm, padding: Spacing.sm, borderRadius: Radius.md, backgroundColor: Colors.primaryLight },
   sugerenciaTitulo: { fontSize: Typography.sm, color: Colors.textPrimary, fontWeight: Typography.medium, marginBottom: Spacing.xs },
   sugerenciaFila: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.xs },

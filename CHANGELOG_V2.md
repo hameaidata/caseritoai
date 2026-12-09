@@ -394,6 +394,8 @@ Objetivo: dictar una venta y verla en el carrito en 1–3 s, con menos datos y m
 - `POST /ventas/voz/interpretar` (base64) sigue funcionando para las apps sin actualizar y usa el mismo flujo; ahora responde también `producto_id`, `confianza`, `candidatos` y `fuente` (`reglas` | `ia`).
 - Un texto simple (`texto` sin audio) que las reglas entienden no consume IA ni minutos de voz.
 - La migración `0021` cambia `modelo_transcripcion` a `gpt-transcribe` con el trigger de precios de planes desactivado, para no recalcular los precios automáticos.
+- **Corrección (mismo día):** mantener para hablar también en fiados, proveedores y compras (`BotonVoz` usa `useGrabadorVoz`); el corte por silencio se mide contra el ruido del local (12 dB sobre el fondo = voz), no con un umbral fijo que en una bodega ruidosa no cortaba nunca.
+- **Fiados por voz con precio del inventario:** "1 kilo de arroz" → producto vinculado (descuenta stock / kárdex) y monto = precio de venta × cantidad. Si se dice el precio, se respeta. Al cambiar la cantidad o vincular un producto a mano, el monto se recalcula (si no lo escribió el usuario). `voz_ventas.procesar_fiado`, `POST /clientes/voz/interpretar`, `MovimientoScreen.tsx`.
 - Pruebas: `tests/test_voz_ventas_v2.py`.
 
 ---

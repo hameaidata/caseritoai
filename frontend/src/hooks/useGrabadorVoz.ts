@@ -40,7 +40,11 @@ export const VOZ_PRESET_LIGERO: Audio.RecordingOptions = {
 export const SILENCIO_MS = 1500;
 export const MAXIMO_MS = 30000;
 const INTERVALO_MS = 200;
-const UMBRAL_VOZ_DB = -42;     // por encima: se está hablando (ruido de bodega suele quedar debajo)
+// El silencio se mide contra el ruido del propio local (radio, calle, refrigeradora):
+// "hablando" = 12 dB sobre el ruido de fondo; "silencio" = volver a menos de 8 dB sobre él.
+const SOBRE_RUIDO_VOZ_DB = 12;
+const SOBRE_RUIDO_SILENCIO_DB = 8;
+const VOZ_SEGURA_DB = -20;      // tan fuerte que siempre es voz
 
 interface Opciones {
   /** Se llama cuando el grabador se detuvo solo (silencio o tiempo máximo). */
@@ -82,14 +86,19 @@ export function useGrabadorVoz({ onAutoDetener }: Opciones) {
         await rec.prepareToRecordAsync(VOZ_PRESET_LIGERO);
         let hablo = false;
         let ultimoSonido = Date.now();
+        let ruido: number | null = null;
         rec.setProgressUpdateInterval(INTERVALO_MS);
         rec.setOnRecordingStatusUpdate((st) => {
           if (!st.isRecording || deteniendoRef.current) return;
           const ms = st.durationMillis || 0;
           setSegundos(Math.floor(ms / 1000));
-          if (typeof st.metering === 'number' && st.metering > UMBRAL_VOZ_DB) {
-            hablo = true;
-            ultimoSonido = Date.now();
+          const nivel = st.metering;
+          if (typeof nivel === 'number' && nivel > -160) {
+            // Ruido de fondo: baja rápido al nivel más bajo, sube muy lento (la voz no lo arrastra)
+            ruido = ruido === null || nivel < ruido ? nivel : ruido + (nivel - ruido) * 0.02;
+            const esVoz = nivel > VOZ_SEGURA_DB || nivel > ruido + SOBRE_RUIDO_VOZ_DB;
+            if (esVoz) hablo = true;
+            if (esVoz || (hablo && nivel > ruido + SOBRE_RUIDO_SILENCIO_DB)) ultimoSonido = Date.now();
           }
           const silencio = hablo && Date.now() - ultimoSonido >= SILENCIO_MS;
           if (silencio || ms >= MAXIMO_MS) autoRef.current();

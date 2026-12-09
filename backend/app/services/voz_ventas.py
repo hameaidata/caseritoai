@@ -413,3 +413,92 @@ async def procesar(db, usuario, audio: bytes | None, texto: str | None) -> Resul
     if reglas and _encontrados(reglas) >= _encontrados(ia):
         return ResultadoVoz(reglas, texto, "reglas")
     return ResultadoVoz(ia, texto, "ia")
+
+
+# ── 6. Fiados por voz: el precio sale del inventario ────────────────────────
+
+_NO_PRODUCTO = {"pago", "abono", "adelanto", "pago a cuenta", "deuda", "prestamo", "efectivo", "vuelto"}
+
+INSTRUCCIONES_FIADO = """
+ADEMÁS, en cada item agrega:
+- "producto": el nombre simple del producto, sin cantidad ni precio (ej. "arroz", "inca kola"). Vacío si es un pago.
+- "cantidad": número ("un kilo" = 1, "medio" = 0.5, "docena" = 12, sin cantidad = 1).
+Si NO se dice el precio, pon monto: 0 (el sistema usa el precio de venta del inventario). NUNCA inventes un precio.
+Si el producto se parece a uno de esta lista, usa ese nombre exacto en "producto": {lista}"""
+
+
+def _item_fiado(nombre: str, cantidad: float, monto: float, confianza: str, cat: _Catalogo) -> dict:
+    item = {"descripcion": nombre[:1].upper() + nombre[1:], "monto": round(max(monto, 0), 2),
+            "confianza": confianza if confianza in ("alta", "media", "baja") else "media",
+            "producto_id": None, "producto_nombre": None, "cantidad": cantidad or 1, "precio_unitario": None}
+    if not nombre or _norm(nombre) in _NO_PRODUCTO:
+        return item
+    p, puntaje, _ = emparejar(nombre, cat)
+    if not p:
+        return item
+    precio = float(p.precio_venta or 0)
+    item.update(producto_id=str(p.id), producto_nombre=p.nombre, precio_unitario=precio, descripcion=p.nombre)
+    if item["monto"] <= 0 and precio > 0:            # no dijo el precio: el del inventario
+        item["monto"] = round(precio * item["cantidad"], 2)
+        item["confianza"] = "alta" if puntaje >= 85 else "media"
+    return item
+
+
+async def procesar_fiado(db, usuario, audio: bytes | None, texto: str | None) -> dict:
+    """Voz de fiados/pagos de clientes. "1 kilo de arroz" → Arroz 1kg con su precio de venta.
+    Si se dice el precio ("arroz 5 soles"), se respeta lo dicho."""
+    from app.services.voz_service import SYSTEM_PROMPT, completar_json, sesion_ia, transcribir_bytes
+
+    negocio_id = usuario.negocio_id
+    prompt, populares = await contexto(db, negocio_id)
+    cat = await catalogo(db, negocio_id, populares)
+    texto = (texto or "").strip()
+
+    def por_reglas(t: str) -> list[dict] | None:
+        reglas = interpretar_reglas(t)
+        if not reglas:
+            return None
+        items = [_item_fiado(i.nombre_buscado, i.cantidad, 0, "alta", cat) for i in reglas]
+        return items if all(i["producto_id"] and i["monto"] > 0 for i in items) else None
+
+    if texto and not audio and (r := por_reglas(texto)):
+        return {"items": r, "transcripcion": texto}
+
+    async with sesion_ia(db, usuario, "voz_cliente") as ctx:
+        if hasattr(ctx.client, "with_options"):
+            ctx.client = ctx.client.with_options(timeout=VENTA_TIMEOUT_S, max_retries=1)
+        if audio:
+            texto = await transcribir_bytes(ctx.client, audio, ctx.modelo_transcripcion, ctx, prompt=prompt)
+        if not texto:
+            return {"items": [], "transcripcion": ""}
+        if r := por_reglas(texto):
+            return {"items": r, "transcripcion": texto}
+        nombres = [p.nombre for p in sorted(cat.productos, key=lambda p: -cat.populares.get(p.id, 0))
+                   if not p.precio_pendiente][:80]
+        contenido = await completar_json(ctx, [
+            {"role": "system", "content": SYSTEM_PROMPT + INSTRUCCIONES_FIADO.format(lista="; ".join(nombres))},
+            {"role": "user", "content": f"Contexto: cliente.\nTranscripción: {texto[:1000]}"}], max_tokens=700)
+    try:
+        datos = json.loads(contenido)
+    except (json.JSONDecodeError, TypeError):
+        return {"items": [], "transcripcion": texto, "error": "Respuesta inválida del modelo"}
+    crudos = datos.get("items") if isinstance(datos, dict) else None
+    if crudos is None and isinstance(datos, dict):
+        crudos = [datos]
+    items = []
+    for i in crudos or []:
+        if not isinstance(i, dict):
+            continue
+        try:
+            monto = float(i.get("monto") or 0)
+            cantidad = float(i.get("cantidad") or 1)
+        except (TypeError, ValueError):
+            monto, cantidad = 0.0, 1.0
+        if not 0 < cantidad <= 500:
+            cantidad = 1.0
+        nombre = str(i.get("producto") or "").strip() or str(i.get("descripcion") or "").strip()
+        it = _item_fiado(nombre, cantidad, monto, str(i.get("confianza") or "media"), cat)
+        if not it["producto_id"] and i.get("descripcion"):
+            it["descripcion"] = str(i["descripcion"]).strip()   # se conserva lo que entendió la IA
+        items.append(it)
+    return {"items": items, "transcripcion": texto}

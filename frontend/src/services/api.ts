@@ -170,7 +170,7 @@ export const clientesApi = {
   registrarMovimiento: (id: string, data: { tipo: 'FIADO' | 'PAGO'; monto: number; descripcion?: string; transcripcion_voz?: string; producto_id?: string; cantidad?: number }) =>
     api.post(`/clientes/${id}/movimientos`, data),
   interpretarVoz: (data: { texto?: string; audio_base64?: string }) =>
-    api.post('/clientes/voz/interpretar', data),
+    api.post('/clientes/voz/interpretar', data, { timeout: VOZ_TIMEOUT }),
   reportePdf: (id: string) =>
     api.get(`/clientes/${id}/reporte-pdf`, { responseType: 'blob' }),
   eliminarMovimiento: (clienteId: string, movimientoId: string) =>
@@ -189,7 +189,7 @@ export const proveedoresApi = {
   registrarMovimiento: (id: string, data: { tipo: 'COMPRA' | 'PAGO'; monto: number; descripcion?: string; transcripcion_voz?: string }) =>
     api.post(`/proveedores/${id}/movimientos`, data),
   interpretarVoz: (data: { texto?: string; audio_base64?: string }) =>
-    api.post('/proveedores/voz/interpretar', data),
+    api.post('/proveedores/voz/interpretar', data, { timeout: VOZ_TIMEOUT }),
   eliminarMovimiento: (proveedorId: string, movimientoId: string) =>
     api.delete(`/proveedores/${proveedorId}/movimientos/${movimientoId}`),
   // Corrige descripcion/numero_comprobante de un movimiento YA guardado.

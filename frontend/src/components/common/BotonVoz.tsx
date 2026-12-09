@@ -1,14 +1,14 @@
 /**
- * Botón de micrófono que graba audio y devuelve base64.
- * Muestra animación de onda mientras graba.
+ * Botón de micrófono que graba audio y devuelve base64 (fiados, proveedores, compras).
+ * [v2.2] Mantener para hablar, corte por silencio y grabación liviana (useGrabadorVoz).
  */
-import React, { useState, useRef, memo, useEffect } from 'react';
+import React, { useRef, memo, useEffect } from 'react';
 import { View, TouchableOpacity, Text, StyleSheet, Animated } from 'react-native';
 import { Audio } from 'expo-av';
+import { useGrabadorVoz } from '../../hooks/useGrabadorVoz';
 import { Ionicons } from '@expo/vector-icons';
 import * as FileSystem from 'expo-file-system/legacy'; // [v2] SDK 54: la API clásica pasó a /legacy
 import { Colors, Typography, Spacing, Radius, moderateScale } from '../../theme';
-import { solicitarPermisoMicrofono } from '../../services/permisos';
 import { errorLogger } from '../../services/errorLogger';
 
 // Preset para voz con buena precisión para Whisper:
@@ -44,88 +44,47 @@ interface BotonVozProps {
 }
 
 export const BotonVoz: React.FC<BotonVozProps> = memo(({ onAudioReady, onError, disabled }) => {
-  const [grabando, setGrabando] = useState(false);
-  const recordingRef = useRef<Audio.Recording | null>(null);
+  // [v2.2] Mantener presionado para hablar (soltar = enviar) o toque corto (otro toque o
+  // 1.5 s de silencio = enviar; máximo 30 s). El micrófono nunca queda prendido.
   const pulseAnim = useRef(new Animated.Value(1)).current;
+  const pulsadoEnRef = useRef(0);
+  const terminarRef = useRef<() => void>(() => {});
+  const { grabando, segundos, iniciar, detener } = useGrabadorVoz({ onAutoDetener: () => terminarRef.current() });
 
-  // Cleanup: liberar micrófono si el componente se desmonta mientras graba
   useEffect(() => {
-    return () => {
-      if (recordingRef.current) {
-        recordingRef.current.stopAndUnloadAsync().catch(() => {});
-        recordingRef.current = null;
-      }
-      pulseAnim.stopAnimation();
-    };
-  }, []);
+    if (!grabando) { pulseAnim.stopAnimation(); pulseAnim.setValue(1); return; }
+    const anim = Animated.loop(Animated.sequence([
+      Animated.timing(pulseAnim, { toValue: 1.3, duration: 500, useNativeDriver: true }),
+      Animated.timing(pulseAnim, { toValue: 1, duration: 500, useNativeDriver: true }),
+    ]));
+    anim.start();
+    return () => anim.stop();
+  }, [grabando, pulseAnim]);
 
-  const iniciarGrabacion = async () => {
+  const terminar = async () => {
+    const uri = await detener();
+    if (!uri) return;
     try {
-      const concedido = await solicitarPermisoMicrofono();
-      if (!concedido) {
-        onError?.('Permiso de micrófono denegado');
-        return;
-      }
-
-      await Audio.setAudioModeAsync({
-        allowsRecordingIOS: true,
-        playsInSilentModeIOS: true,
-      });
-
-      const recording = new Audio.Recording();
-      await recording.prepareToRecordAsync(VOZ_PRESET);
-      await recording.startAsync();
-      recordingRef.current = recording;
-      setGrabando(true);
-
-      // Animación de pulso
-      Animated.loop(
-        Animated.sequence([
-          Animated.timing(pulseAnim, { toValue: 1.3, duration: 500, useNativeDriver: true }),
-          Animated.timing(pulseAnim, { toValue: 1, duration: 500, useNativeDriver: true }),
-        ])
-      ).start();
+      onAudioReady(await FileSystem.readAsStringAsync(uri, { encoding: FileSystem.EncodingType.Base64 }));
     } catch (e) {
-      // Antes esto se tragaba en silencio si el componente que usa
-      // BotonVoz no conectaba el prop `onError` (pasaba en la pantalla de
-      // fiados/pagos/compras) - tocar el botón no hacía absolutamente nada
-      // visible: ni diálogo de permiso, ni animación, ni error. Ahora
-      // siempre queda registrado en el log de errores (visible en
-      // Soporte) sin importar si la pantalla que lo usa conecta onError.
-      errorLogger.log(e, 'BotonVoz/iniciarGrabacion');
-      onError?.('Error al iniciar grabación');
-    }
-  };
-
-  const detenerGrabacion = async () => {
-    pulseAnim.stopAnimation();
-    pulseAnim.setValue(1);
-    setGrabando(false);
-
-    try {
-      if (!recordingRef.current) return;
-      await recordingRef.current.stopAndUnloadAsync();
-      const uri = recordingRef.current.getURI();
-      recordingRef.current = null;
-
-      if (uri) {
-        const base64 = await FileSystem.readAsStringAsync(uri, {
-          encoding: FileSystem.EncodingType.Base64,
-        });
-        onAudioReady(base64);
-      }
-    } catch (e) {
-      errorLogger.log(e, 'BotonVoz/detenerGrabacion');
+      errorLogger.log(e, 'BotonVoz/terminar');
       onError?.('Error al procesar audio');
     }
   };
+  terminarRef.current = terminar;
 
-  const handlePress = () => {
-    if (grabando) {
-      detenerGrabacion();
-    } else {
-      iniciarGrabacion();
-    }
+  const alPulsar = () => {
+    if (grabando) { terminar(); return; }
+    pulsadoEnRef.current = Date.now();
+    iniciar().then(ok => {
+      if (!ok) { pulsadoEnRef.current = 0; onError?.('No se pudo usar el micrófono. Revisa el permiso.'); }
+    });
+  };
+
+  const alSoltar = () => {
+    const desde = pulsadoEnRef.current;
+    pulsadoEnRef.current = 0;
+    if (desde && Date.now() - desde > 400) terminar();
   };
 
   return (
@@ -133,9 +92,11 @@ export const BotonVoz: React.FC<BotonVozProps> = memo(({ onAudioReady, onError, 
       <Animated.View style={[styles.pulse, grabando && { transform: [{ scale: pulseAnim }] }]}>
         <TouchableOpacity
           style={[styles.button, grabando && styles.buttonGrabando, disabled && styles.buttonDisabled]}
-          onPress={handlePress}
+          onPressIn={alPulsar}
+          onPressOut={alSoltar}
           disabled={disabled}
           activeOpacity={0.8}
+          accessibilityLabel={grabando ? 'Detener y enviar' : 'Mantén presionado para hablar'}
         >
           <Ionicons
             name={grabando ? 'stop' : 'mic'}
@@ -145,7 +106,7 @@ export const BotonVoz: React.FC<BotonVozProps> = memo(({ onAudioReady, onError, 
         </TouchableOpacity>
       </Animated.View>
       <Text style={styles.hint}>
-        {grabando ? 'Toca para detener' : 'Toca y habla'}
+        {grabando ? `Escuchando… ${segundos}s · suelta o calla para enviar` : 'Mantén presionado y habla'}
       </Text>
     </View>
   );
