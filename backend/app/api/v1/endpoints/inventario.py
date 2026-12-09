@@ -334,19 +334,26 @@ async def ajustar_stock(
 @router.get("/productos/{producto_id}/kardex", response_model=list[KardexResponse])
 async def kardex_producto(
     producto_id: UUID,
+    proveedor_id: Optional[UUID] = Query(None),
     current_user: Usuario = Depends(get_current_usuario),
     db: AsyncSession = Depends(get_db),
 ):
-    result = await db.execute(
-        select(MovimientoKardex)
-        .where(
-            MovimientoKardex.producto_id == producto_id,
-            MovimientoKardex.negocio_id == current_user.negocio_id,
-        )
-        .order_by(MovimientoKardex.created_at.desc())
-        .limit(200)
-    )
-    return result.scalars().all()
+    # [v2.2] Cada entrada por compra trae su proveedor y su comprobante; se puede filtrar por proveedor.
+    from app.models.proveedor import MovimientoProveedor, Proveedor
+    from app.services.compras_service import texto_comprobante
+    q = (select(MovimientoKardex, Proveedor.nombre, MovimientoProveedor)
+         .outerjoin(Proveedor, Proveedor.id == MovimientoKardex.proveedor_id)
+         .outerjoin(MovimientoProveedor, MovimientoProveedor.id == MovimientoKardex.compra_id)
+         .where(MovimientoKardex.producto_id == producto_id, MovimientoKardex.negocio_id == current_user.negocio_id))
+    if proveedor_id:
+        q = q.where(MovimientoKardex.proveedor_id == proveedor_id)
+    filas = (await db.execute(q.order_by(MovimientoKardex.created_at.desc()).limit(200))).all()
+    return [KardexResponse(
+        id=k.id, tipo=k.tipo, cantidad=k.cantidad, costo_unitario=float(k.costo_unitario or 0),
+        precio_unitario=float(k.precio_unitario or 0), saldo_resultante=k.saldo_resultante,
+        referencia_tipo=k.referencia_tipo, descripcion=k.descripcion, created_at=k.created_at,
+        proveedor_id=k.proveedor_id, proveedor_nombre=nombre, compra_id=k.compra_id,
+        comprobante=texto_comprobante(c) if c is not None else None) for k, nombre, c in filas]
 
 
 # ── Alertas ───────────────────────────────────────────────────────────────────

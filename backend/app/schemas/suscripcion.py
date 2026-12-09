@@ -142,6 +142,16 @@ class NegocioAdminItem(BaseModel):
     ruc: Optional[str] = None
     etiqueta_id: str = "RUC"
     datos_pendientes: list[str] = []
+    # [v2.2] Servicio adicional: lectura de boletas/facturas desde foto o PDF
+    lectura_documentos_activa: bool = False
+    lectura_documentos_cupo: int = 0
+    lectura_documentos_usados: int = 0
+    lectura_documentos_solicitada: Optional[datetime] = None
+
+
+class LecturaDocumentosRequest(BaseModel):
+    activa: bool
+    cupo: int = Field(0, ge=0, le=10000)
 
 
 class IdentificacionNegocioRequest(BaseModel):

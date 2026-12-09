@@ -49,7 +49,7 @@ async def _escenario():
 
         a = await post("/inventario/productos", {"nombre": "Producto A", "precio_venta": 10})
         b = await post("/inventario/productos", {"nombre": "Producto B", "precio_venta": 6, "afectacion_igv": "20"})
-        pr1 = await post("/proveedores", {"nombre": "Distribuidora Uno SAC", "ruc": "20999999991"})
+        pr1 = await post("/proveedores", {"nombre": "Distribuidora Uno SAC", "ruc": "20131312955"})
         pr2 = await post("/proveedores", {"nombre": "Mercado (sin RUC)"})
         await post(f"/proveedores/{pr1['id']}/movimientos", {
             "tipo": "COMPRA", "monto": 118, "tiene_igv": True, "subtotal_sin_igv": 100, "monto_igv": 18,

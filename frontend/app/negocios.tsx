@@ -14,7 +14,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity,
-  ActivityIndicator, TextInput, Modal, RefreshControl,
+  ActivityIndicator, TextInput, Modal, RefreshControl, Switch,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
@@ -50,6 +50,11 @@ interface NegocioItem {
   ruc: string | null;
   etiqueta_id: string;
   datos_pendientes: string[];
+  // [v2.2] Servicio adicional: lectura de boletas/facturas (foto o PDF)
+  lectura_documentos_activa: boolean;
+  lectura_documentos_cupo: number;
+  lectura_documentos_usados: number;
+  lectura_documentos_solicitada: string | null;
 }
 
 const COLOR_ESTADO: Record<string, string> = {
@@ -89,6 +94,12 @@ export default function NegociosDesarrolladorScreen() {
   const [keyTarget, setKeyTarget] = useState<NegocioItem | null>(null);
   const [keyValor, setKeyValor] = useState('');
   const [guardandoKey, setGuardandoKey] = useState(false);
+
+  // [v2.2] Modal servicio de lectura de documentos
+  const [docTarget, setDocTarget] = useState<NegocioItem | null>(null);
+  const [docActiva, setDocActiva] = useState(false);
+  const [docCupo, setDocCupo] = useState('');
+  const [guardandoDoc, setGuardandoDoc] = useState(false);
 
   // [v2.1] Modal corregir RUC/RUT/NIT
   const [idTarget, setIdTarget] = useState<NegocioItem | null>(null);
@@ -175,6 +186,27 @@ export default function NegociosDesarrolladorScreen() {
     }
   };
 
+  const abrirDocumentos = (n: NegocioItem) => {
+    setDocTarget(n);
+    setDocActiva(n.lectura_documentos_activa || !!n.lectura_documentos_solicitada);
+    setDocCupo(n.lectura_documentos_cupo ? String(n.lectura_documentos_cupo) : '50');
+  };
+
+  const guardarDocumentos = async () => {
+    if (!docTarget) return;
+    const cupo = parseInt(docCupo, 10) || 0;
+    if (docActiva && cupo <= 0) { Toast.show({ type: 'error', text1: 'Indica cuántos documentos al mes' }); return; }
+    setGuardandoDoc(true);
+    try {
+      await adminNegociosApi.configurarLecturaDocumentos(docTarget.negocio_id, { activa: docActiva, cupo });
+      Toast.show({ type: 'success', text1: docActiva ? `Servicio activo · ${cupo} documentos/mes` : 'Servicio desactivado' });
+      setDocTarget(null);
+      cargar();
+    } catch (e: any) {
+      Toast.show({ type: 'error', text1: mensajeErrorApi(e, 'Error al guardar') });
+    } finally { setGuardandoDoc(false); }
+  };
+
   const abrirIdentificacion = (negocio: NegocioItem) => {
     setIdTarget(negocio);
     setIdPais((negocio.pais as CodigoPais) || PAIS_POR_DEFECTO);
@@ -214,6 +246,7 @@ export default function NegociosDesarrolladorScreen() {
 
   const pendientes = negocios.filter((n) => n.solicitud_pendiente);
   const sinRuc = negocios.filter((n) => n.datos_pendientes?.length > 0);
+  const pidenDocs = negocios.filter((n) => n.lectura_documentos_solicitada && !n.lectura_documentos_activa);
 
   return (
     <SafeAreaView style={styles.safe} edges={['top']}>
@@ -237,6 +270,15 @@ export default function NegociosDesarrolladorScreen() {
               <Ionicons name="notifications-outline" size={moderateScale(18)} color={Colors.warning} />
               <Text style={styles.avisoTexto}>
                 {pendientes.length} {pendientes.length === 1 ? 'negocio tiene' : 'negocios tienen'} una solicitud de plan pendiente de confirmar.
+              </Text>
+            </View>
+          )}
+
+          {pidenDocs.length > 0 && (
+            <View style={styles.avisoBox}>
+              <Ionicons name="mail-unread-outline" size={moderateScale(18)} color={Colors.warning} />
+              <Text style={styles.avisoTexto}>
+                {pidenDocs.length} {pidenDocs.length === 1 ? 'negocio pidió' : 'negocios pidieron'} el servicio de lectura de boletas/facturas: {pidenDocs.map((n) => n.nombre).join(', ')}.
               </Text>
             </View>
           )}
@@ -293,6 +335,14 @@ export default function NegociosDesarrolladorScreen() {
                   </Text>
                 </View>
                 <View style={styles.filaInfo}>
+                  <Text style={styles.infoLabel}>Lectura de documentos</Text>
+                  <Text style={[styles.infoValor, n.lectura_documentos_solicitada && !n.lectura_documentos_activa ? { color: Colors.warning } : null]}>
+                    {n.lectura_documentos_activa
+                      ? `${n.lectura_documentos_usados}/${n.lectura_documentos_cupo} este mes`
+                      : n.lectura_documentos_solicitada ? 'Solicitado' : 'No contratado'}
+                  </Text>
+                </View>
+                <View style={styles.filaInfo}>
                   <Text style={styles.infoLabel}>Clave OpenAI propia</Text>
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
                     <Ionicons
@@ -338,6 +388,13 @@ export default function NegociosDesarrolladorScreen() {
                   >
                     <Ionicons name="document-text-outline" size={moderateScale(16)} color={Colors.white} />
                     <Text style={styles.accionTexto}>Corregir {n.etiqueta_id || 'RUC'}</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[styles.accionBtn, { backgroundColor: n.lectura_documentos_solicitada && !n.lectura_documentos_activa ? Colors.warning : Colors.primary }]}
+                    onPress={() => abrirDocumentos(n)}
+                  >
+                    <Ionicons name="scan-outline" size={moderateScale(16)} color={Colors.white} />
+                    <Text style={styles.accionTexto}>Lectura docs</Text>
                   </TouchableOpacity>
                 </View>
               </View>
@@ -467,6 +524,37 @@ export default function NegociosDesarrolladorScreen() {
               maxLength={20}
             />
             {idError ? <Text style={{ color: Colors.danger, marginTop: Spacing.xs }}>{idError}</Text> : null}
+          </ScrollView>
+        </SafeAreaView>
+      </Modal>
+
+      {/* [v2.2] Modal: servicio adicional de lectura de boletas/facturas */}
+      <Modal visible={!!docTarget} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setDocTarget(null)}>
+        <SafeAreaView style={styles.modalSafe} edges={['top']}>
+          <View style={styles.modalHeader}>
+            <TouchableOpacity onPress={() => setDocTarget(null)}>
+              <Ionicons name="close" size={moderateScale(24)} color={Colors.textPrimary} />
+            </TouchableOpacity>
+            <Text style={styles.modalTitle}>Lectura de documentos</Text>
+            <TouchableOpacity onPress={guardarDocumentos} disabled={guardandoDoc}>
+              <Text style={[styles.modalGuardar, guardandoDoc && { opacity: 0.4 }]}>{guardandoDoc ? 'Guardando...' : 'Guardar'}</Text>
+            </TouchableOpacity>
+          </View>
+          <ScrollView contentContainerStyle={styles.modalBody} keyboardShouldPersistTaps="handled">
+            <Text style={styles.modalNegocio}>{docTarget?.nombre}</Text>
+            <Text style={styles.ayuda}>
+              Servicio adicional fuera del plan: leer boletas y facturas desde una foto o un PDF con IA. El XML
+              electrónico siempre es gratis. Cobra el servicio por tu cuenta y actívalo aquí.
+              {docTarget?.lectura_documentos_solicitada ? `\n\nLo solicitó el ${new Date(docTarget.lectura_documentos_solicitada).toLocaleDateString('es-PE')}.` : ''}
+            </Text>
+            <View style={[styles.filaInfo, { marginTop: Spacing.md }]}>
+              <Text style={styles.inputLabel}>Servicio activo</Text>
+              <Switch value={docActiva} onValueChange={setDocActiva} />
+            </View>
+            <Text style={styles.inputLabel}>Documentos al mes</Text>
+            <TextInput style={styles.input} value={docCupo} onChangeText={setDocCupo} keyboardType="number-pad"
+              placeholder="50" placeholderTextColor={Colors.gray400} />
+            {docTarget?.lectura_documentos_activa ? <Text style={styles.ayuda}>Usados este mes: {docTarget.lectura_documentos_usados}</Text> : null}
           </ScrollView>
         </SafeAreaView>
       </Modal>

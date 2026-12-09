@@ -152,6 +152,11 @@ export default function RootLayout() {
           <Stack.Screen name="proveedores/nuevo" />
           <Stack.Screen name="proveedores/[id]/index" />
           <Stack.Screen name="proveedores/[id]/movimiento" />
+          <Stack.Screen name="compras/nueva" />
+          <Stack.Screen name="compras/[id]" />
+          <Stack.Screen name="compras/pago" />
+          <Stack.Screen name="compras/importar" />
+          <Stack.Screen name="cuentas-por-pagar" />
           <Stack.Screen name="soporte" />
           <Stack.Screen name="acerca" />
           <Stack.Screen name="eliminar-cuenta" />

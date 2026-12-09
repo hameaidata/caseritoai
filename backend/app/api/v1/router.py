@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Depends
-from app.api.v1.endpoints import auth, clientes, proveedores, suscripcion, reportes, negocio, admin, inventario, ventas, cron, cuenta, planes
+from app.api.v1.endpoints import auth, clientes, proveedores, suscripcion, reportes, negocio, admin, inventario, ventas, cron, cuenta, planes, compras
 from app.middleware.suscripcion import bloquear_si_suscripcion_vencida
 
 api_router = APIRouter(prefix="/api/v1")
@@ -17,6 +17,7 @@ _bloqueo = [Depends(bloquear_si_suscripcion_vencida)]
 api_router.include_router(auth.router)
 api_router.include_router(clientes.router, dependencies=_bloqueo)
 api_router.include_router(proveedores.router, dependencies=_bloqueo)
+api_router.include_router(compras.router, dependencies=_bloqueo)  # [v2.2]
 api_router.include_router(suscripcion.router)
 api_router.include_router(reportes.router, dependencies=_bloqueo)
 api_router.include_router(negocio.router, dependencies=_bloqueo)

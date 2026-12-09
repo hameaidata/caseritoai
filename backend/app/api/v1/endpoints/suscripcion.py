@@ -19,7 +19,7 @@ from app.db.base import get_db
 from app.models.usuario import Usuario
 from app.models.suscripcion import Suscripcion, PagoSuscripcion, OperacionDiaria, EstadoSuscripcion
 from app.schemas.suscripcion import (
-    IdentificacionNegocioRequest,
+    IdentificacionNegocioRequest, LecturaDocumentosRequest,
     SuscripcionResponse, LimiteOperacionResponse,
     PagarSuscripcionRequest, AdminStatsResponse,
     PlanesResponse, PlanDispositivosInfo,
@@ -605,6 +605,7 @@ async def listar_negocios_admin(
     """
     _solo_superadmin(current_user)
     from app.services.identidad_fiscal import datos_pendientes, etiqueta
+    from app.services.compras_ia import usados_mes
 
     r = await db.execute(
         select(Negocio, Suscripcion, ConfiguracionNegocio, ConfiguracionSistema)
@@ -665,9 +666,40 @@ async def listar_negocios_admin(
             ruc=negocio.ruc,
             etiqueta_id=etiqueta(negocio.pais),
             datos_pendientes=datos_pendientes(negocio.ruc, negocio.pais),
+            lectura_documentos_activa=bool(conf_negocio and conf_negocio.lectura_documentos_activa),
+            lectura_documentos_cupo=int(conf_negocio.lectura_documentos_cupo or 0) if conf_negocio else 0,
+            lectura_documentos_usados=(await usados_mes(db, negocio.id)) if conf_negocio and conf_negocio.lectura_documentos_activa else 0,
+            lectura_documentos_solicitada=conf_negocio.lectura_documentos_solicitada_at if conf_negocio else None,
         ))
 
     return NegociosAdminListResponse(negocios=items)
+
+
+@router.patch("/admin/negocios/{negocio_id}/lectura-documentos")
+async def configurar_lectura_documentos(
+    negocio_id: UUID,
+    data: LecturaDocumentosRequest,
+    current_user: Usuario = Depends(get_current_usuario),
+    db: AsyncSession = Depends(get_db),
+):
+    """[v2.2] Activa o desactiva el servicio adicional de lectura de boletas/facturas
+    (foto o PDF con IA) y fija su cupo de documentos al mes."""
+    _solo_superadmin(current_user)
+    if not (await db.execute(select(Negocio.id).where(Negocio.id == negocio_id))).first():
+        raise HTTPException(status_code=404, detail="Negocio no encontrado")
+    cfg = (await db.execute(select(ConfiguracionNegocio).where(
+        ConfiguracionNegocio.negocio_id == negocio_id))).scalar_one_or_none()
+    if cfg is None:
+        cfg = ConfiguracionNegocio(negocio_id=negocio_id)
+        db.add(cfg)
+    if data.activa and data.cupo <= 0:
+        raise HTTPException(status_code=422, detail="Indica cuántos documentos al mes incluye el servicio")
+    cfg.lectura_documentos_activa, cfg.lectura_documentos_cupo = data.activa, data.cupo
+    await db.commit()
+    from app.services.compras_ia import estado_servicio
+    estado = await estado_servicio(db, negocio_id)
+    await notificar_negocio(negocio_id, "servicio_documentos", {"activo": estado.activo, "cupo": estado.cupo_mensual})
+    return estado
 
 
 @router.patch("/admin/negocios/{negocio_id}/identificacion")

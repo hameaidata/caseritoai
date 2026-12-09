@@ -11,7 +11,7 @@ import { format } from 'date-fns';
 import { es } from 'date-fns/locale';
 import Toast from 'react-native-toast-message';
 
-import { inventarioApi } from '../../services/api';
+import { inventarioApi, comprasApi } from '../../services/api';
 import { useAuthStore } from '../../store/authStore';
 import { Card } from '../../components/common/Card';
 import { Colors, Typography, Spacing, Radius, moderateScale, Shadow } from '../../theme';
@@ -33,6 +33,9 @@ export default function ProductoDetalleScreen() {
 
   const [producto, setProducto] = useState<any>(null);
   const [kardex, setKardex] = useState<any[]>([]);
+  // [v2.2] Último costo con cada proveedor y filtro del kárdex por proveedor
+  const [costos, setCostos] = useState<any[]>([]);
+  const [filtroProveedor, setFiltroProveedor] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [ajusteVisible, setAjusteVisible] = useState(false);
 
@@ -48,12 +51,14 @@ export default function ProductoDetalleScreen() {
 
   const cargar = async () => {
     try {
-      const [pRes, kRes] = await Promise.all([
+      const [pRes, kRes, cRes] = await Promise.all([
         inventarioApi.obtenerProducto(id),
-        inventarioApi.kardexProducto(id),
+        inventarioApi.kardexProducto(id, filtroProveedor || undefined),
+        comprasApi.costosPorProveedor(id).catch(() => ({ data: [] })),
       ]);
       setProducto(pRes.data);
       setKardex(kRes.data);
+      setCostos(cRes.data);
     } catch {
       Toast.show({ type: 'error', text1: 'Error al cargar producto' });
     } finally {
@@ -240,9 +245,32 @@ export default function ProductoDetalleScreen() {
           </View>
         )}
 
+        {/* [v2.2] Proveedores de este producto */}
+        {costos.length > 0 && (
+          <View style={styles.section}>
+            <Text style={styles.sectionTitle}>Proveedores — último costo</Text>
+            {costos.map((c) => (
+              <TouchableOpacity key={c.proveedor_id} style={styles.movItem}
+                onPress={() => { const n = filtroProveedor === c.proveedor_id ? null : c.proveedor_id; setFiltroProveedor(n);
+                  inventarioApi.kardexProducto(id, n || undefined).then((r) => setKardex(r.data)).catch(() => {}); }}>
+                <View style={styles.movInfo}>
+                  <Text style={styles.movLabel}>{c.proveedor_nombre}{c.mas_barato ? '  · más barato' : ''}</Text>
+                  <Text style={styles.movFecha}>{c.codigo_proveedor ? `Cód. ${c.codigo_proveedor} · ` : ''}{c.ultima_compra ? `última compra ${c.ultima_compra.split('-').reverse().join('/')}` : ''}</Text>
+                </View>
+                <View style={styles.movRight}>
+                  <Text style={[styles.movCant, { color: c.mas_barato ? Colors.secondary : Colors.textPrimary }]}>
+                    {c.ultimo_costo !== null ? Number(c.ultimo_costo).toFixed(2) : '—'}
+                  </Text>
+                  <Text style={styles.movSaldo}>{filtroProveedor === c.proveedor_id ? 'filtrando kárdex' : 'ver en kárdex'}</Text>
+                </View>
+              </TouchableOpacity>
+            ))}
+          </View>
+        )}
+
         {/* Kardex */}
         <View style={styles.section}>
-          <Text style={styles.sectionTitle}>Kardex — Movimientos de stock</Text>
+          <Text style={styles.sectionTitle}>Kardex — Movimientos de stock{filtroProveedor ? ' (filtrado por proveedor)' : ''}</Text>
           {kardex.length === 0 ? (
             <View style={styles.empty}><Text style={styles.emptyText}>Sin movimientos de stock aún</Text></View>
           ) : (
@@ -255,7 +283,9 @@ export default function ProductoDetalleScreen() {
                   </View>
                   <View style={styles.movInfo}>
                     <Text style={styles.movLabel}>{info.label}</Text>
-                    <Text style={styles.movDesc} numberOfLines={1}>{mov.descripcion || '—'}</Text>
+                    <Text style={styles.movDesc} numberOfLines={1}>
+                      {mov.proveedor_nombre ? `${mov.proveedor_nombre}${mov.comprobante ? ' · ' + mov.comprobante : ''}` : (mov.descripcion || '—')}
+                    </Text>
                     <Text style={styles.movFecha}>{format(new Date(mov.created_at), "d MMM · HH:mm", { locale: es })}</Text>
                   </View>
                   <View style={styles.movRight}>

@@ -11,7 +11,10 @@ import { format } from 'date-fns';
 import { es } from 'date-fns/locale';
 import Toast from 'react-native-toast-message';
 
-import { proveedoresApi } from '../../../src/services/api';
+import { proveedoresApi, comprasApi } from '../../../src/services/api';
+import { useCatalogos } from '../../../src/components/compras/useCatalogos';
+import { ESTADO_COMPRA, MIME_XLSX, compartirArchivo, dinero, isoAFecha, nombreMedio, textoVencimiento } from '../../../src/utils/compras';
+import type { Compra } from '../../../src/types/compras';
 import { useAuthStore } from '../../../src/store/authStore';
 import { useRealtimeStore } from '../../../src/store/realtimeStore';
 import { Card } from '../../../src/components/common/Card';
@@ -26,6 +29,9 @@ export default function ProveedorPerfilScreen() {
 
   const [proveedor, setProveedor] = useState<any>(null);
   const [movimientos, setMovimientos] = useState<any[]>([]);
+  const [compras, setCompras] = useState<Compra[]>([]);
+  const cat = useCatalogos(usuario?.negocio_id);
+  const etiquetaId = cat?.etiqueta_id ?? 'RUC';
   const [loading, setLoading] = useState(true);
 
   // Modal de edición (solo admin)
@@ -34,6 +40,10 @@ export default function ProveedorPerfilScreen() {
   const [editCelular, setEditCelular] = useState('');
   const [editRuc, setEditRuc] = useState('');
   const [editNotas, setEditNotas] = useState('');
+  const [editDias, setEditDias] = useState('');
+  const [editVendedor, setEditVendedor] = useState('');
+  const [editDireccion, setEditDireccion] = useState('');
+  const [editEmail, setEditEmail] = useState('');
   const [guardando, setGuardando] = useState(false);
 
   // Modal de edición de un movimiento ya guardado — disponible para
@@ -72,12 +82,14 @@ export default function ProveedorPerfilScreen() {
 
   const cargar = async () => {
     try {
-      const [pRes, mRes] = await Promise.all([
+      const [pRes, mRes, cRes] = await Promise.all([
         proveedoresApi.obtener(id),
         proveedoresApi.movimientos(id),
+        comprasApi.listar({ proveedor_id: id, limite: 30 }).catch(() => ({ data: [] })),
       ]);
       setProveedor(pRes.data);
       setMovimientos(mRes.data);
+      setCompras(cRes.data);
     } catch {
       Toast.show({ type: 'error', text1: 'Error al cargar proveedor' });
     } finally {
@@ -90,6 +102,10 @@ export default function ProveedorPerfilScreen() {
     setEditCelular(proveedor.celular || '');
     setEditRuc(proveedor.ruc || '');
     setEditNotas(proveedor.notas || '');
+    setEditDias(proveedor.dias_credito ? String(proveedor.dias_credito) : '');
+    setEditVendedor(proveedor.vendedor || '');
+    setEditDireccion(proveedor.direccion || '');
+    setEditEmail(proveedor.email || '');
     setEditVisible(true);
   };
 
@@ -113,6 +129,10 @@ export default function ProveedorPerfilScreen() {
                 celular: editCelular.trim() || null,
                 ruc: editRuc.trim() || null,
                 notas: editNotas.trim() || null,
+                dias_credito: Number(editDias) || 0,
+                vendedor: editVendedor.trim() || null,
+                direccion: editDireccion.trim() || null,
+                email: editEmail.trim() || null,
               });
               setProveedor(res.data);
               setEditVisible(false);
@@ -241,15 +261,25 @@ export default function ProveedorPerfilScreen() {
                 placeholderTextColor={Colors.gray400}
                 keyboardType="phone-pad"
               />
-              <Text style={styles.inputLabel}>RUC</Text>
+              <Text style={styles.inputLabel}>{etiquetaId}</Text>
               <TextInput
                 style={styles.input}
                 value={editRuc}
                 onChangeText={setEditRuc}
-                placeholder="20123456789"
+                placeholder={etiquetaId}
                 placeholderTextColor={Colors.gray400}
-                keyboardType="numeric"
+                autoCapitalize="characters"
               />
+              <Text style={styles.inputLabel}>Días de crédito habituales</Text>
+              <TextInput style={styles.input} value={editDias} onChangeText={setEditDias} placeholder="0 = paga al contado"
+                placeholderTextColor={Colors.gray400} keyboardType="number-pad" />
+              <Text style={styles.inputLabel}>Vendedor / contacto</Text>
+              <TextInput style={styles.input} value={editVendedor} onChangeText={setEditVendedor} placeholderTextColor={Colors.gray400} />
+              <Text style={styles.inputLabel}>Dirección</Text>
+              <TextInput style={styles.input} value={editDireccion} onChangeText={setEditDireccion} placeholderTextColor={Colors.gray400} />
+              <Text style={styles.inputLabel}>Correo</Text>
+              <TextInput style={styles.input} value={editEmail} onChangeText={setEditEmail} placeholderTextColor={Colors.gray400}
+                keyboardType="email-address" autoCapitalize="none" />
               <Text style={styles.inputLabel}>Notas</Text>
               <TextInput
                 style={[styles.input, styles.inputMulti]}
@@ -346,7 +376,9 @@ export default function ProveedorPerfilScreen() {
             <View style={styles.info}>
               <Text style={styles.nombre}>{proveedor.nombre}</Text>
               {proveedor.celular ? <Text style={styles.sub}>{proveedor.celular}</Text> : null}
-              {proveedor.ruc ? <Text style={styles.sub}>RUC: {proveedor.ruc}</Text> : null}
+              {proveedor.ruc ? <Text style={styles.sub}>{etiquetaId}: {proveedor.ruc}</Text> : null}
+              {proveedor.vendedor ? <Text style={styles.sub}>Vendedor: {proveedor.vendedor}</Text> : null}
+              {proveedor.dias_credito ? <Text style={styles.sub}>Crédito: {proveedor.dias_credito} días</Text> : null}
               <Text style={styles.codigo}>{proveedor.codigo}</Text>
             </View>
           </View>
@@ -355,7 +387,7 @@ export default function ProveedorPerfilScreen() {
               {saldo > 0 ? 'Debes pagar (compras)' : 'Sin deuda pendiente'}
             </Text>
             <Text style={[styles.saldoMonto, { color: saldo > 0 ? Colors.warning : Colors.secondary }]}>
-              S/{Math.abs(saldo).toFixed(2)}
+              {dinero(Math.abs(saldo), cat)}
             </Text>
           </View>
         </Card>
@@ -364,13 +396,13 @@ export default function ProveedorPerfilScreen() {
         <View style={styles.acciones}>
           <TouchableOpacity
             style={[styles.accionBtn, { backgroundColor: Colors.warning }]}
-            onPress={() => router.push({ pathname: '/proveedores/[id]/movimiento', params: { id, tipo: 'COMPRA', entidad: 'proveedor' } })}>
+            onPress={() => router.push({ pathname: '/compras/nueva', params: { proveedorId: id, proveedorNombre: proveedor.nombre, diasCredito: String(proveedor.dias_credito || 0) } })}>
             <Ionicons name="add-circle-outline" size={moderateScale(22)} color={Colors.white} />
             <Text style={styles.accionText}>Compra</Text>
           </TouchableOpacity>
           <TouchableOpacity
             style={[styles.accionBtn, { backgroundColor: Colors.secondary }]}
-            onPress={() => router.push({ pathname: '/proveedores/[id]/movimiento', params: { id, tipo: 'PAGO', entidad: 'proveedor', saldoActual: String(saldo) } })}>
+            onPress={() => router.push({ pathname: '/compras/pago', params: { proveedorId: id, proveedorNombre: proveedor.nombre } })}>
             <Ionicons name="cash-outline" size={moderateScale(22)} color={Colors.white} />
             <Text style={styles.accionText}>Pago</Text>
           </TouchableOpacity>
@@ -382,6 +414,42 @@ export default function ProveedorPerfilScreen() {
               <Text style={[styles.accionText, { color: Colors.danger }]}>Eliminar</Text>
             </TouchableOpacity>
           )}
+        </View>
+
+        {/* [v2.2] Comprobantes y estado de cuenta */}
+        <View style={styles.section}>
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+            <Text style={styles.sectionTitle}>Comprobantes</Text>
+            <TouchableOpacity onPress={async () => {
+              try {
+                Toast.show({ type: 'info', text1: 'Generando estado de cuenta…' });
+                const r = await comprasApi.estadoCuentaExcel(id);
+                await compartirArchivo(r.data, `estado_cuenta_${proveedor.codigo}.xlsx`, MIME_XLSX);
+              } catch (e: any) { Toast.show({ type: 'error', text1: 'No se pudo generar', text2: e?.message }); }
+            }}>
+              <Text style={{ color: Colors.primary, fontWeight: '700', fontSize: Typography.sm }}>Estado de cuenta (Excel)</Text>
+            </TouchableOpacity>
+          </View>
+          {compras.length === 0 ? (
+            <View style={styles.emptyHistory}><Text style={styles.emptyText}>Aún no hay comprobantes registrados</Text></View>
+          ) : compras.map((c) => {
+            const est = ESTADO_COMPRA[c.estado];
+            return (
+              <TouchableOpacity key={c.id} style={styles.movItem} onPress={() => router.push({ pathname: '/compras/[id]', params: { id: c.id } })}>
+                <View style={styles.movInfo}>
+                  <Text style={styles.movDesc}>{c.comprobante} · {isoAFecha(c.fecha_emision)}</Text>
+                  <Text style={[styles.movFecha, { color: est.color }]}>
+                    {est.texto}{c.estado !== 'PAGADA' && c.condicion === 'CREDITO' ? ` · ${textoVencimiento(c.dias_para_vencer)}` : ''}
+                    {c.lineas_por_asociar ? ` · ${c.lineas_por_asociar} por asociar` : ''}
+                  </Text>
+                </View>
+                <View style={styles.movMontos}>
+                  <Text style={styles.movMonto}>{dinero(c.total, cat)}</Text>
+                  {c.saldo > 0 && <Text style={[styles.movSaldo, { color: Colors.danger }]}>Debe {dinero(c.saldo, cat)}</Text>}
+                </View>
+              </TouchableOpacity>
+            );
+          })}
         </View>
 
         {/* Historial */}
@@ -397,14 +465,20 @@ export default function ProveedorPerfilScreen() {
                     color={mov.tipo === 'COMPRA' ? Colors.warning : Colors.secondary} />
                 </View>
                 <View style={styles.movInfo}>
-                  <Text style={styles.movDesc}>{mov.descripcion || (mov.tipo === 'COMPRA' ? 'Compra' : 'Pago')}</Text>
-                  <Text style={styles.movFecha}>{format(new Date(mov.created_at), "d MMM · HH:mm", { locale: es })}</Text>
+                  <Text style={styles.movDesc}>
+                    {mov.tipo === 'COMPRA'
+                      ? `Compra${mov.numero_comprobante ? ' ' + mov.numero_comprobante : ''}${mov.descripcion ? ' · ' + mov.descripcion : ''}`
+                      : `Pago · ${nombreMedio(mov.medio_pago)}${mov.numero_operacion ? ' · Op. ' + mov.numero_operacion : ''}${mov.descripcion ? ' · ' + mov.descripcion : ''}`}
+                  </Text>
+                  <Text style={styles.movFecha}>
+                    {mov.fecha_emision ? isoAFecha(mov.fecha_emision) : format(new Date(mov.created_at), "d MMM", { locale: es })} · registrado {format(new Date(mov.created_at), "d MMM HH:mm", { locale: es })}
+                  </Text>
                 </View>
                 <View style={styles.movMontos}>
                   <Text style={[styles.movMonto, { color: mov.tipo === 'COMPRA' ? Colors.warning : Colors.secondary }]}>
-                    {mov.tipo === 'COMPRA' ? '+' : '-'}S/{parseFloat(mov.monto).toFixed(2)}
+                    {mov.tipo === 'COMPRA' ? '+' : '-'}{dinero(parseFloat(mov.monto), cat)}
                   </Text>
-                  <Text style={styles.movSaldo}>S/{parseFloat(mov.saldo_resultante).toFixed(2)}</Text>
+                  <Text style={styles.movSaldo}>{dinero(parseFloat(mov.saldo_resultante), cat)}</Text>
                 </View>
                 <TouchableOpacity
                   style={styles.movEliminarBtn}

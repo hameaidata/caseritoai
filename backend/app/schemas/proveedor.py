@@ -1,15 +1,20 @@
 from pydantic import BaseModel, Field
 from uuid import UUID
-from datetime import datetime
+from datetime import date, datetime
 from typing import Optional
 from app.models.proveedor import TipoMovimientoProveedor
 
 
 class ProveedorCreate(BaseModel):
-    nombre: str
+    nombre: str = Field(min_length=1, max_length=200)
     celular: Optional[str] = None
-    ruc: Optional[str] = None
+    ruc: Optional[str] = None                     # [v2.2] RUC / RUT / NIT según el país del negocio
     notas: Optional[str] = None
+    nombre_comercial: Optional[str] = Field(None, max_length=200)
+    direccion: Optional[str] = Field(None, max_length=300)
+    email: Optional[str] = Field(None, max_length=150)
+    vendedor: Optional[str] = Field(None, max_length=100)
+    dias_credito: Optional[int] = Field(None, ge=0, le=365)
 
 
 class ProveedorUpdate(BaseModel):
@@ -18,6 +23,11 @@ class ProveedorUpdate(BaseModel):
     ruc: Optional[str] = None
     activo: Optional[bool] = None
     notas: Optional[str] = None
+    nombre_comercial: Optional[str] = Field(None, max_length=200)
+    direccion: Optional[str] = Field(None, max_length=300)
+    email: Optional[str] = Field(None, max_length=150)
+    vendedor: Optional[str] = Field(None, max_length=100)
+    dias_credito: Optional[int] = Field(None, ge=0, le=365)
 
 
 class ProveedorResponse(BaseModel):
@@ -29,6 +39,12 @@ class ProveedorResponse(BaseModel):
     activo: bool
     saldo: float
     created_at: datetime
+    nombre_comercial: Optional[str] = None
+    direccion: Optional[str] = None
+    email: Optional[str] = None
+    vendedor: Optional[str] = None
+    dias_credito: int = 0
+    notas: Optional[str] = None
 
     class Config:
         from_attributes = True
@@ -44,7 +60,7 @@ class DetalleCompraCreate(BaseModel):
 
 class DetalleCompraResponse(BaseModel):
     id: UUID
-    producto_id: UUID
+    producto_id: Optional[UUID]
     descripcion: str
     unidad_compra: str
     cantidad_compra: float
@@ -105,6 +121,14 @@ class MovimientoProveedorResponse(BaseModel):
     numero_comprobante: Optional[str]
     detalles: list[DetalleCompraResponse] = []
     created_at: datetime
+    # [v2.2] comprobante y cuentas por pagar
+    tipo_comprobante: Optional[str] = None
+    fecha_emision: Optional[date] = None
+    fecha_vencimiento: Optional[date] = None
+    condicion: Optional[str] = None
+    monto_pagado: Optional[float] = None
+    medio_pago: Optional[str] = None
+    numero_operacion: Optional[str] = None
 
     class Config:
         from_attributes = True

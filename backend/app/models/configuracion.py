@@ -82,6 +82,11 @@ class ConfiguracionNegocio(Base):
     intento_bloqueado_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=True)
     intento_bloqueado_detalle: Mapped[str] = mapped_column(String(200), nullable=True)
     alerta_dispositivos_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=True)
+    # [v2.2] Lectura de boletas/facturas desde foto o PDF con IA: servicio adicional
+    # fuera del plan. Lo activa el superadmin, con un cupo de documentos al mes.
+    lectura_documentos_activa: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
+    lectura_documentos_cupo: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"))
+    lectura_documentos_solicitada_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=True)
 
     # Personalización visual del negocio (el admin la configura desde el panel)
     color_primario: Mapped[str] = mapped_column(String(7), nullable=True)    # hex, p.ej. "#3B82F6"

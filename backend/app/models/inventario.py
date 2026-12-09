@@ -134,6 +134,9 @@ class MovimientoKardex(Base):
     # Referencia al documento origen
     referencia_tipo: Mapped[str] = mapped_column(String(20), nullable=True)  # 'VENTA', 'COMPRA', 'AJUSTE'
     referencia_id: Mapped[uuid.UUID] = mapped_column(nullable=True)
+    # [v2.2] Entradas por compra: de qué proveedor y de qué comprobante vinieron
+    proveedor_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("proveedores.id"), nullable=True, index=True)
+    compra_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("movimientos_proveedores.id"), nullable=True, index=True)
 
     descripcion: Mapped[str] = mapped_column(String(500), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

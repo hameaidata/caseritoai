@@ -177,7 +177,7 @@ export const clientesApi = {
 // -- Proveedores -----------------------------------------------------------------
 export const proveedoresApi = {
   listar: (q?: string) => api.get('/proveedores', { params: { q } }),
-  crear: (data: { nombre: string; celular?: string; ruc?: string }) =>
+  crear: (data: { nombre: string; celular?: string; ruc?: string; dias_credito?: number; vendedor?: string; direccion?: string; email?: string }) =>
     api.post('/proveedores', data),
   obtener: (id: string) => api.get(`/proveedores/${id}`),
   actualizar: (id: string, data: any) => api.patch(`/proveedores/${id}`, data),
@@ -248,6 +248,46 @@ export const sistemaApi = {
   }) => api.patch('/admin/sistema', data),
 };
 
+// -- [v2.2] Compras a proveedores y cuentas por pagar --------------------------------
+const archivoForm = (campo: string, archivo: { uri: string; name: string; mimeType?: string }, mimePorDefecto: string, extra?: Record<string, string>) => {
+  const form = new FormData();
+  form.append(campo, { uri: archivo.uri, name: archivo.name, type: archivo.mimeType || mimePorDefecto } as any);
+  Object.entries(extra || {}).forEach(([k, v]) => form.append(k, v));
+  return form;
+};
+
+export const comprasApi = {
+  catalogos: () => api.get('/compras/catalogos'),
+  listar: (params: { proveedor_id?: string; estado?: string; desde?: string; hasta?: string; limite?: number } = {}) =>
+    api.get('/compras', { params }),
+  obtener: (id: string) => api.get(`/compras/${id}`),
+  registrar: (data: any) => api.post('/compras', data),
+  anular: (id: string) => api.delete(`/compras/${id}`),
+  asociarLinea: (compraId: string, lineaId: string, data: { producto_id: string; factor?: number }) =>
+    api.patch(`/compras/${compraId}/lineas/${lineaId}`, data),
+  revisarBorrador: (data: any) => api.post('/compras/borrador', data),
+  registrarPago: (data: { proveedor_id: string; monto: number; fecha?: string; medio_pago: string; numero_operacion?: string; compra_id?: string; descripcion?: string }) =>
+    api.post('/compras/pagos', data),
+  eliminarPago: (id: string) => api.delete(`/compras/pagos/${id}`),
+  cuentasPorPagar: () => api.get('/compras/cuentas-por-pagar'),
+  estadoCuenta: (proveedorId: string, params: { desde?: string; hasta?: string } = {}) =>
+    api.get(`/compras/estado-cuenta/${proveedorId}`, { params }),
+  estadoCuentaExcel: (proveedorId: string, params: { desde?: string; hasta?: string } = {}) =>
+    api.get(`/compras/estado-cuenta/${proveedorId}`, { params: { ...params, formato: 'xlsx' }, responseType: 'blob' }),
+  plantillaExcel: () => api.get('/compras/plantilla-excel', { responseType: 'blob' }),
+  importarExcel: (archivo: { uri: string; name: string; mimeType?: string }) =>
+    api.post('/compras/importar-excel', archivoForm('archivo', archivo, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'),
+      { headers: { 'Content-Type': 'multipart/form-data' }, timeout: 120000 }),
+  confirmarLote: (data: { compras: any[]; pagos: any[] }) => api.post('/compras/lote', data, { timeout: 120000 }),
+  interpretarVoz: (data: { audio_base64?: string; texto?: string }) => api.post('/compras/voz/interpretar', data, { timeout: 90000 }),
+  servicioDocumentos: () => api.get('/compras/documentos/servicio'),
+  solicitarDocumentos: (mensaje?: string) => api.post('/compras/documentos/solicitar', { mensaje }),
+  leerDocumento: (archivo: { uri: string; name: string; mimeType?: string }, proveedorId?: string) =>
+    api.post('/compras/documentos/leer', archivoForm('archivo', archivo, 'application/octet-stream', proveedorId ? { proveedor_id: proveedorId } : undefined),
+      { headers: { 'Content-Type': 'multipart/form-data' }, timeout: 120000 }),
+  costosPorProveedor: (productoId: string) => api.get(`/compras/productos/${productoId}/proveedores`),
+};
+
 // -- Panel de desarrollador (solo es_superadmin) -----------------------------------
 export const adminNegociosApi = {
   listar: () => api.get('/suscripcion/admin/negocios'),
@@ -256,6 +296,9 @@ export const adminNegociosApi = {
   actualizarOpenaiKey: (negocioId: string, data: { openai_api_key?: string | null }) =>
     api.patch(`/suscripcion/admin/negocios/${negocioId}/openai-key`, data),
   // [v2.1] Corregir país y RUC/RUT/NIT de cualquier negocio
+  // [v2.2] Servicio adicional de lectura de boletas/facturas (foto o PDF)
+  configurarLecturaDocumentos: (negocioId: string, data: { activa: boolean; cupo: number }) =>
+    api.patch(`/suscripcion/admin/negocios/${negocioId}/lectura-documentos`, data),
   corregirIdentificacion: (negocioId: string, data: { pais: string; ruc: string }) =>
     api.patch(`/suscripcion/admin/negocios/${negocioId}/identificacion`, data),
 };
@@ -318,7 +361,8 @@ export const inventarioApi = {
   eliminarProducto: (id: string) => api.delete(`/inventario/productos/${id}`),
   ajustarStock: (id: string, data: { cantidad: number; descripcion?: string }) =>
     api.post(`/inventario/productos/${id}/ajuste`, data),
-  kardexProducto: (id: string) => api.get(`/inventario/productos/${id}/kardex`),
+  kardexProducto: (id: string, proveedorId?: string) =>
+    api.get(`/inventario/productos/${id}/kardex`, { params: proveedorId ? { proveedor_id: proveedorId } : undefined }),
 
   // Carga masiva por Excel — plantilla con TODOS los campos necesarios
   // para vender (SKU opcional, el resto de datos si obligatorios/validados).

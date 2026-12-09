@@ -411,6 +411,10 @@ async def inventario_valorizado(neg: UUID, p: Periodo, db: AsyncSession) -> dict
 
 # ── 5. Registro de compras ──────────────────────────────────────────────────
 
+_NOMBRE_TIPO = {"FACTURA": "Factura", "BOLETA": "Boleta", "NOTA_DEBITO": "Nota de débito", "TICKET": "Ticket",
+                "GUIA": "Guía", "DOC_EQUIVALENTE": "Doc. equivalente", "RECIBO": "Recibo", "CUENTA_COBRO": "Cuenta de cobro"}
+
+
 def _tipo_comprobante(numero: str | None, tiene_igv: bool) -> str:
     if not numero:
         return "Sin comprobante"
@@ -422,14 +426,22 @@ def _tipo_comprobante(numero: str | None, tiene_igv: bool) -> str:
     return "Factura" if tiene_igv else "Comprobante"
 
 
+def _fecha_doc():
+    """[v2.2] Fecha del comprobante (emisión) o, en registros antiguos, la de registro."""
+    return func.coalesce(MovimientoProveedor.fecha_emision,
+                         func.date(func.timezone("America/Lima", MovimientoProveedor.created_at)))
+
+
 async def registro_compras(neg: UUID, p: Periodo, db: AsyncSession) -> dict:
+    d0, d1 = p.desde.astimezone(LIMA).date(), p.hasta.astimezone(LIMA).date()
     filas_db = (await db.execute(
         select(MovimientoProveedor, Proveedor.nombre, Proveedor.ruc)
         .join(Proveedor, Proveedor.id == MovimientoProveedor.proveedor_id)
         .where(MovimientoProveedor.negocio_id == neg, MovimientoProveedor.tipo == TipoMovimientoProveedor.COMPRA,
                MovimientoProveedor.eliminado == False,  # noqa: E712
-               MovimientoProveedor.created_at >= p.desde, MovimientoProveedor.created_at < p.hasta)
-        .order_by(MovimientoProveedor.created_at))).all()
+               _fecha_doc() >= d0, _fecha_doc() < d1 if p.hasta.astimezone(LIMA).time() == datetime.min.time()
+               else _fecha_doc() <= d1)
+        .order_by(_fecha_doc(), MovimientoProveedor.created_at))).all()
     filas, grav, no_grav, igv_t = [], 0.0, 0.0, 0.0
     for m, prov, ruc in filas_db:
         total = float(m.monto)
@@ -441,8 +453,11 @@ async def registro_compras(neg: UUID, p: Periodo, db: AsyncSession) -> dict:
             igv_t += igv
         else:
             no_grav += base
-        filas.append({"fecha": m.created_at.astimezone(LIMA), "tipo": _tipo_comprobante(m.numero_comprobante, con_igv),
-                      "numero": m.numero_comprobante or "—", "proveedor": prov, "ruc": ruc or None,
+        tipo = _NOMBRE_TIPO.get(m.tipo_comprobante) or _tipo_comprobante(m.numero_comprobante, con_igv)
+        numero = f"{m.serie}-{m.numero}" if m.serie and m.numero else (m.numero or m.numero_comprobante or "—")
+        fecha = (datetime.combine(m.fecha_emision, datetime.min.time(), tzinfo=LIMA) if m.fecha_emision
+                 else m.created_at.astimezone(LIMA))
+        filas.append({"fecha": fecha, "tipo": tipo, "numero": numero, "proveedor": prov, "ruc": ruc or None,
                       "credito_fiscal": con_igv and bool(ruc), "base": r2(base), "igv": r2(igv), "total": r2(total)})
     pagos = (await db.execute(select(func.sum(MovimientoProveedor.monto)).where(
         MovimientoProveedor.negocio_id == neg, MovimientoProveedor.tipo == TipoMovimientoProveedor.PAGO,

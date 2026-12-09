@@ -285,6 +285,42 @@ Migración `0015`: tabla `parametros_precio` (una fila: tipo de cambio, segundos
   - Las versiones anteriores de la app ignoran `datos_pendientes`: el pedido aparece al instalar esta versión.
 - Pruebas: `tests/test_ruc_v2.py` (cada país válido e inválido, país no permitido, único dentro del país, Perú por defecto).
 
+## 1.14 Compras a proveedores y cuentas por pagar — v2.2
+
+Cada compra es ahora el **comprobante** del proveedor (boleta, factura…) con su deuda, sus pagos y sus productos. Multipaís (Perú por defecto, Chile, Bolivia, Colombia).
+
+- **Migración 0018** (idempotente):
+  - `proveedores`: RUC/RUT/NIT hasta 20 caracteres (validado con el país), nombre comercial, dirección, correo, vendedor, días de crédito.
+  - `movimientos_proveedores`: tipo de comprobante, serie, número, fecha de emisión, moneda y tipo de cambio, contado/crédito, vencimiento, monto pagado, medio de pago, N° de operación, origen y usuario. Índice único `ux_compras_comprobante` (no se registra dos veces el mismo comprobante).
+  - `detalles_compra`: líneas "por asociar" (sin producto, no mueven stock), código del proveedor y presentación.
+  - Tablas nuevas `aplicaciones_pago` (qué pago cubrió qué compra) y `productos_proveedor` (código del proveedor → producto y último costo).
+  - `kardex`: `proveedor_id` y `compra_id`.
+  - `configuracion_negocio`: servicio adicional de lectura de documentos (activo, cupo mensual, fecha de solicitud).
+  - Datos existentes: compras como crédito sin vencimiento, fecha de emisión = fecha de registro, "F001-123" separado en serie y número, pagos anteriores aplicados FIFO, kárdex y equivalencias completados.
+- **Por país** (`app/services/paises.py`): impuesto (IGV 18 % PE, IVA 19 % CL y CO, IVA 13 % BO), moneda local + USD con tipo de cambio, tipos de comprobante (p. ej. guía de despacho en Chile, documento equivalente POS en Colombia) y medios de pago (Yape/Plin, QR, Nequi/Daviplata).
+- **API `/compras`** (`compras_service.py`):
+  - Registrar compra, ver, anular (solo admin) y asociar una línea pendiente.
+  - Pagos a un comprobante elegido o automáticos (vence antes primero), con nota de crédito como medio de pago.
+  - Cuentas por pagar con alertas (vencidas y por vencer en 3 días), estado de cuenta por proveedor (JSON y Excel), último costo por proveedor de cada producto.
+  - Al contado se genera su pago; al crédito el vencimiento sale de los días de crédito del proveedor.
+  - Con líneas reconocidas: sube el stock, recalcula el costo promedio y escribe el kárdex con proveedor y comprobante.
+  - Anular: se bloquea si la mercadería ya se vendió o si tiene pagos de otros movimientos; revierte stock y costo promedio.
+- **Formas de ingreso** (todas llegan a "Revisar y confirmar"):
+  - **Excel** (recomendado): plantilla por país (Comprobantes, Detalle, Pagos e Instrucciones), vista previa con errores por fila y confirmación en lote; subirlo dos veces no duplica.
+  - **Formulario** con el aviso "Te recomendamos cargar tus compras desde Excel".
+  - **Voz** (usa los minutos del plan).
+  - **XML** del comprobante electrónico, gratis: SUNAT/DIAN UBL 2.1, SII DTE y SIAT.
+  - **Foto o PDF con IA: servicio adicional fuera del plan.** El administrador lo pide por correo desde la app (le llega a info@hameraidata.com y al panel), el superadmin lo activa con un cupo mensual en "Negocios y pagos → Lectura docs", y cada lectura queda en `consumo_ia` (`documento_compra`).
+- **Reconocimiento de productos**: por código del proveedor (se aprende al guardar), código propio o nombre (medidas unidas: "395 GR" = "395g").
+- Los endpoints antiguos `/proveedores/{id}/movimientos` (app anterior) usan la misma lógica. El kárdex del producto muestra proveedor y comprobante y se filtra por proveedor. El registro de compras para el contador usa la fecha de emisión y el tipo real del comprobante.
+- App:
+  - Pantallas: Nueva compra, Detalle de compra, Registrar pago, Compras desde Excel y Cuentas por pagar.
+  - La ficha del proveedor muestra sus comprobantes y el botón para descargar el estado de cuenta en Excel.
+  - En la lista de proveedores: acceso a cuentas por pagar con número de alertas y atajo para registrar una compra.
+  - En el producto: último costo por proveedor.
+  - No pide permisos nuevos: las fotos se eligen de la galería.
+- Pruebas: `tests/test_compras_v2.py`.
+
 ## 2. Pipeline backend (`.github/workflows/deploy-caseritoai.yml`)
 
 | # | Cambio | Por qué |

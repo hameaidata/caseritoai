@@ -9,7 +9,7 @@ import { useFocusEffect } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import Toast from 'react-native-toast-message';
 
-import { proveedoresApi } from '../../services/api';
+import { proveedoresApi, comprasApi } from '../../services/api';
 import { SaldoBadge } from '../../components/common/SaldoBadge';
 import { useRealtimeStore } from '../../store/realtimeStore';
 import { Colors, Typography, Spacing, Radius, moderateScale, Shadow } from '../../theme';
@@ -35,6 +35,7 @@ export default function ProveedoresListScreen() {
   const [proveedores, setProveedores] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [alertasPago, setAlertasPago] = useState(0);
   const [search, setSearch] = useState('');
 
   const cargar = useCallback(async (q?: string) => {
@@ -78,6 +79,7 @@ export default function ProveedoresListScreen() {
   useFocusEffect(
     useCallback(() => {
       cargar(search);
+      comprasApi.cuentasPorPagar().then((r) => setAlertasPago(r.data.alertas.length)).catch(() => {});
     }, [search])
   );
 
@@ -96,10 +98,22 @@ export default function ProveedoresListScreen() {
           <Text style={styles.title}>Proveedores</Text>
           <Text style={styles.subtitle}>Compras y pagos</Text>
         </View>
-        <TouchableOpacity style={styles.addBtn} onPress={() => router.push('/proveedores/nuevo')}>
-          <Ionicons name="add" size={moderateScale(22)} color={Colors.white} />
-        </TouchableOpacity>
+        <View style={{ flexDirection: 'row', gap: Spacing.sm }}>
+          {/* [v2.2] Cuentas por pagar: alertas de vencimiento */}
+          <TouchableOpacity style={[styles.addBtn, { backgroundColor: Colors.primary }]} onPress={() => router.push('/cuentas-por-pagar')}>
+            <Ionicons name="wallet-outline" size={moderateScale(20)} color={Colors.white} />
+            {alertasPago > 0 && <View style={styles.badgeAlerta}><Text style={styles.badgeAlertaTexto}>{alertasPago > 9 ? '9+' : alertasPago}</Text></View>}
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.addBtn} onPress={() => router.push('/proveedores/nuevo')}>
+            <Ionicons name="add" size={moderateScale(22)} color={Colors.white} />
+          </TouchableOpacity>
+        </View>
       </View>
+      <TouchableOpacity style={styles.atajo} onPress={() => router.push('/compras/nueva')}>
+        <Ionicons name="receipt-outline" size={18} color={Colors.primary} />
+        <Text style={styles.atajoTexto}>Registrar compra (boleta o factura)</Text>
+        <Ionicons name="chevron-forward" size={16} color={Colors.gray400} />
+      </TouchableOpacity>
 
       <View style={styles.searchBox}>
         <Ionicons name="search" size={moderateScale(18)} color={Colors.gray400} />
@@ -144,6 +158,10 @@ const styles = StyleSheet.create({
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: Spacing.base, paddingVertical: Spacing.md },
   title: { fontSize: Typography['2xl'], fontWeight: Typography.bold, color: Colors.textPrimary },
   subtitle: { fontSize: Typography.xs, color: Colors.warning, fontWeight: Typography.medium },
+  badgeAlerta: { position: 'absolute', top: -4, right: -4, minWidth: 18, height: 18, borderRadius: 9, backgroundColor: Colors.danger, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 3 },
+  badgeAlertaTexto: { color: Colors.white, fontSize: 10, fontWeight: '700' },
+  atajo: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm, marginHorizontal: Spacing.base, marginBottom: Spacing.md, padding: Spacing.md, backgroundColor: Colors.white, borderRadius: Radius.lg, borderWidth: 1, borderColor: Colors.border },
+  atajoTexto: { flex: 1, color: Colors.primary, fontWeight: '600', fontSize: Typography.sm },
   addBtn: { width: moderateScale(40), height: moderateScale(40), borderRadius: Radius.full, backgroundColor: Colors.warning, alignItems: 'center', justifyContent: 'center' },
   searchBox: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm, marginHorizontal: Spacing.base, marginBottom: Spacing.md, backgroundColor: Colors.white, borderRadius: Radius.lg, paddingHorizontal: Spacing.md, borderWidth: 1, borderColor: Colors.border, height: moderateScale(46) },
   searchInput: { flex: 1, fontSize: Typography.base, color: Colors.textPrimary },

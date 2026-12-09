@@ -7,7 +7,6 @@ from uuid import UUID
 from app.db.base import get_db
 from app.models.usuario import Usuario
 from app.models.proveedor import Proveedor, MovimientoProveedor, DetalleCompra, TipoMovimientoProveedor
-from app.models.inventario import Producto, MovimientoKardex, TipoKardex
 from app.schemas.proveedor import (
     ProveedorCreate, ProveedorUpdate, ProveedorResponse,
     MovimientoProveedorCreate, MovimientoProveedorUpdate, MovimientoProveedorResponse, DetalleCompraResponse,
@@ -48,6 +47,9 @@ def _movimiento_to_response(m: MovimientoProveedor, detalles: list[DetalleCompra
         numero_comprobante=m.numero_comprobante,
         detalles=[DetalleCompraResponse.model_validate(d) for d in detalles],
         created_at=m.created_at,
+        tipo_comprobante=m.tipo_comprobante, fecha_emision=m.fecha_emision, fecha_vencimiento=m.fecha_vencimiento,
+        condicion=m.condicion, monto_pagado=float(m.monto_pagado or 0) if m.tipo == TipoMovimientoProveedor.COMPRA else None,
+        medio_pago=m.medio_pago, numero_operacion=m.numero_operacion,
     )
 
 
@@ -66,19 +68,23 @@ async def crear_proveedor(
     if result.scalar_one_or_none():
         raise HTTPException(status_code=400, detail="Ya existe un proveedor con ese nombre")
 
-    result2 = await db.execute(
-        select(Proveedor).where(Proveedor.negocio_id == current_user.negocio_id).order_by(Proveedor.created_at.desc()).limit(1)
-    )
-    ultimo = result2.scalar_one_or_none()
-    numero = int(ultimo.codigo.split("-")[1]) + 1 if ultimo else 1
+    # [v2.2] RUC/RUT/NIT validado con el país del negocio y único dentro del negocio
+    from app.services import compras_service as csvc
+    pais = await csvc.pais_negocio(db, current_user.negocio_id)
+    ruc = csvc.validar_ruc_proveedor(data.ruc, pais)
+    if ruc and (await db.execute(select(Proveedor.id).where(Proveedor.negocio_id == current_user.negocio_id,
+                                                            Proveedor.ruc == ruc))).first():
+        raise HTTPException(status_code=409, detail="Ya tienes un proveedor con ese número fiscal")
 
     proveedor = Proveedor(
         negocio_id=current_user.negocio_id,
-        codigo=_generar_codigo(numero),
+        codigo=await csvc._siguiente_codigo(db, current_user.negocio_id),
         nombre=data.nombre,
         celular=data.celular,
-        ruc=data.ruc,
+        ruc=ruc,
         notas=data.notas,
+        nombre_comercial=data.nombre_comercial, direccion=data.direccion, email=data.email,
+        vendedor=data.vendedor, dias_credito=data.dias_credito or 0,
     )
     db.add(proveedor)
     await db.commit()
@@ -137,7 +143,15 @@ async def actualizar_proveedor(
     proveedor = result.scalar_one_or_none()
     if not proveedor:
         raise HTTPException(status_code=404, detail="Proveedor no encontrado")
-    for field, value in data.model_dump(exclude_none=True).items():
+    cambios = data.model_dump(exclude_none=True)
+    if "ruc" in cambios:
+        from app.services import compras_service as csvc
+        cambios["ruc"] = csvc.validar_ruc_proveedor(cambios["ruc"], await csvc.pais_negocio(db, current_user.negocio_id))
+        if cambios["ruc"] and (await db.execute(select(Proveedor.id).where(
+                Proveedor.negocio_id == current_user.negocio_id, Proveedor.ruc == cambios["ruc"],
+                Proveedor.id != proveedor.id))).first():
+            raise HTTPException(status_code=409, detail="Ya tienes otro proveedor con ese número fiscal")
+    for field, value in cambios.items():
         setattr(proveedor, field, value)
     await db.commit()
     await db.refresh(proveedor)
@@ -235,46 +249,12 @@ async def eliminar_movimiento(
     if not mov:
         raise HTTPException(status_code=404, detail="Movimiento no encontrado")
 
-    result2 = await db.execute(
-        select(Proveedor).where(Proveedor.id == proveedor_id, Proveedor.negocio_id == current_user.negocio_id)
-    )
-    proveedor = result2.scalar_one_or_none()
-    if proveedor:
-        if mov.tipo == TipoMovimientoProveedor.COMPRA:
-            proveedor.saldo = float(proveedor.saldo) - float(mov.monto)
-        else:
-            proveedor.saldo = float(proveedor.saldo) + float(mov.monto)
-
-    # Revertir stock si la compra tenía productos
-    if mov.tipo == TipoMovimientoProveedor.COMPRA:
-        det_result = await db.execute(
-            select(DetalleCompra).where(DetalleCompra.movimiento_id == mov.id)
-        )
-        detalles = det_result.scalars().all()
-        for det in detalles:
-            prod_result = await db.execute(select(Producto).where(Producto.id == det.producto_id))
-            p = prod_result.scalar_one_or_none()
-            if p:
-                nuevo_stock = p.stock_actual - det.cantidad_stock
-                if nuevo_stock < 0:
-                    nuevo_stock = 0
-                p.stock_actual = nuevo_stock
-                kardex = MovimientoKardex(
-                    negocio_id=current_user.negocio_id,
-                    producto_id=p.id,
-                    usuario_id=current_user.id,
-                    tipo=TipoKardex.DEVOLUCION_COMPRA,
-                    cantidad=det.cantidad_stock,
-                    costo_unitario=float(det.costo_unitario_stock),
-                    saldo_resultante=nuevo_stock,
-                    referencia_tipo="COMPRA",
-                    referencia_id=mov.id,
-                    descripcion=f"Reversión compra eliminada",
-                )
-                db.add(kardex)
-
-    mov.eliminado = True
+    # [v2.2] Misma lógica que /compras: revierte stock (si no se vendió ya), costo
+    # promedio, pagos aplicados y deuda.
+    from app.services import compras_service as csvc
+    await csvc.eliminar_movimiento(db, current_user, mov)
     await db.commit()
+    await notificar_negocio(current_user.negocio_id, "movimiento_proveedor_creado", {"proveedor_id": str(proveedor_id)})
 
 
 @router.patch("/{proveedor_id}/movimientos/{movimiento_id}", response_model=MovimientoProveedorResponse)
@@ -338,111 +318,33 @@ async def registrar_movimiento(
     if not proveedor:
         raise HTTPException(status_code=404, detail="Proveedor no encontrado")
 
-    saldo_anterior = float(proveedor.saldo)
-
-    # Un PAGO reduce lo que se le debe al proveedor — si no hay deuda
-    # (saldo <= 0), no tiene sentido registrar un pago (antes se aceptaba
-    # cualquier monto positivo aunque el proveedor estuviera en 0, dejando
-    # el saldo en negativo sin motivo real).
-    if data.tipo == TipoMovimientoProveedor.PAGO and saldo_anterior <= 0:
-        raise HTTPException(
-            status_code=400,
-            detail="Este proveedor no tiene deuda pendiente — no se puede registrar un pago",
-        )
-
-    if data.tipo == TipoMovimientoProveedor.COMPRA:
-        nuevo_saldo = saldo_anterior + data.monto
+    # [v2.2] Versiones anteriores de la app: misma lógica que /compras y /compras/pagos.
+    # Una COMPRA sin comprobante queda al crédito (deuda); un PAGO se aplica FIFO.
+    from app.schemas.compras import CompraCreate, LineaCompra, PagoCreate
+    from app.services import compras_service as csvc
+    if data.tipo == TipoMovimientoProveedor.PAGO:
+        mov = await csvc.registrar_pago(db, current_user, PagoCreate(
+            proveedor_id=proveedor_id, monto=data.monto, descripcion=data.descripcion), permitir_exceso=False,
+            transcripcion=data.transcripcion_voz)
     else:
-        nuevo_saldo = saldo_anterior - data.monto
-
-    proveedor.saldo = nuevo_saldo
-
-    movimiento = MovimientoProveedor(
-        proveedor_id=proveedor_id,
-        negocio_id=current_user.negocio_id,
-        tipo=data.tipo,
-        descripcion=data.descripcion,
-        monto=data.monto,
-        saldo_anterior=saldo_anterior,
-        saldo_resultante=nuevo_saldo,
-        transcripcion_voz=data.transcripcion_voz,
-        tiene_igv=data.tiene_igv,
-        subtotal_sin_igv=data.subtotal_sin_igv,
-        monto_igv=data.monto_igv,
-        numero_comprobante=data.numero_comprobante,
-    )
-    db.add(movimiento)
-    await db.flush()
-
-    # Procesar líneas de producto si es COMPRA
-    detalles_resp = []
-    if data.tipo == TipoMovimientoProveedor.COMPRA and data.detalles:
+        serie, numero = csvc.normalizar_serie_numero(data.numero_comprobante, None) if data.numero_comprobante else (None, None)
+        if serie and not numero:
+            serie, numero = None, serie
+        lineas = []
         for det in data.detalles:
-            prod_result = await db.execute(
-                select(Producto).where(
-                    Producto.id == det.producto_id,
-                    Producto.negocio_id == current_user.negocio_id,
-                    Producto.activo == True,
-                )
-            )
-            p = prod_result.scalar_one_or_none()
-            if not p:
-                raise HTTPException(404, f"Producto {det.producto_id} no encontrado")
-
-            # Conversión unidad_compra → unidad_venta
-            factor = p.factor_conversion
-            cantidad_stock = det.cantidad_compra * factor
-            costo_por_stock = det.costo_unitario_compra / factor if factor > 0 else det.costo_unitario_compra
-            subtotal_det = det.cantidad_compra * det.costo_unitario_compra
-
-            # Actualizar costo promedio ponderado
-            stock_anterior = p.stock_actual
-            costo_anterior = float(p.costo_promedio)
-            nuevo_stock = stock_anterior + cantidad_stock
-            if nuevo_stock > 0:
-                nuevo_costo_prom = (
-                    (stock_anterior * costo_anterior + cantidad_stock * costo_por_stock) / nuevo_stock
-                )
-                p.costo_promedio = round(nuevo_costo_prom, 4)
-            p.stock_actual = nuevo_stock
-
-            # Kardex
-            kardex = MovimientoKardex(
-                negocio_id=current_user.negocio_id,
-                producto_id=p.id,
-                usuario_id=current_user.id,
-                tipo=TipoKardex.ENTRADA_COMPRA,
-                cantidad=cantidad_stock,
-                costo_unitario=costo_por_stock,
-                saldo_resultante=nuevo_stock,
-                referencia_tipo="COMPRA",
-                referencia_id=movimiento.id,
-                descripcion=f"Compra a {proveedor.nombre}",
-            )
-            db.add(kardex)
-
-            detalle = DetalleCompra(
-                movimiento_id=movimiento.id,
-                negocio_id=current_user.negocio_id,
-                producto_id=det.producto_id,
-                descripcion=p.nombre,
-                unidad_compra=p.unidad_compra.value,
-                cantidad_compra=det.cantidad_compra,
-                factor_conversion=factor,
-                cantidad_stock=cantidad_stock,
-                costo_unitario_compra=det.costo_unitario_compra,
-                costo_unitario_stock=costo_por_stock,
-                subtotal=subtotal_det,
-            )
-            db.add(detalle)
-            detalles_resp.append(detalle)
-
-    await db.commit()
-    await db.refresh(movimiento)
+            p = await csvc._producto(db, current_user.negocio_id, det.producto_id)
+            lineas.append(LineaCompra(producto_id=p.id, descripcion=p.nombre, cantidad=det.cantidad_compra,
+                                      factor=p.factor_conversion or 1, costo_unitario=det.costo_unitario_compra))
+        mov = await csvc.registrar_compra(db, current_user, CompraCreate(
+            proveedor_id=proveedor_id, tipo_comprobante=("FACTURA" if data.tiene_igv else "OTRO"),
+            serie=serie, numero=numero, condicion="CREDITO", total=data.monto, con_impuesto=data.tiene_igv,
+            impuesto=data.monto_igv, descripcion=data.descripcion, transcripcion_voz=data.transcripcion_voz,
+            lineas=lineas))
     await registrar_operacion(current_user.negocio_id, db)
     await notificar_negocio(current_user.negocio_id, "movimiento_proveedor_creado", {"proveedor_id": str(proveedor_id)})
-
-    return _movimiento_to_response(movimiento, detalles_resp)
+    detalles = (await db.execute(select(DetalleCompra).where(DetalleCompra.movimiento_id == mov.id))).scalars().all()
+    m = (await db.execute(select(MovimientoProveedor).where(MovimientoProveedor.id == mov.id))).scalar_one()
+    return _movimiento_to_response(m, detalles)
 
 
 @router.post("/voz/interpretar", response_model=VozInterpretado)

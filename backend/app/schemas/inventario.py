@@ -122,6 +122,11 @@ class KardexResponse(BaseModel):
     referencia_tipo: Optional[str]
     descripcion: Optional[str]
     created_at: datetime
+    # [v2.2] entradas por compra
+    proveedor_id: Optional[UUID] = None
+    proveedor_nombre: Optional[str] = None
+    compra_id: Optional[UUID] = None
+    comprobante: Optional[str] = None
 
     class Config:
         from_attributes = True

@@ -14,11 +14,14 @@ import { Button } from '../../src/components/common/Button';
 import { ContactPickerModal } from '../../src/components/common/ContactPickerModal';
 import { Colors, Typography, Spacing, Radius, moderateScale } from '../../src/theme';
 import { mensajeErrorApi } from '../../src/utils/mensajeErrorApi';
+import { useAuthStore } from '../../src/store/authStore';
+import { useCatalogos } from '../../src/components/compras/useCatalogos';
 
 const schema = z.object({
   nombre: z.string().min(2, 'Nombre requerido'),
   celular: z.string().optional(),
   ruc: z.string().optional(),
+  dias_credito: z.string().optional(),
 });
 type FormData = z.infer<typeof schema>;
 
@@ -26,6 +29,8 @@ export default function NuevoProveedorScreen() {
   const router = useRouter();
   const [guardando, setGuardando] = useState(false);
   const [pickerVisible, setPickerVisible] = useState(false);
+  const { usuario } = useAuthStore();
+  const etiquetaId = useCatalogos(usuario?.negocio_id)?.etiqueta_id ?? 'RUC';
 
   const { control, handleSubmit, setValue, formState: { errors } } = useForm<FormData>({
     resolver: zodResolver(schema),
@@ -34,7 +39,7 @@ export default function NuevoProveedorScreen() {
   const onSubmit = async (data: FormData) => {
     setGuardando(true);
     try {
-      await proveedoresApi.crear(data);
+      await proveedoresApi.crear({ ...data, ruc: data.ruc?.trim() || undefined, dias_credito: Number(data.dias_credito) || 0 });
       Toast.show({ type: 'success', text1: 'Proveedor registrado' });
       router.back();
     } catch (e: any) {
@@ -84,7 +89,10 @@ export default function NuevoProveedorScreen() {
             <Input label="Celular (opcional)" placeholder="999888777" leftIcon="phone-portrait-outline" keyboardType="phone-pad" onChangeText={onChange} value={value || ''} />
           )} />
           <Controller control={control} name="ruc" render={({ field: { onChange, value } }) => (
-            <Input label="RUC (opcional)" placeholder="20123456789" leftIcon="card-outline" keyboardType="number-pad" onChangeText={onChange} value={value || ''} />
+            <Input label={`${etiquetaId} (opcional)`} placeholder={etiquetaId} leftIcon="card-outline" autoCapitalize="characters" onChangeText={onChange} value={value || ''} />
+          )} />
+          <Controller control={control} name="dias_credito" render={({ field: { onChange, value } }) => (
+            <Input label="Días de crédito habituales (opcional)" placeholder="0 = paga al contado" leftIcon="calendar-outline" keyboardType="number-pad" onChangeText={onChange} value={value || ''} />
           )} />
 
           <Button title="Guardar proveedor" onPress={handleSubmit(onSubmit)} loading={guardando} fullWidth size="lg" />
