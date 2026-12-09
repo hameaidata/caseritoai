@@ -111,7 +111,7 @@ export default function PlanesAdminScreen() {
   };
 
   const elegirPlanPrueba = () => {
-    Alert.alert('Plan de la prueba gratuita', 'Se activa completo (dispositivos y minutos de voz) durante los días de prueba.',
+    Alert.alert('Plan de la prueba gratuita', 'Define cuántos celulares puede usar el negocio en la prueba. La voz es ilimitada durante la prueba.',
       [...planes.filter((p) => p.activo).map((p) => ({ text: p.nombre, onPress: () => guardarIa({ trial_plan_id: p.id }) })),
        { text: 'Cancelar', style: 'cancel' as const }]);
   };
@@ -198,7 +198,7 @@ export default function PlanesAdminScreen() {
                 <Text style={s.cardTitulo}>{ia.modelo_interpretacion}</Text>
               </TouchableOpacity>
               <TouchableOpacity style={s.card} onPress={elegirPlanPrueba}>
-                <Text style={s.sub}>Plan que se activa completo en la prueba gratuita ({ia.trial_dias ?? '—'} días)</Text>
+                <Text style={s.sub}>Plan de la prueba gratuita ({ia.trial_dias ?? '—'} días, voz ilimitada): define los celulares</Text>
                 <Text style={s.cardTitulo}>{planes.find((p) => p.id === ia.trial_plan_id)?.nombre ?? 'Ninguno (usa el tope diario)'}</Text>
               </TouchableOpacity>
 

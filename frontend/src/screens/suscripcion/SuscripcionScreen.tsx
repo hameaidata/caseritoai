@@ -298,6 +298,17 @@ export default function SuscripcionScreen() {
           )}
         </Card>
 
+        {/* [v2.1] Prueba gratuita: voz ilimitada hasta que termine */}
+        {voz?.ilimitado_prueba && (
+          <Card style={styles.planesCard}>
+            <Text style={styles.planesTitulo}>Voz con IA ilimitada</Text>
+            <Text style={styles.planesSub}>
+              Durante tu prueba gratuita (hasta el {format(new Date(voz.periodo_fin + 'T12:00:00'), "d 'de' MMMM", { locale: es })}).
+              Después, elige un plan para seguir usando CaseritoAI.
+            </Text>
+          </Card>
+        )}
+
         {/* [v2.1] Minutos de voz del plan */}
         {voz && !voz.sin_limite && voz.minutos_incluidos > 0 && (
           <Card style={styles.planesCard}>

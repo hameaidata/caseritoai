@@ -253,6 +253,13 @@ Migración `0015`: tabla `parametros_precio` (una fila: tipo de cambio, segundos
 - Planes sembrados: Bodega 1 disp./600 min S/49.90, Local 3 disp./1500 min S/91.90, Local 5 disp./2400 min S/133.90, Empresa 10 disp./4500 min S/233.90. La app los lee de la tabla (`/suscripcion/planes`).
 - API superadmin: `GET/PATCH /sistema/parametros-precio`, `GET /sistema/precio-simulado`. App: interruptor "Precio automático" con el precio calculado al vuelo y editor "Fórmula de precio automático".
 
+## 1.12 Prueba gratuita de 3 días — v2.1
+
+- `configuracion_sistema.trial_days = 3` y plan de prueba = Bodega (1 celular) (migración 0015). Aplica a los negocios que se registren desde el deploy; cada suscripción guarda sus días de prueba al registrarse.
+- Durante la prueba la **voz es ilimitada** (`planes_service.cupo_voz`: `ilimitado_prueba`) y no hay tope diario de operaciones. El consumo igual se registra en `consumo_ia`.
+- Al terminar la prueba sin suscribirse se bloquea **toda la app** (reportes y voz incluidos), solo queda iniciar sesión y suscribirse. `bloquear_si_suscripcion_vencida` ahora aplica el vencimiento en el momento (prueba o plan pagado), no solo al iniciar sesión o en el job diario.
+- Al suscribirse se habilitan los dispositivos y minutos de voz del plan elegido.
+
 ## 2. Pipeline backend (`.github/workflows/deploy-caseritoai.yml`)
 
 | # | Cambio | Por qué |

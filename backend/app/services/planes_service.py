@@ -3,8 +3,9 @@
 
 [APRENDE] Fuente de verdad: tablas `planes` y `cuentas_culqi` (no el código).
 Minutos de voz:
-  - Prueba gratuita: el plan configurado en configuracion_sistema.trial_plan_id
-    se activa COMPLETO (dispositivos y minutos) durante los días de prueba.
+  - Prueba gratuita (3 días por defecto): voz ILIMITADA; los dispositivos son
+    los del plan configurado en configuracion_sistema.trial_plan_id (Bodega: 1).
+    Al terminar la prueba se bloquea toda la app hasta que se suscriba.
   - Plan pagado: los minutos que incluía el plan AL PAGAR, por ciclos de 30
     días contados desde fecha_inicio_plan.
   - Vencido/cancelado: 0 minutos.
@@ -103,6 +104,7 @@ class CupoVoz:
     periodo_fin: date
     es_trial: bool
     clave_propia: bool
+    ilimitado: bool = False   # prueba gratuita vigente: voz sin límite
 
     @property
     def minutos_restantes(self) -> float:
@@ -110,7 +112,7 @@ class CupoVoz:
 
     @property
     def agotado(self) -> bool:
-        return not self.clave_propia and self.minutos_usados >= self.minutos_incluidos
+        return not (self.clave_propia or self.ilimitado) and self.minutos_usados >= self.minutos_incluidos
 
     def a_dict(self) -> dict:
         return {
@@ -118,7 +120,7 @@ class CupoVoz:
             "minutos_incluidos": self.minutos_incluidos, "minutos_usados": round(self.minutos_usados, 1),
             "minutos_restantes": round(self.minutos_restantes, 1), "periodo_inicio": self.periodo_inicio,
             "periodo_fin": self.periodo_fin, "es_trial": self.es_trial, "agotado": self.agotado,
-            "sin_limite": self.clave_propia,
+            "sin_limite": self.clave_propia or self.ilimitado, "ilimitado_prueba": self.ilimitado,
         }
 
 
@@ -146,17 +148,17 @@ async def cupo_voz(db: AsyncSession, negocio_id) -> CupoVoz:
     hoy = date.today()
     sus = (await db.execute(select(Suscripcion).where(Suscripcion.negocio_id == negocio_id))).scalar_one_or_none()
     propia = await tiene_clave_propia(db, negocio_id)
-    plan, incluidos, desde, hasta, es_trial = None, 0, hoy, hoy, False
+    plan, incluidos, desde, hasta, es_trial, ilimitado = None, 0, hoy, hoy, False, False
 
     if sus is not None and sus.estado == EstadoSuscripcion.TRIAL:
         es_trial = True
         cfg = await config(db)
         plan = await plan_por_id(db, cfg.trial_plan_id) if cfg and cfg.trial_plan_id else None
-        incluidos = plan.minutos_voz_mes if plan else 0
         desde = sus.trial_inicio or hoy
         hasta = desde + timedelta(days=sus.trial_dias or 0)
-        if hoy >= hasta:
-            incluidos = 0  # la prueba terminó: se corta y se ofrece el plan
+        # [v2.1] Durante la prueba la voz es ilimitada; al terminar se corta
+        # (y toda la app queda bloqueada hasta suscribirse).
+        ilimitado = hoy < hasta
     elif sus is not None and sus.estado == EstadoSuscripcion.ACTIVA and (
             sus.fecha_vencimiento is None or sus.fecha_vencimiento >= hoy):
         plan = await plan_por_id(db, sus.plan_id) if sus.plan_id else None
@@ -169,12 +171,12 @@ async def cupo_voz(db: AsyncSession, negocio_id) -> CupoVoz:
 
     usados = await minutos_usados(db, negocio_id, desde)
     return CupoVoz(plan.id if plan else None, plan.nombre if plan else None, int(incluidos), usados,
-                   desde, hasta, es_trial, propia)
+                   desde, hasta, es_trial, propia, ilimitado)
 
 
 async def exigir_voz_disponible(db: AsyncSession, usuario) -> CupoVoz:
     c = await cupo_voz(db, usuario.negocio_id)
-    if c.clave_propia or getattr(usuario, "es_superadmin", False):
+    if c.clave_propia or c.ilimitado or getattr(usuario, "es_superadmin", False):
         return c
     if c.minutos_incluidos <= 0:
         raise VozAgotada(bool(usuario.es_admin), 0, c.minutos_usados, motivo="sin_plan")

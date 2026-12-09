@@ -123,9 +123,24 @@ async def bloquear_si_suscripcion_vencida(
         return
 
     result = await db.execute(
-        select(Suscripcion.estado).where(Suscripcion.negocio_id == current_user.negocio_id)
+        select(Suscripcion).where(Suscripcion.negocio_id == current_user.negocio_id)
     )
-    estado = result.scalar_one_or_none()
+    suscripcion = result.scalar_one_or_none()
+    estado = suscripcion.estado if suscripcion else None
+    # [v2.1] El vencimiento se aplica EN EL MOMENTO: antes solo se miraba el
+    # estado guardado, que pasaba a VENCIDA recién al iniciar sesión, en
+    # /auth/me o en el job diario; mientras tanto (app abierta) los reportes
+    # y la voz seguían respondiendo tras terminar la prueba.
+    hoy = date.today()
+    if suscripcion is not None:
+        vencio_prueba = (estado == EstadoSuscripcion.TRIAL
+                         and (hoy - suscripcion.trial_inicio).days >= suscripcion.trial_dias)
+        vencio_plan = (estado == EstadoSuscripcion.ACTIVA and suscripcion.fecha_vencimiento is not None
+                       and hoy > suscripcion.fecha_vencimiento)
+        if vencio_prueba or vencio_plan:
+            suscripcion.estado = EstadoSuscripcion.VENCIDA
+            await db.commit()
+            estado = EstadoSuscripcion.VENCIDA
     if estado in (EstadoSuscripcion.VENCIDA, EstadoSuscripcion.CANCELADA):
         raise HTTPException(
             status_code=402,

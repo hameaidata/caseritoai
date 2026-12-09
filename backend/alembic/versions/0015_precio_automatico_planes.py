@@ -168,6 +168,16 @@ def upgrade() -> None:
     where codigo in ('bodega-1', 'local-3', 'local-5', 'empresa-10')
     """)
 
+    # Prueba gratuita: 3 días, 1 celular (plan Bodega) y voz ilimitada (planes_service).
+    # Solo aplica a los negocios que se registren desde ahora: cada suscripción
+    # guarda sus días de prueba al registrarse.
+    op.execute("""
+    update configuracion_sistema
+       set trial_days = 3,
+           trial_plan_id = coalesce((select id from planes where codigo = 'bodega-1'), trial_plan_id)
+     where id = 1
+    """)
+
 
 def downgrade() -> None:
     for sql in ("drop trigger if exists config_modelos_recalcula on configuracion_sistema",

@@ -196,6 +196,9 @@ def test_datos_fiscales_validan_ruc_y_regimen():
     async def go():
         async with await _cliente() as c:
             r = await _registrar(c, _email())
+            # plan vigente: otras pruebas de la suite dejan la prueba gratuita en 0 días
+            await _sql("update suscripciones set estado='ACTIVA', fecha_vencimiento=current_date+30 where negocio_id=$1",
+                       uuid.UUID(r["negocio_id"]))
             h = {"Authorization": f"Bearer {r['access_token']}"}
             malo = await c.patch(f"{V}/negocio/datos-fiscales", headers=h, json={"ruc": "123"})
             malo2 = await c.patch(f"{V}/negocio/datos-fiscales", headers=h, json={"regimen_tributario": "OTRO"})

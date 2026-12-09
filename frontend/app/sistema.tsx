@@ -193,8 +193,9 @@ export default function SistemaScreen() {
               keyboardType="number-pad"
             />
             <Text style={styles.ayuda}>
-              El plan que se activa completo durante la prueba (dispositivos y minutos de voz) se elige en
+              En la prueba la voz es ilimitada y los celulares son los del plan de prueba (Bodega: 1), que se elige en
               "Planes, cobro Culqi e IA". Si hay plan de prueba elegido, el tope diario de abajo no se aplica.
+              Al terminar la prueba se bloquea toda la app hasta que el negocio se suscriba.
             </Text>
             <Text style={styles.label}>Operaciones por día en prueba</Text>
             <TextInput

@@ -252,28 +252,44 @@ def test_clave_propia_del_negocio_no_tiene_limite_ni_cuenta_como_consumo_de_la_p
     assert len(filas) == 3 and all(f["clave_propia"] for f in filas)
 
 
-def test_prueba_gratuita_activa_el_plan_completo_y_se_corta_al_terminar(openai_falso):
+def test_prueba_gratuita_voz_ilimitada_un_celular_y_al_terminar_se_bloquea_todo(openai_falso):
+    """3 días de prueba: voz ilimitada (aunque el plan de prueba tenga pocos minutos),
+    1 celular, sin tope de operaciones. Al terminar: toda la app bloqueada (voz y
+    reportes incluidos) aunque la sesión siga abierta, hasta suscribirse."""
     async def go():
         sa = await _base()
         async with await _cliente() as c:
-            plan = await _plan(c, sa, minutos_voz_mes=30, dispositivos=4)
+            plan = await _plan(c, sa, minutos_voz_mes=1, dispositivos=1)
             await c.patch(f"{V}/sistema/ia", headers=_h(sa), json={"trial_plan_id": plan["id"]})
-            r = await _registrar(c, _email())
+            e = _email()
+            r = await _registrar(c, e)
             neg = uuid.UUID(r["negocio_id"])
-            await _sql("update suscripciones set estado='TRIAL', trial_inicio=current_date - 3, trial_dias=20, "
+            await _sql("update suscripciones set estado='TRIAL', trial_inicio=current_date - 1, trial_dias=3, "
                        "trial_ops_por_dia=1 where negocio_id=$1", neg)
+            await _sql("update configuracion_negocio set max_dispositivos=null where negocio_id=$1", neg)
             t = r["access_token"]
+            voces = [(await _voz(c, t)).status_code for _ in range(3)]          # 3 min con un plan de 1 min
             cupo = (await c.get(f"{V}/suscripcion/consumo-voz", headers=_h(t))).json()
             limite = (await c.get(f"{V}/suscripcion/limite", headers=_h(t))).json()
-            voz = (await _voz(c, t)).status_code
-            await _sql("update suscripciones set trial_inicio=current_date - 25 where negocio_id=$1", neg)
-            fin = (await c.get(f"{V}/suscripcion/consumo-voz", headers=_h(t))).json()
-            return plan, cupo, limite, voz, fin
-    plan, cupo, limite, voz, fin = asyncio.run(go())
-    assert cupo["es_trial"] and cupo["minutos_incluidos"] == 30 and cupo["plan_id"] == plan["id"]
-    assert limite["limite_diario"] == 999999, "plan completo: sin tope diario de operaciones en la prueba"
-    assert voz == 200
-    assert fin["minutos_incluidos"] == 0 and fin["agotado"] is True
+            uno = await c.post(f"{V}/auth/login", json={"email": e, "password": "secreta123"},
+                               headers={"X-Device-Id": "dev-primer-celular-01"})
+            assert uno.status_code == 200, uno.text
+            t = uno.json()["access_token"]
+            otro_cel = await c.post(f"{V}/auth/login", json={"email": e, "password": "secreta123"},
+                                    headers={"X-Device-Id": "dev-otro-celular-01"})
+            # termina la prueba con la sesión abierta
+            await _sql("update suscripciones set trial_inicio=current_date - 3 where negocio_id=$1", neg)
+            voz_fin = await _voz(c, t)
+            rep_fin = await c.get(f"{V}/reportes/contables/resultados?anio=2026&mes=11", headers=_h(t))
+            estado = (await _sql("select estado::text e from suscripciones where negocio_id=$1", neg, fetch=True))[0]["e"]
+            return voces, cupo, limite, otro_cel, voz_fin, rep_fin, estado
+    voces, cupo, limite, otro_cel, voz_fin, rep_fin, estado = asyncio.run(go())
+    assert voces == [200, 200, 200], "voz ilimitada en la prueba"
+    assert cupo["es_trial"] and cupo["sin_limite"] and cupo["ilimitado_prueba"] and cupo["minutos_usados"] == 3.0
+    assert limite["limite_diario"] == 999999
+    assert otro_cel.status_code == 409, "la prueba permite 1 celular"
+    assert voz_fin.status_code == 402 and rep_fin.status_code == 402, "al terminar se bloquea todo"
+    assert estado == "VENCIDA"
 
 
 def test_cambiar_modelo_y_precio_de_un_plan_no_afecta_lo_ya_pagado(openai_falso):
