@@ -26,7 +26,7 @@ class Negocio(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
-    # [v2.1] Un número fiscal solo puede pertenecer a un negocio dentro de su país (migración 0016).
+    # [v2.1] Un número fiscal solo puede pertenecer a un negocio dentro de su país (migraciones 0016 y 0017).
     __table_args__ = (Index("ux_negocios_pais_ruc", "pais", "ruc", unique=True, postgresql_where=text("ruc is not null")),)
 
     # Relationships

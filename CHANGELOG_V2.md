@@ -273,7 +273,7 @@ Migración `0015`: tabla `parametros_precio` (una fila: tipo de cambio, segundos
   | BO | NIT | 7-13 dígitos, código de tipo en los dígitos 3.º-2.º desde el final | `1020703023` | 01 natural, 02 jurídica, 03 unipersonal, 04 extranjera |
 
   Se aceptan puntos, espacios y guiones al escribir.
-- **Único dentro del país**: índice `ux_negocios_pais_ruc (pais, ruc)` (migración 0016; si hubiera números repetidos, la migración se detiene y los lista). El mismo número en dos países distintos son contribuyentes distintos. Repetido → 409 "Ya existe un negocio registrado con ese RUC/RUT/NIT…".
+- **Único dentro del país**: índice `ux_negocios_pais_ruc (pais, ruc)` (migración 0016 crea el índice único por RUC y la 0017 agrega `pais` y lo cambia a (pais, ruc)). El mismo número en dos países distintos son contribuyentes distintos. Repetido → 409 "Ya existe un negocio registrado con ese RUC/RUT/NIT…".
 - Datos fiscales (`/negocio/datos-fiscales`): valida con el país del negocio, no permite el número de otro negocio (409) ni quitarlo (400); devuelve `tipo_contribuyente`, `pais` y `etiqueta_id`. El país no se cambia después del registro.
 - Reportes para el contador: la cabecera muestra "RUC/RUT/NIT número" según el país.
 - App: selector de país en el paso 1 del registro (Perú marcado), el campo cambia a RUC/RUT/NIT con su ejemplo y muestra el tipo de contribuyente; el celular acepta desde 8 dígitos (Bolivia).
