@@ -415,9 +415,20 @@ export const ventasApi = {
     igv?: number;
     notas?: string;
     detalles: { producto_id?: string; descripcion: string; cantidad: number; precio_unitario: number; descuento?: number }[];
+    pagos?: { metodo: string; monto: number; referencia?: string }[];   // [v2.2] pago dividido
   }) => api.post('/ventas', data),
   obtener: (id: string) => api.get(`/ventas/${id}`),
   anular: (id: string) => api.delete(`/ventas/${id}`),
+  // [v2.2] Correcciones y anulación
+  corregirPago: (id: string, data: { pagos: { metodo: string; monto: number }[]; cliente_id?: string; motivo?: string }) =>
+    api.patch(`/ventas/${id}/pago`, data),
+  corregirProductos: (id: string, data: { detalles: any[]; pagos: { metodo: string; monto: number }[]; cliente_id?: string; motivo?: string }) =>
+    api.put(`/ventas/${id}/productos`, data),
+  anularConMotivo: (id: string, motivo: string) => api.post(`/ventas/${id}/anular`, { motivo }),
+  solicitarAnulacion: (id: string, motivo: string) => api.post(`/ventas/${id}/solicitar-anulacion`, { motivo }),
+  rechazarAnulacion: (id: string) => api.post(`/ventas/${id}/rechazar-anulacion`),
+  historial: (id: string) => api.get(`/ventas/${id}/historial`),
+  solicitudesAnulacion: () => api.get('/ventas', { params: { solicitudes: true } }),
   interpretarVoz: (data: { texto?: string; audio_base64?: string }) =>
     api.post('/ventas/voz/interpretar', data),
 };

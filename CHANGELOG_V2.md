@@ -353,6 +353,28 @@ Regla: **el costo se actualiza solo; el precio de venta lo pone siempre el admin
 - **Producto:** muestra el historial de precios, el aviso de bloqueo y el último costo por proveedor.
 - Pruebas: `tests/test_compras_inventario_v2.py`.
 
+## 1.16 Ventas: pago dividido, correcciones y anulación con solicitud — v2.2
+
+- **Migración 0020** (idempotente):
+  - Tablas `pagos_venta` (cada parte del pago) y `cambios_venta` (historial).
+  - Columnas nuevas en `ventas`: `monto_fiado`, `corregida`, datos de la solicitud y de la anulación.
+  - Las ventas existentes quedan con un solo pago (FIADO si fueron a crédito). Las "Mixto" antiguas siguen como MIXTO.
+- **Pago dividido** (`pagos` en `POST /ventas`, opcional):
+  - De 1 a 4 partes con EFECTIVO, YAPE, PLIN, IZIPAY, TARJETA o FIADO, que deben sumar exactamente el total.
+  - La parte FIADO exige cliente y le crea la deuda solo por esa parte (**fiado parcial**).
+  - La app anterior (`tipo_pago`/`metodo_pago`) sigue funcionando.
+  - En la app: un toque para lo normal, "+ Dividir pago" (la última parte se completa sola), vuelto del efectivo y elegir el cliente si hay fiado.
+- **Corregir una venta:**
+  - `PATCH /ventas/{id}/pago`: cambiar o dividir el pago. Ajusta el fiado del cliente por la diferencia.
+  - `PUT /ventas/{id}/productos`: cantidades y productos. El stock se ajusta solo por la diferencia y queda en el kárdex.
+  - Empleado: **solo ventas del mismo día** y **sin cambiar precios ni descuentos**. Administrador: siempre.
+  - La venta queda marcada "Corregida", con historial (`GET /ventas/{id}/historial`, con el antes y el después). El administrador recibe un aviso en tiempo real.
+- **Anular: solo el administrador**, con motivo obligatorio (`POST /ventas/{id}/anular`).
+  - `DELETE /ventas/{id}` (app anterior) ahora también exige administrador. Antes el servidor dejaba anular a cualquiera aunque la app ocultara el botón.
+  - El empleado **solicita la anulación** (`POST /ventas/{id}/solicitar-anulacion`, con motivo). El administrador recibe el aviso, la ve en Ventas y la aprueba (anula) o la rechaza (`POST /ventas/{id}/rechazar-anulacion`).
+- **Reportes:** el desglose por método de pago, el registro de ventas (p. ej. "Efectivo + Yape") y los ingresos de contado usan las partes reales del pago. El fiado parcial cuenta como crédito.
+- Pruebas: `tests/test_ventas_correcciones_v2.py`.
+
 ## 2. Pipeline backend (`.github/workflows/deploy-caseritoai.yml`)
 
 | # | Cambio | Por qué |

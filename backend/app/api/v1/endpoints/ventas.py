@@ -9,8 +9,10 @@ from app.db.base import get_db
 from app.models.usuario import Usuario
 from app.models.venta import Venta, DetalleVenta, TipoPago, EstadoVenta
 from app.models.inventario import Producto, MovimientoKardex, TipoKardex
-from app.models.cliente import Cliente, MovimientoCliente, TipoMovimiento
-from app.schemas.venta import VentaCreate, VentaResponse, DetalleVentaResponse
+from app.schemas.venta import (VentaCreate, VentaResponse, DetalleVentaResponse, PagoVentaOut, CorregirPagoRequest,
+                               CorregirProductosRequest, MotivoRequest, CambioVentaResponse)
+from app.models.venta import PagoVenta, CambioVenta
+from app.services import ventas_service as vsvc
 from app.api.v1.deps import get_current_usuario
 from app.middleware.suscripcion import verificar_limite_operacion, registrar_operacion
 from app.services.realtime_service import notificar_negocio
@@ -22,7 +24,8 @@ def _generar_codigo_venta(numero: int) -> str:
     return f"VTA-{numero:06d}"
 
 
-def _venta_to_response(v: Venta, detalles: list[DetalleVenta]) -> VentaResponse:
+def _venta_to_response(v: Venta, detalles: list[DetalleVenta], pagos: list[PagoVenta] | None = None,
+                       usuario: Usuario | None = None) -> VentaResponse:
     """
     Construye VentaResponse a mano en vez de VentaResponse.model_validate(v).
     IMPORTANTE: model_validate(v) intenta leer v.detalles, que es una relación
@@ -43,12 +46,41 @@ def _venta_to_response(v: Venta, detalles: list[DetalleVenta]) -> VentaResponse:
         notas=v.notas,
         created_at=v.created_at,
         detalles=[DetalleVentaResponse.model_validate(d) for d in detalles],
+        pagos=[PagoVentaOut(metodo=p.metodo, monto=float(p.monto), referencia=p.referencia) for p in (pagos or [])],
+        monto_fiado=float(v.monto_fiado or 0),
+        corregida=bool(v.corregida),
+        anulacion_solicitada=v.anulacion_solicitada_at is not None and v.estado == EstadoVenta.ACTIVA,
+        anulacion_motivo=v.anulacion_motivo,
+        usuario_id=v.usuario_id,
+        puede_corregir=bool(usuario and vsvc.puede_corregir(usuario, v)),
     )
+
+
+async def _respuesta(db, v: Venta, usuario: Usuario) -> VentaResponse:
+    det = (await db.execute(select(DetalleVenta).where(DetalleVenta.venta_id == v.id))).scalars().all()
+    pagos = (await db.execute(select(PagoVenta).where(PagoVenta.venta_id == v.id))).scalars().all()
+    return _venta_to_response(v, det, pagos, usuario)
+
+
+async def _venta(db, usuario: Usuario, venta_id: UUID, bloquear: bool = False) -> Venta:
+    q = select(Venta).where(Venta.id == venta_id, Venta.negocio_id == usuario.negocio_id)
+    if bloquear:
+        q = q.with_for_update()
+    v = (await db.execute(q)).scalar_one_or_none()
+    if not v:
+        raise HTTPException(404, "Venta no encontrada")
+    return v
+
+
+def _solo_admin(u: Usuario, accion: str) -> None:
+    if not u.es_admin:
+        raise HTTPException(403, f"Solo el administrador del negocio puede {accion}")
 
 
 @router.get("", response_model=list[VentaResponse])
 async def listar_ventas(
     cliente_id: Optional[UUID] = Query(None),
+    solicitudes: bool = Query(False, description="[v2.2] solo las que piden anulación (administrador)"),
     current_user: Usuario = Depends(get_current_usuario),
     db: AsyncSession = Depends(get_db),
 ):
@@ -58,19 +90,21 @@ async def listar_ventas(
     )
     if cliente_id:
         query = query.where(Venta.cliente_id == cliente_id)
+    if solicitudes:
+        query = query.where(Venta.anulacion_solicitada_at.is_not(None))
     query = query.order_by(Venta.created_at.desc()).limit(200)
     result = await db.execute(query)
     ventas = result.scalars().all()
 
-    # Cargar detalles para cada venta
-    responses = []
-    for v in ventas:
-        det_result = await db.execute(
-            select(DetalleVenta).where(DetalleVenta.venta_id == v.id)
-        )
-        detalles = det_result.scalars().all()
-        responses.append(_venta_to_response(v, detalles))
-    return responses
+    # Detalles y pagos de todas las ventas en dos consultas
+    ids = [v.id for v in ventas]
+    detalles, pagos = {}, {}
+    if ids:
+        for d in (await db.execute(select(DetalleVenta).where(DetalleVenta.venta_id.in_(ids)))).scalars().all():
+            detalles.setdefault(d.venta_id, []).append(d)
+        for p in (await db.execute(select(PagoVenta).where(PagoVenta.venta_id.in_(ids)))).scalars().all():
+            pagos.setdefault(p.venta_id, []).append(p)
+    return [_venta_to_response(v, detalles.get(v.id, []), pagos.get(v.id, []), current_user) for v in ventas]
 
 
 @router.post(
@@ -96,10 +130,11 @@ async def crear_venta(
     - Stock suficiente por producto
     """
     # Validaciones básicas
-    if data.tipo_pago == TipoPago.CREDITO and not data.cliente_id:
-        raise HTTPException(400, "Venta a crédito requiere seleccionar un cliente")
-    if data.tipo_pago == TipoPago.CONTADO and not data.metodo_pago:
-        raise HTTPException(400, "Venta al contado requiere método de pago")
+    if not data.pagos:   # app anterior: un solo método
+        if data.tipo_pago == TipoPago.CREDITO and not data.cliente_id:
+            raise HTTPException(400, "Venta a crédito requiere seleccionar un cliente")
+        if data.tipo_pago == TipoPago.CONTADO and not data.metodo_pago:
+            raise HTTPException(400, "Venta al contado requiere método de pago")
     if not data.detalles:
         raise HTTPException(400, "La venta debe tener al menos un producto")
 
@@ -134,6 +169,11 @@ async def crear_venta(
         for d in data.detalles
     )
     total = round(subtotal + data.igv, 2)
+    # [v2.2] Pago dividido: se valida antes de tocar stock o deudas
+    pagos = (vsvc.validar_pagos(data.pagos, vsvc.d2(total)) if data.pagos
+             else vsvc.pagos_legacy(data.tipo_pago, data.metodo_pago, vsvc.d2(total)))
+    if any(p["metodo"] == "FIADO" for p in pagos) and not data.cliente_id:
+        raise HTTPException(400, "Venta a crédito requiere seleccionar un cliente")
 
     # Generar código VTA
     ultimo = await db.execute(
@@ -201,43 +241,15 @@ async def crear_venta(
         db.add(detalle)
         detalles_creados.append(detalle)
 
-    # Si es CRÉDITO: crear fiado
-    if data.tipo_pago == TipoPago.CREDITO and data.cliente_id:
-        cliente_result = await db.execute(
-            select(Cliente).where(
-                Cliente.id == data.cliente_id,
-                Cliente.negocio_id == current_user.negocio_id,
-            )
-        )
-        cliente = cliente_result.scalar_one_or_none()
-        if not cliente:
-            raise HTTPException(404, "Cliente no encontrado")
-
-        saldo_anterior = float(cliente.saldo)
-        nuevo_saldo = saldo_anterior + total
-
-        fiado = MovimientoCliente(
-            cliente_id=data.cliente_id,
-            negocio_id=current_user.negocio_id,
-            tipo=TipoMovimiento.FIADO,
-            descripcion=f"Venta {venta.codigo}" + (f" — {data.notas}" if data.notas else ""),
-            monto=total,
-            saldo_anterior=saldo_anterior,
-            saldo_resultante=nuevo_saldo,
-        )
-        db.add(fiado)
-        cliente.saldo = nuevo_saldo
-        await db.flush()
-        venta.movimiento_fiado_id = fiado.id
+    # [v2.2] Partes del pago; la parte FIADO crea la deuda del cliente
+    await vsvc.aplicar_pagos(db, current_user, venta, pagos, data.cliente_id)
 
     await db.commit()
     await db.refresh(venta)
     await registrar_operacion(current_user.negocio_id, db)
     await notificar_negocio(current_user.negocio_id, "venta_creada")
 
-    # Armar respuesta
-    det_result = await db.execute(select(DetalleVenta).where(DetalleVenta.venta_id == venta.id))
-    return _venta_to_response(venta, det_result.scalars().all())
+    return await _respuesta(db, venta, current_user)
 
 
 @router.get("/{venta_id}", response_model=VentaResponse)
@@ -255,77 +267,80 @@ async def obtener_venta(
     v = result.scalar_one_or_none()
     if not v:
         raise HTTPException(404, "Venta no encontrada")
-    det_result = await db.execute(select(DetalleVenta).where(DetalleVenta.venta_id == v.id))
-    return _venta_to_response(v, det_result.scalars().all())
+    return await _respuesta(db, v, current_user)
 
 
 @router.delete("/{venta_id}", status_code=204)
 async def anular_venta(
     venta_id: UUID,
+    motivo: Optional[str] = Query(None, max_length=300),
     current_user: Usuario = Depends(get_current_usuario),
     db: AsyncSession = Depends(get_db),
 ):
-    """
-    Anula una venta:
-    1. Marca estado = ANULADA
-    2. Devuelve stock (DEVOLUCION_VENTA en kardex)
-    3. Si era CREDITO: elimina el fiado asociado y ajusta saldo cliente
-    """
-    result = await db.execute(
-        select(Venta).where(
-            Venta.id == venta_id,
-            Venta.negocio_id == current_user.negocio_id,
-            Venta.estado == EstadoVenta.ACTIVA,
-        )
-    )
-    venta = result.scalar_one_or_none()
-    if not venta:
-        raise HTTPException(404, "Venta no encontrada o ya anulada")
+    """Anula una venta (versión anterior de la app). [v2.2] Solo el administrador."""
+    _solo_admin(current_user, "anular ventas. Puedes solicitar la anulación.")
+    v = await _venta(db, current_user, venta_id, bloquear=True)
+    await vsvc.anular(db, current_user, v, motivo or "Anulada por el administrador")
 
-    # Revertir stock
-    det_result = await db.execute(select(DetalleVenta).where(DetalleVenta.venta_id == venta.id))
-    detalles = det_result.scalars().all()
 
-    for det in detalles:
-        if det.producto_id:
-            prod_result = await db.execute(
-                select(Producto).where(Producto.id == det.producto_id)
-            )
-            p = prod_result.scalar_one_or_none()
-            if p:
-                nuevo_stock = p.stock_actual + float(det.cantidad)
-                p.stock_actual = nuevo_stock
-                kardex = MovimientoKardex(
-                    negocio_id=current_user.negocio_id,
-                    producto_id=p.id,
-                    usuario_id=current_user.id,
-                    tipo=TipoKardex.DEVOLUCION_VENTA,
-                    cantidad=float(det.cantidad),
-                    costo_unitario=float(det.costo_unitario),
-                    saldo_resultante=nuevo_stock,
-                    referencia_tipo="VENTA",
-                    referencia_id=venta.id,
-                    descripcion=f"Anulación {venta.codigo}",
-                )
-                db.add(kardex)
+# ── [v2.2] Correcciones y anulación ──────────────────────────────────────────
 
-    # Si era crédito: revertir fiado
-    if venta.movimiento_fiado_id:
-        fiado_result = await db.execute(
-            select(MovimientoCliente).where(MovimientoCliente.id == venta.movimiento_fiado_id)
-        )
-        fiado = fiado_result.scalar_one_or_none()
-        if fiado and not fiado.eliminado:
-            fiado.eliminado = True
-            cli_result = await db.execute(
-                select(Cliente).where(Cliente.id == venta.cliente_id)
-            )
-            cliente = cli_result.scalar_one_or_none()
-            if cliente:
-                cliente.saldo = float(cliente.saldo) - float(venta.total)
+@router.patch("/{venta_id}/pago", response_model=VentaResponse)
+async def corregir_pago(venta_id: UUID, data: CorregirPagoRequest, current_user: Usuario = Depends(get_current_usuario),
+                        db: AsyncSession = Depends(get_db)):
+    """Cambiar el método de pago o dividirlo. Empleado: solo ventas de hoy."""
+    v = await _venta(db, current_user, venta_id, bloquear=True)
+    await vsvc.corregir_pago(db, current_user, v, data.pagos, data.cliente_id, data.motivo)
+    return await _respuesta(db, await _venta(db, current_user, venta_id), current_user)
 
-    venta.estado = EstadoVenta.ANULADA
-    await db.commit()
+
+@router.put("/{venta_id}/productos", response_model=VentaResponse)
+async def corregir_productos(venta_id: UUID, data: CorregirProductosRequest,
+                             current_user: Usuario = Depends(get_current_usuario), db: AsyncSession = Depends(get_db)):
+    """Cambiar cantidades, quitar o agregar productos (el stock se ajusta por la diferencia).
+    Empleado: solo ventas de hoy y con los precios del catálogo."""
+    v = await _venta(db, current_user, venta_id, bloquear=True)
+    await vsvc.corregir_productos(db, current_user, v, data.detalles, data.pagos, data.cliente_id, data.motivo)
+    return await _respuesta(db, await _venta(db, current_user, venta_id), current_user)
+
+
+@router.post("/{venta_id}/anular", response_model=VentaResponse)
+async def anular_con_motivo(venta_id: UUID, data: MotivoRequest, current_user: Usuario = Depends(get_current_usuario),
+                            db: AsyncSession = Depends(get_db)):
+    """Solo el administrador. Motivo obligatorio. También aprueba una solicitud de anulación."""
+    _solo_admin(current_user, "anular ventas. Puedes solicitar la anulación.")
+    v = await _venta(db, current_user, venta_id, bloquear=True)
+    await vsvc.anular(db, current_user, v, data.motivo)
+    return await _respuesta(db, await _venta(db, current_user, venta_id), current_user)
+
+
+@router.post("/{venta_id}/solicitar-anulacion", response_model=VentaResponse)
+async def solicitar_anulacion(venta_id: UUID, data: MotivoRequest, current_user: Usuario = Depends(get_current_usuario),
+                              db: AsyncSession = Depends(get_db)):
+    """El empleado pide anular; al administrador le llega el aviso para aprobar o rechazar."""
+    v = await _venta(db, current_user, venta_id, bloquear=True)
+    await vsvc.solicitar_anulacion(db, current_user, v, data.motivo)
+    return await _respuesta(db, await _venta(db, current_user, venta_id), current_user)
+
+
+@router.post("/{venta_id}/rechazar-anulacion", response_model=VentaResponse)
+async def rechazar_anulacion(venta_id: UUID, current_user: Usuario = Depends(get_current_usuario),
+                             db: AsyncSession = Depends(get_db)):
+    _solo_admin(current_user, "responder solicitudes de anulación")
+    v = await _venta(db, current_user, venta_id, bloquear=True)
+    await vsvc.rechazar_anulacion(db, current_user, v, None)
+    return await _respuesta(db, await _venta(db, current_user, venta_id), current_user)
+
+
+@router.get("/{venta_id}/historial", response_model=list[CambioVentaResponse])
+async def historial(venta_id: UUID, current_user: Usuario = Depends(get_current_usuario), db: AsyncSession = Depends(get_db)):
+    import json
+    v = await _venta(db, current_user, venta_id)
+    filas = (await db.execute(select(CambioVenta, Usuario.nombre).outerjoin(Usuario, Usuario.id == CambioVenta.usuario_id)
+                              .where(CambioVenta.venta_id == v.id).order_by(CambioVenta.created_at.desc()))).all()
+    return [CambioVentaResponse(tipo=c.tipo, motivo=c.motivo, usuario=n, fecha=c.created_at,
+                                antes=json.loads(c.antes) if c.antes else None,
+                                despues=json.loads(c.despues) if c.despues else None) for c, n in filas]
 
 
 # ── Voz para ventas rápidas ────────────────────────────────────────────────────

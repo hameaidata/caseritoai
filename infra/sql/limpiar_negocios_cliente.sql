@@ -38,6 +38,8 @@ delete from reporte_ventas_diario      where negocio_id in (select id from _purg
 delete from reporte_ventas_hora        where negocio_id in (select id from _purgar);
 delete from reporte_ventas_dia_semana  where negocio_id in (select id from _purgar);
 delete from reporte_financiero_mensual where negocio_id in (select id from _purgar);
+delete from pagos_venta                where negocio_id in (select id from _purgar);
+delete from cambios_venta              where negocio_id in (select id from _purgar);
 delete from detalles_venta             where negocio_id in (select id from _purgar);
 delete from ventas                     where negocio_id in (select id from _purgar);
 delete from movimientos_clientes       where negocio_id in (select id from _purgar);

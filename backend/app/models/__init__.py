@@ -9,7 +9,7 @@ from app.models.inventario import (HistorialPrecio,
     Categoria, Producto, MovimientoKardex,
     UnidadMedida, AfectacionIGV, TipoKardex,
 )
-from app.models.venta import Venta, DetalleVenta, TipoPago, MetodoPago, EstadoVenta
+from app.models.venta import Venta, DetalleVenta, TipoPago, MetodoPago, EstadoVenta, PagoVenta, CambioVenta
 from app.models.recuperacion import TokenRecuperacion
 from app.models.plan import CuentaCulqi, Plan, ModeloIA, ConsumoIA, ParametrosPrecio
 from app.models.reporte import (
@@ -25,7 +25,7 @@ __all__ = [
     "AplicacionPago", "ProductoProveedor", "HistorialPrecio",
     "ConfiguracionSistema", "ConfiguracionNegocio", "SesionUsuario",
     "Categoria", "Producto", "MovimientoKardex", "UnidadMedida", "AfectacionIGV", "TipoKardex",
-    "Venta", "DetalleVenta", "TipoPago", "MetodoPago", "EstadoVenta",
+    "Venta", "DetalleVenta", "TipoPago", "MetodoPago", "EstadoVenta", "PagoVenta", "CambioVenta",
     "TokenRecuperacion",
     "CuentaCulqi", "Plan", "ModeloIA", "ConsumoIA", "ParametrosPrecio",
 ]

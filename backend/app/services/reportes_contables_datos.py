@@ -127,25 +127,28 @@ def _fiado_directo():
 async def _ventas_mes(neg: UUID, p: Periodo, db: AsyncSession) -> dict:
     rango = (Venta.negocio_id == neg, Venta.created_at >= p.desde, Venta.created_at < p.hasta)
     filas = (await db.execute(
-        select(Venta.tipo_pago, Venta.metodo_pago, Venta.estado, func.count(), func.sum(Venta.total))
-        .where(*rango).group_by(Venta.tipo_pago, Venta.metodo_pago, Venta.estado)
+        select(Venta.estado, func.count(), func.sum(Venta.total)).where(*rango).group_by(Venta.estado)
     )).all()
     contado = credito = anul_monto = 0.0
     anul_n = validas = 0
-    por_medio: dict[str, float] = {}
-    for tipo, medio, estado, n, total in filas:
-        total = float(total or 0)
+    for estado, n, total in filas:
         if estado == EstadoVenta.ANULADA:
             anul_n += n
-            anul_monto += total
-            continue
-        validas += n
-        if tipo == TipoPago.CREDITO:
-            credito += total
+            anul_monto += float(total or 0)
         else:
-            contado += total
-            clave = medio.value if isinstance(medio, MetodoPago) else (medio or "EFECTIVO")
-            por_medio[clave] = por_medio.get(clave, 0.0) + total
+            validas += n
+    # [v2.2] Contado y crédito por las partes reales del pago (pago dividido / fiado parcial)
+    from app.models.venta import PagoVenta
+    por_medio: dict[str, float] = {}
+    for metodo, monto in (await db.execute(
+            select(PagoVenta.metodo, func.sum(PagoVenta.monto)).join(Venta, Venta.id == PagoVenta.venta_id)
+            .where(*rango, Venta.estado == EstadoVenta.ACTIVA).group_by(PagoVenta.metodo))).all():
+        monto = float(monto or 0)
+        if metodo == "FIADO":
+            credito += monto
+        else:
+            contado += monto
+            por_medio[metodo] = por_medio.get(metodo, 0.0) + monto
     fd_n, fd_monto = (await db.execute(
         select(func.count(), func.sum(MovimientoCliente.monto)).where(
             MovimientoCliente.negocio_id == neg, MovimientoCliente.tipo == TipoMovimiento.FIADO,
@@ -253,13 +256,21 @@ async def registro_ventas(neg: UUID, p: Periodo, db: AsyncSession, desagrega_igv
         igv = r2(g - g / (1 + TASA_IGV))
         return r2(total - igv), igv
 
+    # [v2.2] Medio(s) reales de cada venta: "Efectivo + Yape", "Efectivo + Fiado"…
+    from app.models.venta import PagoVenta
+    medios: dict = {}
+    for vid, metodo in (await db.execute(select(PagoVenta.venta_id, PagoVenta.metodo).where(
+            PagoVenta.venta_id.in_([v.id for v, _ in ventas])).order_by(PagoVenta.created_at))).all():
+        medios.setdefault(vid, []).append(metodo)
+
     filas = []
     for v, cliente in ventas:
         anulada = v.estado == EstadoVenta.ANULADA
         total = 0.0 if anulada else float(v.total)
         base, igv = (0.0, 0.0) if anulada else partir(total, float(v.igv or 0), grav_por_venta.get(v.id))
-        medio = "—" if v.tipo_pago == TipoPago.CREDITO else MEDIO_CORTO.get(
-            v.metodo_pago.value if v.metodo_pago else "EFECTIVO", "Efectivo")
+        nombres = [("Fiado" if m == "FIADO" else MEDIO_CORTO.get(m, m.title())) for m in medios.get(v.id, [])]
+        medio = "—" if v.tipo_pago == TipoPago.CREDITO else (" + ".join(dict.fromkeys(nombres)) if nombres else MEDIO_CORTO.get(
+            v.metodo_pago.value if v.metodo_pago else "EFECTIVO", "Efectivo"))
         filas.append({"fecha": v.created_at.astimezone(LIMA), "numero": v.codigo,
                       "cliente": cliente or "Público general",
                       "condicion": "Anulada" if anulada else ("Crédito" if v.tipo_pago == TipoPago.CREDITO else "Contado"),

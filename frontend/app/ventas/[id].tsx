@@ -1,306 +1,304 @@
-import React, { useEffect, useState, useCallback } from 'react';
-import {
-  View, Text, StyleSheet, ScrollView, TouchableOpacity,
-  Alert, ActivityIndicator, RefreshControl,
-} from 'react-native';
+/**
+ * Detalle de una venta.
+ * [v2.2]
+ * - Pagos por método (pago dividido, fiado parcial).
+ * - Corregir: pago (2 toques) o productos. El empleado solo puede ventas de hoy y sin
+ *   cambiar precios; el administrador, siempre.
+ * - Anular: solo el administrador, con motivo. El empleado "Solicita anulación" y el
+ *   administrador aprueba (anula) o rechaza desde aquí.
+ * - Historial de cambios (quién, cuándo, qué había antes).
+ */
+import React, { useCallback, useState } from 'react';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert, ActivityIndicator, RefreshControl, Modal, TextInput } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter, useLocalSearchParams } from 'expo-router';
-import { useFocusEffect } from '@react-navigation/native';
+import { useRouter, useLocalSearchParams, useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { ventasApi } from '../../src/services/api';
+import Toast from 'react-native-toast-message';
+
+import { ventasApi, clientesApi } from '../../src/services/api';
 import { useAuthStore } from '../../src/store/authStore';
+import { EditorPagos, PagosForm, ClienteSel, pagosIniciales, pagosParaEnviar, errorPagos, METODOS_VENTA } from '../../src/components/ventas/EditorPagos';
 import { Colors, Typography, Spacing, Radius, moderateScale, Shadow } from '../../src/theme';
+import { mensajeErrorApi } from '../../src/utils/mensajeErrorApi';
 
-const METODO_ICON: Record<string, any> = {
-  EFECTIVO: 'cash-outline',
-  YAPE: 'qr-code-outline',
-  PLIN: 'qr-code-outline',
-  IZIPAY: 'card-outline',
-  TARJETA: 'card-outline',
-  MIXTO: 'swap-horizontal-outline',
+const MOTIVOS_ANULAR = ['El cliente devolvió todo', 'Venta registrada dos veces', 'Error al registrar', 'Producto en mal estado'];
+const MOTIVOS_PAGO = ['Me equivoqué de método', 'El cliente cambió de método', 'Pagó con dos métodos'];
+const COLOR_METODO: Record<string, string> = Object.fromEntries(METODOS_VENTA.map((m) => [m.value, m.color]));
+const NOMBRE_METODO: Record<string, string> = { ...Object.fromEntries(METODOS_VENTA.map((m) => [m.value, m.label])), MIXTO: 'Mixto' };
+const TIPO_CAMBIO: Record<string, string> = {
+  PAGO: 'Corrigió el pago', PRODUCTOS: 'Corrigió productos', SOLICITUD_ANULACION: 'Pidió anular',
+  RECHAZO_ANULACION: 'Rechazó la anulación', ANULACION: 'Anuló la venta',
 };
-
-const METODO_COLOR: Record<string, string> = {
-  EFECTIVO: '#16A34A',
-  YAPE: '#7C3AED',
-  PLIN: '#0EA5E9',
-  IZIPAY: '#EA580C',
-  TARJETA: '#2563EB',
-  MIXTO: Colors.gray600,
-};
+const s2 = (n: any) => `S/${Number(n || 0).toFixed(2)}`;
 
 export default function VentaDetalleScreen() {
   const router = useRouter();
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { usuario } = useAuthStore();
-  const esAdmin = usuario?.es_admin ?? false;
-
+  const esAdmin = useAuthStore((s) => s.usuario?.es_admin ?? false);
   const [venta, setVenta] = useState<any>(null);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
+  const [historial, setHistorial] = useState<any[]>([]);
+  const [refrescando, setRefrescando] = useState(false);
+  const [modalPago, setModalPago] = useState(false);
+  const [pagos, setPagos] = useState<PagosForm>(pagosIniciales());
+  const [cliente, setCliente] = useState<ClienteSel | null>(null);
+  const [motivoPago, setMotivoPago] = useState<string | null>(null);
+  const [modalMotivo, setModalMotivo] = useState<'ANULAR' | 'SOLICITAR' | null>(null);
+  const [motivo, setMotivo] = useState('');
+  const [enviando, setEnviando] = useState(false);
 
-  const cargar = useCallback(async () => {
+  const cargar = async () => {
     try {
-      const res = await ventasApi.obtener(id!);
-      setVenta(res.data);
-    } catch {
-      Alert.alert('Error', 'No se pudo cargar la venta');
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
+      const [v, h] = await Promise.all([ventasApi.obtener(id!), ventasApi.historial(id!).catch(() => ({ data: [] }))]);
+      setVenta(v.data);
+      setHistorial(h.data);
+    } catch { Alert.alert('Error', 'No se pudo cargar la venta'); }
+    finally { setRefrescando(false); }
+  };
+  useFocusEffect(useCallback(() => { cargar(); }, [id]));
+
+  const abrirCorregirPago = async () => {
+    const ps = venta.pagos || [];
+    setPagos(ps.length > 1 ? { dividido: true, items: ps.map((p: any) => ({ metodo: p.metodo, monto: String(p.monto) })) }
+      : pagosIniciales(ps[0]?.metodo && ps[0].metodo !== 'MIXTO' ? ps[0].metodo : 'EFECTIVO'));
+    setCliente(null);
+    if (venta.cliente_id) {
+      try { const c = (await clientesApi.obtener(venta.cliente_id)).data; setCliente({ id: c.id, nombre: c.nombre }); } catch { /* */ }
     }
-  }, [id]);
-
-  useEffect(() => { cargar(); }, [cargar]);
-
-  // Recarga al volver a esta pantalla (ej. si se anuló desde otro
-  // dispositivo mientras esta pantalla seguía abierta en segundo plano).
-  useFocusEffect(
-    useCallback(() => {
-      cargar();
-    }, [cargar])
-  );
-
-  const confirmarAnular = () => {
-    if (!esAdmin) return;
-    Alert.alert(
-      'Anular venta',
-      `¿Anular la venta ${venta?.codigo}? Se revertirá el stock y el fiado si aplica.`,
-      [
-        { text: 'Cancelar', style: 'cancel' },
-        {
-          text: 'Anular',
-          style: 'destructive',
-          onPress: async () => {
-            try {
-              await ventasApi.anular(id!);
-              Alert.alert('Venta anulada', 'El stock fue restaurado', [
-                { text: 'OK', onPress: () => router.back() },
-              ]);
-            } catch (e: any) {
-              Alert.alert('Error', e.response?.data?.detail || 'No se pudo anular');
-            }
-          },
-        },
-      ]
-    );
+    setMotivoPago(null);
+    setModalPago(true);
   };
 
-  if (loading) {
-    return (
-      <SafeAreaView style={styles.safe} edges={['top']}>
-        <View style={styles.loadingBox}>
-          <ActivityIndicator size="large" color={Colors.secondary} />
-        </View>
-      </SafeAreaView>
-    );
-  }
+  const guardarPago = async () => {
+    const total = Number(venta.total);
+    const err = errorPagos(pagos, total, cliente);
+    if (err) return Toast.show({ type: 'error', text1: err });
+    setEnviando(true);
+    try {
+      const r = await ventasApi.corregirPago(id!, { pagos: pagosParaEnviar(pagos, total), cliente_id: cliente?.id, motivo: motivoPago || undefined });
+      setVenta(r.data);
+      setModalPago(false);
+      Toast.show({ type: 'success', text1: 'Pago corregido ✓' });
+      cargar();
+    } catch (e: any) { Alert.alert('No se pudo corregir', mensajeErrorApi(e, 'Intenta de nuevo')); }
+    finally { setEnviando(false); }
+  };
 
-  if (!venta) {
-    return (
-      <SafeAreaView style={styles.safe} edges={['top']}>
-        <View style={styles.loadingBox}>
-          <Text style={{ color: Colors.textSecondary }}>Venta no encontrada</Text>
-        </View>
-      </SafeAreaView>
-    );
-  }
+  const confirmarMotivo = async () => {
+    if (motivo.trim().length < 3) return Toast.show({ type: 'error', text1: 'Indica el motivo' });
+    setEnviando(true);
+    try {
+      if (modalMotivo === 'ANULAR') {
+        await ventasApi.anularConMotivo(id!, motivo.trim());
+        Toast.show({ type: 'success', text1: 'Venta anulada', text2: 'El stock fue restaurado' });
+      } else {
+        await ventasApi.solicitarAnulacion(id!, motivo.trim());
+        Toast.show({ type: 'success', text1: 'Solicitud enviada', text2: 'El administrador la revisará' });
+      }
+      setModalMotivo(null);
+      cargar();
+    } catch (e: any) { Alert.alert('No se pudo completar', mensajeErrorApi(e, 'Intenta de nuevo')); }
+    finally { setEnviando(false); }
+  };
 
-  const isAnulada = venta.estado === 'ANULADA';
-  const isCredito = venta.tipo_pago === 'CREDITO';
-  const total = parseFloat(venta.total || 0);
-  const igv = parseFloat(venta.igv || 0);
-  const subtotal = parseFloat(venta.subtotal || 0);
+  const rechazar = () => Alert.alert('Rechazar solicitud', 'La venta sigue activa.', [
+    { text: 'Cancelar', style: 'cancel' },
+    { text: 'Rechazar', onPress: async () => {
+      try { setVenta((await ventasApi.rechazarAnulacion(id!)).data); cargar(); }
+      catch (e: any) { Alert.alert('Error', mensajeErrorApi(e, 'Intenta de nuevo')); }
+    } },
+  ]);
 
+  if (!venta) return <SafeAreaView style={styles.safe}><ActivityIndicator style={{ marginTop: Spacing.xl }} color={Colors.primary} /></SafeAreaView>;
+
+  const anulada = venta.estado === 'ANULADA';
   const fecha = new Date(venta.created_at);
-  const fechaStr = fecha.toLocaleDateString('es-PE', { day: '2-digit', month: 'short', year: 'numeric' });
-  const horaStr = fecha.toLocaleTimeString('es-PE', { hour: '2-digit', minute: '2-digit' });
 
   return (
     <SafeAreaView style={styles.safe} edges={['top']}>
-      {/* Header */}
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
-          <Ionicons name="arrow-back" size={moderateScale(22)} color={Colors.textPrimary} />
-        </TouchableOpacity>
-        <View style={{ flex: 1 }}>
-          <Text style={styles.title}>{venta.codigo}</Text>
-          <Text style={styles.subtitle}>{fechaStr} · {horaStr}</Text>
+        <TouchableOpacity onPress={() => router.back()}><Ionicons name="arrow-back" size={moderateScale(22)} color={Colors.textPrimary} /></TouchableOpacity>
+        <View style={{ alignItems: 'center' }}>
+          <Text style={styles.titulo}>{venta.codigo}</Text>
+          <Text style={styles.ayuda}>{fecha.toLocaleDateString('es-PE', { day: '2-digit', month: 'short', year: 'numeric' })} · {fecha.toLocaleTimeString('es-PE', { hour: '2-digit', minute: '2-digit' })}</Text>
         </View>
-        {esAdmin && !isAnulada && (
-          <TouchableOpacity onPress={confirmarAnular} style={styles.anularBtn}>
-            <Ionicons name="close-circle-outline" size={moderateScale(20)} color={Colors.danger} />
-            <Text style={styles.anularText}>Anular</Text>
-          </TouchableOpacity>
-        )}
+        <View style={{ width: moderateScale(22) }} />
       </View>
-
-      <ScrollView
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); cargar(); }} colors={[Colors.secondary]} />}
-        contentContainerStyle={styles.content}
-      >
-        {/* Estado / tipo badge */}
-        <View style={styles.badgeRow}>
-          {isAnulada ? (
-            <View style={[styles.badge, { backgroundColor: Colors.danger + '20', borderColor: Colors.danger }]}>
-              <Ionicons name="close-circle" size={moderateScale(14)} color={Colors.danger} />
-              <Text style={[styles.badgeText, { color: Colors.danger }]}>ANULADA</Text>
-            </View>
-          ) : (
-            <View style={[styles.badge, { backgroundColor: Colors.secondary + '20', borderColor: Colors.secondary }]}>
-              <Ionicons name="checkmark-circle" size={moderateScale(14)} color={Colors.secondary} />
-              <Text style={[styles.badgeText, { color: Colors.secondary }]}>ACTIVA</Text>
-            </View>
-          )}
-
-          <View style={[styles.badge, {
-            backgroundColor: isCredito ? Colors.danger + '20' : Colors.secondary + '20',
-            borderColor: isCredito ? Colors.danger : Colors.secondary,
-          }]}>
-            <Ionicons
-              name={isCredito ? 'time-outline' : 'cash-outline'}
-              size={moderateScale(14)}
-              color={isCredito ? Colors.danger : Colors.secondary}
-            />
-            <Text style={[styles.badgeText, { color: isCredito ? Colors.danger : Colors.secondary }]}>
-              {venta.tipo_pago}
-            </Text>
-          </View>
-
-          {venta.metodo_pago && (
-            <View style={[styles.badge, {
-              backgroundColor: (METODO_COLOR[venta.metodo_pago] || Colors.gray400) + '20',
-              borderColor: METODO_COLOR[venta.metodo_pago] || Colors.gray400,
-            }]}>
-              <Ionicons
-                name={METODO_ICON[venta.metodo_pago] || 'card-outline'}
-                size={moderateScale(14)}
-                color={METODO_COLOR[venta.metodo_pago] || Colors.gray400}
-              />
-              <Text style={[styles.badgeText, { color: METODO_COLOR[venta.metodo_pago] || Colors.gray400 }]}>
-                {venta.metodo_pago}
-              </Text>
-            </View>
-          )}
+      <ScrollView contentContainerStyle={styles.scroll} refreshControl={<RefreshControl refreshing={refrescando} onRefresh={() => { setRefrescando(true); cargar(); }} />}>
+        <View style={styles.badges}>
+          {anulada && <Badge texto="Anulada" color={Colors.danger} />}
+          {venta.corregida && !anulada && <Badge texto="Corregida" color={Colors.warning} />}
+          {venta.anulacion_solicitada && <Badge texto="Anulación solicitada" color={Colors.danger} />}
+          {venta.monto_fiado > 0 && <Badge texto={`Fiado ${s2(venta.monto_fiado)}`} color={Colors.danger} />}
         </View>
 
-        {/* Cliente (si aplica) */}
-        {venta.cliente_nombre && (
-          <View style={styles.section}>
-            <View style={styles.sectionRow}>
-              <Ionicons name="person-outline" size={moderateScale(16)} color={Colors.primary} />
-              <Text style={styles.sectionLabel}>Cliente</Text>
-            </View>
-            <Text style={styles.clienteNombre}>{venta.cliente_nombre}</Text>
-            {isCredito && (
-              <Text style={styles.creditoHint}>
-                <Ionicons name="information-circle-outline" size={moderateScale(12)} color={Colors.primary} /> Venta a crédito — registrada en fiados
-              </Text>
+        {venta.anulacion_solicitada && (
+          <View style={[styles.card, { borderLeftWidth: 3, borderLeftColor: Colors.danger }]}>
+            <Text style={styles.negrita}>Se pidió anular esta venta</Text>
+            <Text style={styles.ayuda}>Motivo: {venta.anulacion_motivo}</Text>
+            {esAdmin && (
+              <View style={styles.fila}>
+                <TouchableOpacity style={[styles.boton, { flex: 1, backgroundColor: Colors.gray400 }]} onPress={rechazar}><Text style={styles.botonTexto}>Rechazar</Text></TouchableOpacity>
+                <TouchableOpacity style={[styles.boton, { flex: 1, backgroundColor: Colors.danger }]}
+                  onPress={() => { setMotivo(venta.anulacion_motivo || ''); setModalMotivo('ANULAR'); }}><Text style={styles.botonTexto}>Aprobar y anular</Text></TouchableOpacity>
+              </View>
             )}
           </View>
         )}
+        {anulada && venta.anulacion_motivo && <Text style={[styles.ayuda, { marginBottom: Spacing.sm }]}>Motivo de anulación: {venta.anulacion_motivo}</Text>}
 
-        {/* Detalles / líneas */}
-        <View style={styles.section}>
-          <View style={styles.sectionRow}>
-            <Ionicons name="list-outline" size={moderateScale(16)} color={Colors.secondary} />
-            <Text style={styles.sectionLabel}>Productos / servicios</Text>
+        <View style={styles.card}>
+          <Text style={styles.seccion}>Productos</Text>
+          {venta.detalles.map((d: any) => (
+            <View key={d.id} style={styles.linea}>
+              <Text style={[styles.texto, { flex: 1 }]} numberOfLines={2}>{Number(d.cantidad)} × {d.descripcion}</Text>
+              <Text style={styles.texto}>{s2(d.subtotal)}</Text>
+            </View>
+          ))}
+          <View style={[styles.linea, { borderBottomWidth: 0, marginTop: Spacing.xs }]}>
+            <Text style={styles.negrita}>Total</Text><Text style={styles.total}>{s2(venta.total)}</Text>
           </View>
+        </View>
 
-          {(venta.detalles || []).map((det: any, i: number) => (
-            <View key={i} style={styles.detRow}>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.detNombre}>{det.descripcion}</Text>
-                <Text style={styles.detUnitario}>
-                  {det.cantidad} × S/{parseFloat(det.precio_unitario).toFixed(2)}
-                  {parseFloat(det.descuento || 0) > 0 && (
-                    <Text style={{ color: Colors.danger }}> (-S/{parseFloat(det.descuento).toFixed(2)})</Text>
-                  )}
-                </Text>
+        <View style={styles.card}>
+          <Text style={styles.seccion}>Pago</Text>
+          {(venta.pagos || []).map((p: any, i: number) => (
+            <View key={i} style={styles.linea}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
+                <View style={[styles.punto, { backgroundColor: COLOR_METODO[p.metodo] || Colors.gray400 }]} />
+                <Text style={styles.texto}>{NOMBRE_METODO[p.metodo] || p.metodo}{p.referencia ? ` · Op. ${p.referencia}` : ''}</Text>
               </View>
-              <Text style={styles.detSubtotal}>S/{parseFloat(det.subtotal).toFixed(2)}</Text>
+              <Text style={styles.texto}>{s2(p.monto)}</Text>
             </View>
           ))}
         </View>
 
-        {/* Totales */}
-        <View style={[styles.section, styles.totalesBox]}>
-          <View style={styles.totalRow}>
-            <Text style={styles.totalLabel}>Subtotal</Text>
-            <Text style={styles.totalVal}>S/{subtotal.toFixed(2)}</Text>
+        {!anulada && (
+          <View style={styles.acciones}>
+            {venta.puede_corregir ? (
+              <>
+                <Accion icono="swap-horizontal-outline" texto="Corregir pago" onPress={abrirCorregirPago} />
+                <Accion icono="create-outline" texto="Corregir productos" onPress={() => router.push({ pathname: '/ventas/nueva', params: { ventaId: venta.id } })} />
+              </>
+            ) : (
+              <Text style={styles.ayuda}>Solo el administrador puede corregir ventas de días anteriores.</Text>
+            )}
+            {esAdmin
+              ? <Accion icono="trash-outline" texto="Anular venta" color={Colors.danger} onPress={() => { setMotivo(''); setModalMotivo('ANULAR'); }} />
+              : !venta.anulacion_solicitada && <Accion icono="hand-left-outline" texto="Solicitar anulación" color={Colors.danger} onPress={() => { setMotivo(''); setModalMotivo('SOLICITAR'); }} />}
           </View>
-          {igv > 0 && (
-            <View style={styles.totalRow}>
-              <Text style={styles.totalLabel}>IGV (18%)</Text>
-              <Text style={styles.totalVal}>S/{igv.toFixed(2)}</Text>
-            </View>
-          )}
-          <View style={[styles.totalRow, styles.totalRowFinal]}>
-            <Text style={styles.totalFinalLabel}>TOTAL</Text>
-            <Text style={[styles.totalFinalVal, { color: Colors.secondary }]}>S/{total.toFixed(2)}</Text>
-          </View>
-        </View>
+        )}
 
-        {/* Notas */}
-        {venta.notas && (
-          <View style={styles.section}>
-            <View style={styles.sectionRow}>
-              <Ionicons name="document-text-outline" size={moderateScale(16)} color={Colors.gray400} />
-              <Text style={styles.sectionLabel}>Notas</Text>
-            </View>
-            <Text style={styles.notasText}>{venta.notas}</Text>
+        {historial.length > 0 && (
+          <View style={styles.card}>
+            <Text style={styles.seccion}>Historial de cambios</Text>
+            {historial.map((h, i) => (
+              <View key={i} style={{ paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: Colors.gray100 }}>
+                <Text style={styles.negrita}>{TIPO_CAMBIO[h.tipo] || h.tipo} · {h.usuario || '—'}</Text>
+                <Text style={styles.ayuda}>{new Date(h.fecha).toLocaleString('es-PE')}{h.motivo ? ` · ${h.motivo}` : ''}</Text>
+                {h.antes && h.despues && h.tipo === 'PAGO' && (
+                  <Text style={styles.ayuda}>
+                    {h.antes.pagos.map((p: any) => `${NOMBRE_METODO[p.metodo] || p.metodo} ${s2(p.monto)}`).join(' + ')} → {h.despues.pagos.map((p: any) => `${NOMBRE_METODO[p.metodo] || p.metodo} ${s2(p.monto)}`).join(' + ')}
+                  </Text>
+                )}
+                {h.antes && h.despues && h.tipo === 'PRODUCTOS' && <Text style={styles.ayuda}>Total {s2(h.antes.total)} → {s2(h.despues.total)}</Text>}
+              </View>
+            ))}
           </View>
         )}
       </ScrollView>
+
+      {/* Corregir pago */}
+      <Modal visible={modalPago} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setModalPago(false)}>
+        <SafeAreaView style={styles.safe} edges={['top']}>
+          <View style={styles.header}>
+            <TouchableOpacity onPress={() => setModalPago(false)}><Ionicons name="close" size={24} color={Colors.textPrimary} /></TouchableOpacity>
+            <Text style={styles.titulo}>Corregir pago · {s2(venta.total)}</Text>
+            <TouchableOpacity onPress={guardarPago} disabled={enviando}><Text style={[styles.link, enviando && { opacity: 0.4 }]}>Guardar</Text></TouchableOpacity>
+          </View>
+          <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
+            <EditorPagos total={Number(venta.total)} valor={pagos} onCambiar={setPagos} cliente={cliente} onCliente={setCliente} />
+            <Text style={[styles.seccion, { marginTop: Spacing.lg }]}>Motivo (opcional)</Text>
+            <View style={styles.chips}>
+              {MOTIVOS_PAGO.map((m) => (
+                <TouchableOpacity key={m} style={[styles.chip, motivoPago === m && styles.chipActivo]} onPress={() => setMotivoPago(motivoPago === m ? null : m)}>
+                  <Text style={[styles.chipTexto, motivoPago === m && { color: Colors.white }]}>{m}</Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+          </ScrollView>
+        </SafeAreaView>
+      </Modal>
+
+      {/* Motivo de anulación (obligatorio) */}
+      <Modal visible={!!modalMotivo} transparent animationType="fade" onRequestClose={() => setModalMotivo(null)}>
+        <View style={styles.fondo}>
+          <View style={styles.dialogo}>
+            <Text style={styles.seccion}>{modalMotivo === 'ANULAR' ? 'Anular venta' : 'Solicitar anulación'}</Text>
+            <Text style={styles.ayuda}>{modalMotivo === 'ANULAR' ? 'Se devuelve el stock y se revierte el fiado. Queda en el historial.' : 'El administrador recibirá el aviso para aprobarla.'}</Text>
+            <View style={[styles.chips, { marginTop: Spacing.sm }]}>
+              {MOTIVOS_ANULAR.map((m) => (
+                <TouchableOpacity key={m} style={[styles.chip, motivo === m && styles.chipActivo]} onPress={() => setMotivo(m)}>
+                  <Text style={[styles.chipTexto, motivo === m && { color: Colors.white }]}>{m}</Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+            <TextInput style={styles.input} value={motivo} onChangeText={setMotivo} placeholder="Motivo (obligatorio)" placeholderTextColor={Colors.gray400} />
+            <View style={styles.fila}>
+              <TouchableOpacity style={[styles.boton, { flex: 1, backgroundColor: Colors.gray400 }]} onPress={() => setModalMotivo(null)}><Text style={styles.botonTexto}>Cancelar</Text></TouchableOpacity>
+              <TouchableOpacity style={[styles.boton, { flex: 1, backgroundColor: Colors.danger }, enviando && { opacity: 0.5 }]} onPress={confirmarMotivo} disabled={enviando}>
+                <Text style={styles.botonTexto}>{modalMotivo === 'ANULAR' ? 'Anular' : 'Enviar'}</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
+  );
+}
+
+function Badge({ texto, color }: { texto: string; color: string }) {
+  return <View style={[styles.badge, { backgroundColor: color + '20', borderColor: color }]}><Text style={[styles.badgeTexto, { color }]}>{texto}</Text></View>;
+}
+
+function Accion({ icono, texto, onPress, color = Colors.primary }: { icono: any; texto: string; onPress: () => void; color?: string }) {
+  return (
+    <TouchableOpacity style={[styles.accion, { borderColor: color }]} onPress={onPress}>
+      <Ionicons name={icono} size={18} color={color} />
+      <Text style={[styles.accionTexto, { color }]}>{texto}</Text>
+    </TouchableOpacity>
   );
 }
 
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: Colors.background },
-  loadingBox: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  header: {
-    flexDirection: 'row', alignItems: 'center', gap: Spacing.sm,
-    padding: Spacing.base, borderBottomWidth: 1, borderBottomColor: Colors.border,
-    backgroundColor: Colors.white,
-  },
-  backBtn: { padding: Spacing.xs },
-  title: { fontSize: Typography.lg, fontWeight: Typography.bold, color: Colors.textPrimary },
-  subtitle: { fontSize: Typography.xs, color: Colors.textSecondary },
-  anularBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, padding: Spacing.sm },
-  anularText: { fontSize: Typography.sm, color: Colors.danger, fontWeight: Typography.semibold },
-  content: { padding: Spacing.base, gap: Spacing.base },
-  badgeRow: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.sm },
-  badge: {
-    flexDirection: 'row', alignItems: 'center', gap: 4,
-    paddingHorizontal: Spacing.sm, paddingVertical: 4,
-    borderRadius: Radius.lg, borderWidth: 1,
-  },
-  badgeText: { fontSize: Typography.xs, fontWeight: Typography.bold },
-  section: {
-    backgroundColor: Colors.white, borderRadius: Radius.xl,
-    padding: Spacing.base, gap: Spacing.sm, ...Shadow.sm,
-  },
-  sectionRow: { flexDirection: 'row', alignItems: 'center', gap: Spacing.xs },
-  sectionLabel: { fontSize: Typography.sm, fontWeight: Typography.semibold, color: Colors.textSecondary },
-  clienteNombre: { fontSize: Typography.base, fontWeight: Typography.bold, color: Colors.textPrimary },
-  creditoHint: { fontSize: Typography.xs, color: Colors.primary },
-  detRow: {
-    flexDirection: 'row', alignItems: 'center', gap: Spacing.sm,
-    paddingVertical: Spacing.xs, borderBottomWidth: 1, borderBottomColor: Colors.gray100,
-  },
-  detNombre: { fontSize: Typography.sm, fontWeight: Typography.medium, color: Colors.textPrimary },
-  detUnitario: { fontSize: Typography.xs, color: Colors.textSecondary, marginTop: 2 },
-  detSubtotal: { fontSize: Typography.sm, fontWeight: Typography.bold, color: Colors.textPrimary },
-  totalesBox: { gap: Spacing.xs },
-  totalRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  totalLabel: { fontSize: Typography.sm, color: Colors.textSecondary },
-  totalVal: { fontSize: Typography.sm, color: Colors.textPrimary, fontWeight: Typography.medium },
-  totalRowFinal: {
-    borderTopWidth: 1, borderTopColor: Colors.border,
-    paddingTop: Spacing.sm, marginTop: Spacing.xs,
-  },
-  totalFinalLabel: { fontSize: Typography.lg, fontWeight: Typography.bold, color: Colors.textPrimary },
-  totalFinalVal: { fontSize: Typography.xl, fontWeight: Typography.extrabold },
-  notasText: { fontSize: Typography.sm, color: Colors.textSecondary, lineHeight: 20 },
+  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: Spacing.md, paddingVertical: Spacing.sm },
+  titulo: { fontSize: Typography.lg, fontWeight: '700', color: Colors.textPrimary },
+  scroll: { padding: Spacing.md, paddingBottom: Spacing.xl * 2 },
+  badges: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: Spacing.sm },
+  badge: { paddingHorizontal: Spacing.sm, paddingVertical: 2, borderRadius: Radius.full, borderWidth: 1 },
+  badgeTexto: { fontSize: Typography.sm, fontWeight: '700' },
+  card: { backgroundColor: Colors.white, borderRadius: Radius.lg, padding: Spacing.md, marginBottom: Spacing.md, ...Shadow.sm },
+  seccion: { fontSize: Typography.base, fontWeight: '700', color: Colors.textPrimary, marginBottom: Spacing.sm },
+  linea: { flexDirection: 'row', justifyContent: 'space-between', gap: Spacing.sm, paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: Colors.gray100 },
+  texto: { fontSize: Typography.base, color: Colors.textPrimary },
+  negrita: { fontSize: Typography.base, fontWeight: '700', color: Colors.textPrimary },
+  total: { fontSize: Typography.lg, fontWeight: '700', color: Colors.textPrimary },
+  ayuda: { fontSize: Typography.sm, color: Colors.textSecondary },
+  punto: { width: 10, height: 10, borderRadius: 5 },
+  acciones: { gap: Spacing.sm, marginBottom: Spacing.md },
+  accion: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: Spacing.xs, paddingVertical: Spacing.sm,
+            borderRadius: Radius.md, borderWidth: 1, backgroundColor: Colors.white },
+  accionTexto: { fontWeight: '700', fontSize: Typography.base },
+  fila: { flexDirection: 'row', gap: Spacing.sm, marginTop: Spacing.md },
+  boton: { backgroundColor: Colors.primary, borderRadius: Radius.md, paddingVertical: Spacing.sm, alignItems: 'center' },
+  botonTexto: { color: Colors.white, fontWeight: '700' },
+  link: { color: Colors.primary, fontWeight: '700', fontSize: Typography.base },
+  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  chip: { paddingVertical: 6, paddingHorizontal: Spacing.md, borderRadius: Radius.full, borderWidth: 1, borderColor: Colors.gray200, backgroundColor: Colors.white },
+  chipActivo: { backgroundColor: Colors.primary, borderColor: Colors.primary },
+  chipTexto: { fontSize: Typography.sm, color: Colors.textPrimary },
+  fondo: { flex: 1, backgroundColor: 'rgba(0,0,0,0.4)', justifyContent: 'center', padding: Spacing.lg },
+  dialogo: { backgroundColor: Colors.white, borderRadius: Radius.lg, padding: Spacing.lg },
+  input: { borderWidth: 1, borderColor: Colors.gray200, borderRadius: Radius.md, padding: Spacing.sm, fontSize: Typography.base,
+           color: Colors.textPrimary, marginTop: Spacing.md },
 });

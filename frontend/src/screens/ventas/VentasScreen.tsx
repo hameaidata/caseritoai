@@ -12,6 +12,7 @@ import { es } from 'date-fns/locale';
 import Toast from 'react-native-toast-message';
 
 import { ventasApi } from '../../services/api';
+import { useAuthStore } from '../../store/authStore';
 import { useRealtimeStore } from '../../store/realtimeStore';
 import { Colors, Typography, Spacing, Radius, moderateScale, Shadow } from '../../theme';
 
@@ -38,7 +39,14 @@ interface Venta {
   estado: string;
   created_at: string;
   detalles: { descripcion: string }[];
+  // [v2.2]
+  pagos?: { metodo: string; monto: number }[];
+  corregida?: boolean;
+  anulacion_solicitada?: boolean;
+  monto_fiado?: number;
 }
+
+const NOMBRE_METODO: Record<string, string> = { EFECTIVO: 'Efectivo', YAPE: 'Yape', PLIN: 'Plin', IZIPAY: 'Izipay', TARJETA: 'Tarjeta', FIADO: 'Fiado', MIXTO: 'Mixto' };
 
 const VentaItem = memo(({ item, onPress }: { item: Venta; onPress: (id: string) => void }) => (
   <TouchableOpacity style={styles.card} onPress={() => onPress(item.id)} activeOpacity={0.7}>
@@ -57,7 +65,15 @@ const VentaItem = memo(({ item, onPress }: { item: Venta; onPress: (id: string) 
       <Text style={styles.items} numberOfLines={1}>
         {item.detalles?.map((d: any) => d.descripcion).join(' · ') || '—'}
       </Text>
-      <Text style={styles.fecha}>{format(new Date(item.created_at), "d MMM · HH:mm", { locale: es })}</Text>
+      <Text style={styles.fecha}>
+        {format(new Date(item.created_at), "d MMM · HH:mm", { locale: es })}
+        {item.pagos && item.pagos.length ? ` · ${item.pagos.map((p) => NOMBRE_METODO[p.metodo] || p.metodo).join(' + ')}` : ''}
+      </Text>
+      {(item.corregida || item.anulacion_solicitada) && (
+        <Text style={[styles.fecha, { color: item.anulacion_solicitada ? Colors.danger : Colors.warning, fontWeight: '700' }]}>
+          {item.anulacion_solicitada ? 'Anulación solicitada' : 'Corregida'}
+        </Text>
+      )}
     </View>
     <Text style={styles.total}>S/{parseFloat(String(item.total)).toFixed(2)}</Text>
   </TouchableOpacity>
@@ -69,6 +85,7 @@ export default function VentasScreen() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [totalHoy, setTotalHoy] = useState(0);
+  const esAdmin = useAuthStore((st) => st.usuario?.es_admin ?? false);
 
   const cargar = useCallback(async () => {
     try {
@@ -100,7 +117,7 @@ export default function VentasScreen() {
   const ultimoEvento = useRealtimeStore((s) => s.ultimoEvento);
   useEffect(() => {
     if (!ultimoEvento) return;
-    if (ultimoEvento.tipo === 'venta_creada') {
+    if (['venta_creada', 'venta_corregida', 'anulacion_solicitada'].includes(ultimoEvento.tipo)) {
       cargar();
     }
   }, [ultimoEvento]);
@@ -128,12 +145,26 @@ export default function VentasScreen() {
       <View style={styles.header}>
         <View>
           <Text style={styles.title}>Ventas</Text>
-          <Text style={styles.subtitle}>Ventas al contado · Caja rápida</Text>
+          <Text style={styles.subtitle}>Caja rápida · pago dividido y fiado</Text>
         </View>
         <TouchableOpacity style={styles.addBtn} onPress={() => router.push('/ventas/nueva')}>
           <Ionicons name="add" size={moderateScale(22)} color={Colors.white} />
         </TouchableOpacity>
       </View>
+
+      {/* [v2.2] Solicitudes de anulación pendientes (administrador) */}
+      {esAdmin && ventas.some((v) => v.anulacion_solicitada) && (
+        <TouchableOpacity style={styles.solicitudes} onPress={() => {
+          const v = ventas.find((x) => x.anulacion_solicitada);
+          if (v) irAVenta(v.id);
+        }}>
+          <Ionicons name="hand-left-outline" size={18} color={Colors.danger} />
+          <Text style={styles.solicitudesTexto}>
+            {ventas.filter((v) => v.anulacion_solicitada).length} venta(s) con solicitud de anulación · revisar
+          </Text>
+          <Ionicons name="chevron-forward" size={16} color={Colors.danger} />
+        </TouchableOpacity>
+      )}
 
       {/* Resumen del día */}
       <View style={styles.resumenRow}>
@@ -181,6 +212,9 @@ export default function VentasScreen() {
 }
 
 const styles = StyleSheet.create({
+  solicitudes: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm, marginHorizontal: Spacing.base, marginBottom: Spacing.sm,
+                 padding: Spacing.md, borderRadius: Radius.lg, backgroundColor: Colors.dangerLight },
+  solicitudesTexto: { flex: 1, color: Colors.danger, fontWeight: '700', fontSize: Typography.sm },
   safe: { flex: 1, backgroundColor: Colors.background },
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: Spacing.base, paddingVertical: Spacing.md },
   title: { fontSize: Typography['2xl'], fontWeight: Typography.bold, color: Colors.textPrimary },

@@ -68,6 +68,16 @@ class Venta(Base):
     notas: Mapped[str] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
+    # ── [v2.2] Pago dividido, correcciones y anulación ──────────────────────
+    # Parte de la venta que quedó al fiado (pago dividido con fiado parcial).
+    monto_fiado: Mapped[float] = mapped_column(Numeric(12, 2), default=0, server_default=text("0"))
+    corregida: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
+    anulacion_solicitada_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=True)
+    anulacion_solicitada_por: Mapped[uuid.UUID] = mapped_column(ForeignKey("usuarios.id"), nullable=True)
+    anulacion_motivo: Mapped[str] = mapped_column(String(300), nullable=True)
+    anulada_por: Mapped[uuid.UUID] = mapped_column(ForeignKey("usuarios.id"), nullable=True)
+    anulada_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=True)
+
     detalles: Mapped[list["DetalleVenta"]] = relationship(
         "DetalleVenta", back_populates="venta", cascade="all, delete-orphan"
     )
@@ -96,3 +106,33 @@ class DetalleVenta(Base):
 
     venta: Mapped["Venta"] = relationship("Venta", back_populates="detalles")
     producto: Mapped["Producto"] = relationship("Producto", back_populates="detalles_venta")
+
+
+class PagoVenta(Base):
+    """[v2.2] Cada parte del pago de una venta (EFECTIVO, YAPE, PLIN, IZIPAY, TARJETA
+    o FIADO). Una venta normal tiene una sola fila; el pago dividido, varias."""
+    __tablename__ = "pagos_venta"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    negocio_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("negocios.id"), index=True)
+    venta_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("ventas.id"), index=True)
+    metodo: Mapped[str] = mapped_column(String(15))
+    monto: Mapped[float] = mapped_column(Numeric(12, 2))
+    referencia: Mapped[str] = mapped_column(String(50), nullable=True)   # N° de operación
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class CambioVenta(Base):
+    """[v2.2] Historial de una venta: correcciones de pago o productos, solicitudes de
+    anulación, rechazos y anulación (quién, cuándo, motivo, antes y después)."""
+    __tablename__ = "cambios_venta"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    negocio_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("negocios.id"), index=True)
+    venta_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("ventas.id"), index=True)
+    usuario_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("usuarios.id"), nullable=True)
+    tipo: Mapped[str] = mapped_column(String(25))   # PAGO | PRODUCTOS | SOLICITUD_ANULACION | RECHAZO_ANULACION | ANULACION
+    motivo: Mapped[str] = mapped_column(String(300), nullable=True)
+    antes: Mapped[str] = mapped_column(Text, nullable=True)     # JSON
+    despues: Mapped[str] = mapped_column(Text, nullable=True)   # JSON
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

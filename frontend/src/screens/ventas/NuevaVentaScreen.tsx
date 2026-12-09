@@ -1,5 +1,9 @@
 /**
- * NuevaVentaScreen — Caja rápida (solo CONTADO)
+ * NuevaVentaScreen — Caja rápida
+ *
+ * [v2.2] Pago con uno o varios métodos (incluido fiado parcial) y modo "Corregir
+ * productos" de una venta ya registrada (param ventaId). Al corregir, el empleado no
+ * cambia precios: solo el administrador.
  *
  * Flujo:
  *  1. Busca productos por texto O por voz (micrófono → interpreta IA)
@@ -14,14 +18,15 @@ import {
   TextInput, ActivityIndicator, Alert, Modal, Image,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
+import { useRouter, useLocalSearchParams } from 'expo-router';
 import { useFocusEffect } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import { Audio } from 'expo-av';
 import { readAsStringAsync, EncodingType } from 'expo-file-system/legacy'; // [v2] SDK 54: la API clásica pasó a /legacy
 import Toast from 'react-native-toast-message';
 
-import { inventarioApi, ventasApi } from '../../services/api';
+import { inventarioApi, ventasApi, clientesApi } from '../../services/api';
+import { EditorPagos, PagosForm, ClienteSel, pagosIniciales, pagosParaEnviar, errorPagos } from '../../components/ventas/EditorPagos';
 import { useAuthStore } from '../../store/authStore';
 import { solicitarPermisoMicrofono } from '../../services/permisos';
 import { VOZ_PRESET } from '../../components/common/BotonVoz';
@@ -40,7 +45,7 @@ interface Producto {
 }
 
 interface Linea {
-  producto_id: string;
+  producto_id: string | null;
   descripcion: string;
   cantidad: number;
   precio_unitario: number;
@@ -51,22 +56,22 @@ interface Linea {
 
 // ─── Métodos de pago ──────────────────────────────────────────────────────────
 
-const METODOS = [
-  { value: 'EFECTIVO', label: 'Efectivo',  icon: 'cash-outline',           color: '#16A34A' },
-  { value: 'YAPE',     label: 'Yape',      icon: 'qr-code-outline',        color: '#7C3AED' },
-  { value: 'PLIN',     label: 'Plin',      icon: 'qr-code-outline',        color: '#0EA5E9' },
-  { value: 'IZIPAY',   label: 'Izipay',    icon: 'card-outline',            color: '#EA580C' },
-  { value: 'TARJETA',  label: 'Tarjeta',   icon: 'card-outline',            color: '#2563EB' },
-  { value: 'MIXTO',    label: 'Mixto',     icon: 'wallet-outline',          color: Colors.gray600 },
-] as const;
+// [v2.2] Los métodos de pago viven en components/ventas/EditorPagos (METODOS_VENTA)
 
 // ─── Componente principal ─────────────────────────────────────────────────────
 
 export default function NuevaVentaScreen() {
   const router = useRouter();
-  const { personalizacion } = useAuthStore();
+  const { personalizacion, usuario } = useAuthStore();
+  const esAdmin = usuario?.es_admin ?? false;
+  // [v2.2] Modo corrección: carga la venta y guarda con PUT /ventas/{id}/productos
+  const { ventaId } = useLocalSearchParams<{ ventaId?: string }>();
+  const corrigiendo = !!ventaId;
+  const [ventaCodigo, setVentaCodigo] = useState('');
 
-  const [metodoPago, setMetodoPago] = useState<string>('EFECTIVO');
+  const [pagos, setPagos] = useState<PagosForm>(pagosIniciales());
+  const [cliente, setCliente] = useState<ClienteSel | null>(null);
+  const metodoPago = pagos.dividido ? 'MIXTO' : pagos.items[0].metodo;
   const [lineas, setLineas] = useState<Linea[]>([]);
   const [notas, setNotas] = useState('');
   const [guardando, setGuardando] = useState(false);
@@ -311,6 +316,25 @@ export default function NuevaVentaScreen() {
 
   const subtotal = lineas.reduce((s, l) => s + l.cantidad * l.precio_unitario - l.descuento, 0);
 
+  useEffect(() => {
+    if (!ventaId) return;
+    ventasApi.obtener(ventaId).then(async (r) => {
+      const v = r.data;
+      setVentaCodigo(v.codigo);
+      setLineas(v.detalles.map((d: any) => ({
+        producto_id: d.producto_id, descripcion: d.descripcion, cantidad: Number(d.cantidad),
+        precio_unitario: Number(d.precio_unitario), descuento: Number(d.descuento || 0), unidad: '', stock_max: 0,
+      })));
+      const ps = v.pagos || [];
+      setPagos(ps.length > 1
+        ? { dividido: true, items: ps.map((p: any) => ({ metodo: p.metodo, monto: String(p.monto) })) }
+        : pagosIniciales(ps[0]?.metodo === 'MIXTO' ? 'EFECTIVO' : (ps[0]?.metodo || 'EFECTIVO')));
+      if (v.cliente_id) {
+        try { const c = (await clientesApi.obtener(v.cliente_id)).data; setCliente({ id: c.id, nombre: c.nombre }); } catch { /* sin nombre */ }
+      }
+    }).catch(() => { Toast.show({ type: 'error', text1: 'No se pudo cargar la venta' }); router.back(); });
+  }, [ventaId]);
+
   // ── Guardar venta ────────────────────────────────────────────────────────────
 
   const guardar = async () => {
@@ -318,34 +342,52 @@ export default function NuevaVentaScreen() {
       Toast.show({ type: 'error', text1: 'Agrega al menos un producto' });
       return;
     }
+    const total = Math.round(subtotal * 100) / 100;
+    const err = errorPagos(pagos, total, cliente);
+    if (err) {
+      Toast.show({ type: 'error', text1: err });
+      return;
+    }
+    const partes = pagosParaEnviar(pagos, total);
+    const detalles = lineas.map(l => ({
+      producto_id: l.producto_id || undefined,
+      descripcion: l.descripcion,
+      cantidad: l.cantidad,
+      precio_unitario: l.precio_unitario,
+      descuento: l.descuento,
+    }));
     setGuardando(true);
     try {
+      if (corrigiendo) {
+        await ventasApi.corregirProductos(ventaId!, { detalles, pagos: partes, cliente_id: cliente?.id });
+        Toast.show({ type: 'success', text1: 'Venta corregida ✓', text2: `${ventaCodigo} · S/${total.toFixed(2)}` });
+        router.back();
+        return;
+      }
+      const soloFiado = partes.every(p => p.metodo === 'FIADO');
       await ventasApi.crear({
-        tipo_pago: 'CONTADO',
-        metodo_pago: metodoPago,
+        tipo_pago: soloFiado ? 'CREDITO' : 'CONTADO',
+        metodo_pago: partes.length === 1 && !soloFiado ? partes[0].metodo : undefined,
+        cliente_id: cliente?.id,
         igv: 0,
         notas: notas.trim() || undefined,
-        detalles: lineas.map(l => ({
-          producto_id: l.producto_id,
-          descripcion: l.descripcion,
-          cantidad: l.cantidad,
-          precio_unitario: l.precio_unitario,
-          descuento: l.descuento,
-        })),
+        detalles: detalles as any,
+        pagos: partes,
       });
       setVentaGuardada(true);
 
-      // Mostrar QR si el método lo requiere y está configurado
-      if (metodoPago === 'YAPE' && personalizacion.yape_qr_base64) {
+      // Mostrar QR si se cobra (todo o una parte) con Yape o Plin y está configurado
+      const conQr = partes.find(p => p.metodo === 'YAPE' || p.metodo === 'PLIN')?.metodo;
+      if (conQr === 'YAPE' && personalizacion.yape_qr_base64) {
         setQrBase64(personalizacion.yape_qr_base64);
         setQrMetodo('Yape');
         setQrVisible(true);
-      } else if (metodoPago === 'PLIN' && personalizacion.plin_qr_base64) {
+      } else if (conQr === 'PLIN' && personalizacion.plin_qr_base64) {
         setQrBase64(personalizacion.plin_qr_base64);
         setQrMetodo('Plin');
         setQrVisible(true);
       } else {
-        Toast.show({ type: 'success', text1: 'Venta registrada ✓', text2: `S/${subtotal.toFixed(2)} · ${metodoPago}` });
+        Toast.show({ type: 'success', text1: 'Venta registrada ✓', text2: `S/${subtotal.toFixed(2)} · ${partes.map(p => p.metodo).join(' + ')}` });
         router.back();
       }
     } catch (e: any) {
@@ -392,8 +434,8 @@ export default function NuevaVentaScreen() {
           <Ionicons name="close" size={moderateScale(24)} color={Colors.textPrimary} />
         </TouchableOpacity>
         <View>
-          <Text style={styles.headerTitle}>Nueva venta</Text>
-          <Text style={styles.headerSub}>Contado · Caja rápida</Text>
+          <Text style={styles.headerTitle}>{corrigiendo ? `Corregir ${ventaCodigo}` : 'Nueva venta'}</Text>
+          <Text style={styles.headerSub}>{corrigiendo ? (esAdmin ? 'Cantidades, productos y precios' : 'Cantidades y productos · precios del catálogo') : 'Caja rápida'}</Text>
         </View>
         <TouchableOpacity
           onPress={guardar}
@@ -493,7 +535,7 @@ export default function NuevaVentaScreen() {
           <View style={styles.carrito}>
             <Text style={styles.sectionTitle}>Carrito ({lineas.length})</Text>
             {lineas.map((l, idx) => (
-              <View key={l.producto_id + idx} style={styles.lineaRow}>
+              <View key={(l.producto_id || l.descripcion) + idx} style={styles.lineaRow}>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.lineaNombre} numberOfLines={1}>{l.descripcion}</Text>
                   <View style={styles.lineaControls}>
@@ -521,10 +563,11 @@ export default function NuevaVentaScreen() {
                     <Text style={styles.lineaUnidad}>{l.unidad}</Text>
                     <Text style={styles.lineaX}>×</Text>
                     <TextInput
-                      style={styles.precioInput}
+                      style={[styles.precioInput, corrigiendo && !esAdmin && { opacity: 0.5 }]}
                       value={String(l.precio_unitario)}
                       onChangeText={v => actualizarPrecio(idx, v)}
                       keyboardType="decimal-pad"
+                      editable={!corrigiendo || esAdmin}
                     />
                   </View>
                 </View>
@@ -546,42 +589,9 @@ export default function NuevaVentaScreen() {
           </View>
         )}
 
-        {/* Método de pago */}
-        <Text style={styles.sectionTitle}>Método de pago</Text>
-        <View style={styles.metodosGrid}>
-          {METODOS.map(m => {
-            const tieneQR = m.value === 'YAPE'
-              ? !!personalizacion.yape_qr_base64
-              : m.value === 'PLIN'
-              ? !!personalizacion.plin_qr_base64
-              : false;
-            const activo = metodoPago === m.value;
-            return (
-              <TouchableOpacity
-                key={m.value}
-                style={[
-                  styles.metodoBtn,
-                  activo && { backgroundColor: m.color, borderColor: m.color },
-                ]}
-                onPress={() => setMetodoPago(m.value)}
-              >
-                <Ionicons
-                  name={m.icon as any}
-                  size={moderateScale(20)}
-                  color={activo ? Colors.white : m.color}
-                />
-                <Text style={[styles.metodoBtnText, activo && { color: Colors.white, fontWeight: Typography.bold }]}>
-                  {m.label}
-                </Text>
-                {tieneQR && (
-                  <View style={styles.qrDot}>
-                    <Ionicons name="qr-code" size={moderateScale(10)} color={activo ? Colors.white : m.color} />
-                  </View>
-                )}
-              </TouchableOpacity>
-            );
-          })}
-        </View>
+        {/* [v2.2] Pago: un método (un toque) o dividido; Fiado pide cliente */}
+        <Text style={styles.sectionTitle}>Pago</Text>
+        <EditorPagos total={Math.round(subtotal * 100) / 100} valor={pagos} onCambiar={setPagos} cliente={cliente} onCliente={setCliente} />
 
         {/* Hint QR */}
         {(metodoPago === 'YAPE' || metodoPago === 'PLIN') && (

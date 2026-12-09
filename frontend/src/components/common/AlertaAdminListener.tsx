@@ -29,6 +29,17 @@ export const AlertaAdminListener: React.FC = () => {
 
   useEffect(() => {
     if (!ultimoEvento || !esAdmin) return;
+    // [v2.2] Correcciones y solicitudes de anulación de ventas
+    if (ultimoEvento.tipo === 'venta_corregida') {
+      Toast.show({ type: 'info', text1: `✏️ ${ultimoEvento.data?.usuario || 'Alguien'} corrigió ${ultimoEvento.data?.codigo || 'una venta'}`,
+                   text2: ultimoEvento.data?.detalle, visibilityTime: 6000 });
+      return;
+    }
+    if (ultimoEvento.tipo === 'anulacion_solicitada') {
+      Toast.show({ type: 'error', text1: `🙋 ${ultimoEvento.data?.usuario || 'Un empleado'} pide anular ${ultimoEvento.data?.codigo || 'una venta'}`,
+                   text2: `Motivo: ${ultimoEvento.data?.motivo || '—'} · revísala en Ventas`, visibilityTime: 8000 });
+      return;
+    }
     if (ultimoEvento.tipo !== 'intento_no_autorizado') return;
 
     const accion = ETIQUETAS_ACCION[ultimoEvento.data?.accion] || 'una acción restringida';

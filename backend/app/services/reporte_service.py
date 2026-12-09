@@ -1134,30 +1134,32 @@ async def datos_resumen(negocio_id: UUID, periodo: str, db: AsyncSession) -> dic
     clientes_venta = {c for c in r_cli.scalars().all() if c is not None}
     clientes_atendidos = len(clientes_venta | clientes_fd)
 
+    # [v2.2] Por las partes reales del pago (pago dividido y fiado parcial)
+    from app.models.venta import PagoVenta
     r_mp = await db.execute(
-        select(Venta.tipo_pago, Venta.metodo_pago, func.sum(Venta.total))
+        select(PagoVenta.metodo, func.sum(PagoVenta.monto))
+        .join(Venta, Venta.id == PagoVenta.venta_id)
         .where(Venta.negocio_id == negocio_id, Venta.estado == EstadoVenta.ACTIVA,
                Venta.created_at >= desde, Venta.created_at < hasta)
-        .group_by(Venta.tipo_pago, Venta.metodo_pago)
+        .group_by(PagoVenta.metodo)
     )
     # "Fiado (crédito)" agrupa TODO lo que no se cobra al momento: ventas a
     # crédito hechas desde Ventas + fiados directos desde Clientes. Así el
     # desglose de métodos de pago siempre suma 100% de venta_total, sin
     # importar por cuál pantalla se haya registrado el fiado.
     baldes = {"Efectivo": 0.0, "Yape / Plin": 0.0, "Tarjeta": 0.0, "Mixto": 0.0, "Fiado (crédito)": 0.0}
-    for tipo_pago, metodo, monto in r_mp.all():
+    for metodo, monto in r_mp.all():
         monto = float(monto or 0)
-        if tipo_pago == TipoPago.CREDITO:
+        if metodo == "FIADO":
             baldes["Fiado (crédito)"] += monto
-            continue
-        if metodo == MetodoPago.EFECTIVO:
+        elif metodo == "EFECTIVO":
             baldes["Efectivo"] += monto
-        elif metodo in (MetodoPago.YAPE, MetodoPago.PLIN):
+        elif metodo in ("YAPE", "PLIN"):
             baldes["Yape / Plin"] += monto
-        elif metodo in (MetodoPago.TARJETA, MetodoPago.IZIPAY):
+        elif metodo in ("TARJETA", "IZIPAY"):
             baldes["Tarjeta"] += monto
-        elif metodo == MetodoPago.MIXTO:
-            baldes["Mixto"] += monto
+        else:
+            baldes["Mixto"] += monto       # ventas antiguas registradas como "Mixto"
     baldes["Fiado (crédito)"] += monto_fd
     total_metodos = sum(baldes.values()) or 1
     metodos_pago = [
@@ -1389,7 +1391,7 @@ async def datos_resultados(negocio_id: UUID, periodo: str, db: AsyncSession) -> 
 
     async def _ingresos_costo(d1, d2):
         r_i = await db.execute(
-            select(func.sum(Venta.total))
+            select(func.sum(Venta.total - Venta.monto_fiado))   # [v2.2] sin la parte al fiado
             .where(Venta.negocio_id == negocio_id, Venta.estado == EstadoVenta.ACTIVA,
                    Venta.tipo_pago == TipoPago.CONTADO, Venta.created_at >= d1, Venta.created_at < d2)
         )
@@ -1437,7 +1439,7 @@ async def datos_resultados(negocio_id: UUID, periodo: str, db: AsyncSession) -> 
     primer_mes_dt = datetime.combine(primer_mes, datetime.min.time())
 
     r_ing = await db.execute(
-        select(func.date_trunc('month', Venta.created_at), func.sum(Venta.total))
+        select(func.date_trunc('month', Venta.created_at), func.sum(Venta.total - Venta.monto_fiado))
         .where(Venta.negocio_id == negocio_id, Venta.estado == EstadoVenta.ACTIVA,
                Venta.tipo_pago == TipoPago.CONTADO, Venta.created_at >= primer_mes_dt)
         .group_by(func.date_trunc('month', Venta.created_at))
