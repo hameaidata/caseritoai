@@ -27,6 +27,8 @@ import { adminNegociosApi } from '../src/services/api';
 import { useAuthStore } from '../src/store/authStore';
 import { Colors, Typography, Spacing, Radius, moderateScale, Shadow } from '../src/theme';
 import { mensajeErrorApi } from '../src/utils/mensajeErrorApi';
+import { SelectorPais } from '../src/components/common/SelectorPais';
+import { CodigoPais, PAISES, PAIS_POR_DEFECTO, errorRuc, etiquetaId, tipoRuc } from '../src/utils/ruc';
 
 interface NegocioItem {
   negocio_id: string;
@@ -43,6 +45,11 @@ interface NegocioItem {
   solicitud_dispositivos: number | null;
   ultimo_pago_monto_cents: number | null;
   ultimo_pago_fecha: string | null;
+  // [v2.1] Identificación fiscal
+  pais: string;
+  ruc: string | null;
+  etiqueta_id: string;
+  datos_pendientes: string[];
 }
 
 const COLOR_ESTADO: Record<string, string> = {
@@ -82,6 +89,13 @@ export default function NegociosDesarrolladorScreen() {
   const [keyTarget, setKeyTarget] = useState<NegocioItem | null>(null);
   const [keyValor, setKeyValor] = useState('');
   const [guardandoKey, setGuardandoKey] = useState(false);
+
+  // [v2.1] Modal corregir RUC/RUT/NIT
+  const [idTarget, setIdTarget] = useState<NegocioItem | null>(null);
+  const [idPais, setIdPais] = useState<CodigoPais>(PAIS_POR_DEFECTO);
+  const [idValor, setIdValor] = useState('');
+  const [idError, setIdError] = useState<string | undefined>();
+  const [guardandoId, setGuardandoId] = useState(false);
 
   useEffect(() => {
     if (!usuario?.es_superadmin) return;
@@ -161,6 +175,30 @@ export default function NegociosDesarrolladorScreen() {
     }
   };
 
+  const abrirIdentificacion = (negocio: NegocioItem) => {
+    setIdTarget(negocio);
+    setIdPais((negocio.pais as CodigoPais) || PAIS_POR_DEFECTO);
+    setIdValor(negocio.ruc || '');
+    setIdError(undefined);
+  };
+
+  const guardarIdentificacion = async () => {
+    if (!idTarget) return;
+    const e = errorRuc(idValor, idPais);
+    if (e) { setIdError(e); return; }
+    setGuardandoId(true);
+    try {
+      await adminNegociosApi.corregirIdentificacion(idTarget.negocio_id, { pais: idPais, ruc: idValor });
+      Toast.show({ type: 'success', text1: `${etiquetaId(idPais)} actualizado` });
+      setIdTarget(null);
+      cargar();
+    } catch (err: any) {
+      setIdError(mensajeErrorApi(err, 'Error al guardar'));
+    } finally {
+      setGuardandoId(false);
+    }
+  };
+
   // Guard: si por alguna razón se navega acá sin ser superadmin, no se
   // renderiza nada (el backend igual rechazaría cualquier request).
   if (!usuario?.es_superadmin) {
@@ -175,6 +213,7 @@ export default function NegociosDesarrolladorScreen() {
   }
 
   const pendientes = negocios.filter((n) => n.solicitud_pendiente);
+  const sinRuc = negocios.filter((n) => n.datos_pendientes?.length > 0);
 
   return (
     <SafeAreaView style={styles.safe} edges={['top']}>
@@ -198,6 +237,16 @@ export default function NegociosDesarrolladorScreen() {
               <Ionicons name="notifications-outline" size={moderateScale(18)} color={Colors.warning} />
               <Text style={styles.avisoTexto}>
                 {pendientes.length} {pendientes.length === 1 ? 'negocio tiene' : 'negocios tienen'} una solicitud de plan pendiente de confirmar.
+              </Text>
+            </View>
+          )}
+
+          {sinRuc.length > 0 && (
+            <View style={styles.avisoBox}>
+              <Ionicons name="document-text-outline" size={moderateScale(18)} color={Colors.warning} />
+              <Text style={styles.avisoTexto}>
+                {sinRuc.length} {sinRuc.length === 1 ? 'negocio no tiene' : 'negocios no tienen'} RUC/RUT/NIT válido.
+                Su administrador lo verá al entrar, o puedes corregirlo con "Corregir RUC".
               </Text>
             </View>
           )}
@@ -235,6 +284,12 @@ export default function NegociosDesarrolladorScreen() {
                       : n.fecha_vencimiento
                         ? format(new Date(n.fecha_vencimiento), "d MMM yyyy", { locale: es })
                         : '—'}
+                  </Text>
+                </View>
+                <View style={styles.filaInfo}>
+                  <Text style={styles.infoLabel}>{n.etiqueta_id || 'RUC'} · {n.pais || 'PE'}</Text>
+                  <Text style={[styles.infoValor, n.datos_pendientes?.length > 0 && { color: Colors.danger }]}>
+                    {n.ruc ? `${n.ruc}${n.datos_pendientes?.length > 0 ? ' (no válido)' : ''}` : 'Falta registrar'}
                   </Text>
                 </View>
                 <View style={styles.filaInfo}>
@@ -276,6 +331,13 @@ export default function NegociosDesarrolladorScreen() {
                   <TouchableOpacity style={[styles.accionBtn, { backgroundColor: Colors.textSecondary }]} onPress={() => abrirKey(n)}>
                     <Ionicons name="key-outline" size={moderateScale(16)} color={Colors.white} />
                     <Text style={styles.accionTexto}>Clave OpenAI</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[styles.accionBtn, { backgroundColor: n.datos_pendientes?.length > 0 ? Colors.warning : Colors.gray400 }]}
+                    onPress={() => abrirIdentificacion(n)}
+                  >
+                    <Ionicons name="document-text-outline" size={moderateScale(16)} color={Colors.white} />
+                    <Text style={styles.accionTexto}>Corregir {n.etiqueta_id || 'RUC'}</Text>
                   </TouchableOpacity>
                 </View>
               </View>
@@ -366,6 +428,45 @@ export default function NegociosDesarrolladorScreen() {
               autoCorrect={false}
               secureTextEntry
             />
+          </ScrollView>
+        </SafeAreaView>
+      </Modal>
+
+      {/* [v2.1] Modal: corregir país y RUC/RUT/NIT del negocio */}
+      <Modal visible={!!idTarget} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setIdTarget(null)}>
+        <SafeAreaView style={styles.modalSafe} edges={['top']}>
+          <View style={styles.modalHeader}>
+            <TouchableOpacity onPress={() => setIdTarget(null)}>
+              <Ionicons name="close" size={moderateScale(24)} color={Colors.textPrimary} />
+            </TouchableOpacity>
+            <Text style={styles.modalTitle}>Identificación fiscal</Text>
+            <TouchableOpacity onPress={guardarIdentificacion} disabled={guardandoId}>
+              <Text style={[styles.modalGuardar, guardandoId && { opacity: 0.4 }]}>
+                {guardandoId ? 'Guardando...' : 'Guardar'}
+              </Text>
+            </TouchableOpacity>
+          </View>
+          <ScrollView contentContainerStyle={styles.modalBody} keyboardShouldPersistTaps="handled">
+            <Text style={styles.modalNegocio}>{idTarget?.nombre}</Text>
+            <Text style={styles.ayuda}>
+              Se valida igual que en el registro y no puede repetirse con otro negocio del mismo país.
+            </Text>
+            <Text style={styles.inputLabel}>País</Text>
+            <SelectorPais valor={idPais} onCambiar={(p) => { setIdPais(p); setIdError(undefined); }} />
+            <Text style={styles.inputLabel}>
+              {etiquetaId(idPais)}{tipoRuc(idValor, idPais) ? ` · ${tipoRuc(idValor, idPais)}` : ''}
+            </Text>
+            <TextInput
+              style={styles.input}
+              value={idValor}
+              onChangeText={(v) => { setIdValor(v); setIdError(undefined); }}
+              placeholder={PAISES.find((p) => p.codigo === idPais)?.ejemplo}
+              placeholderTextColor={Colors.gray400}
+              autoCapitalize="characters"
+              autoCorrect={false}
+              maxLength={20}
+            />
+            {idError ? <Text style={{ color: Colors.danger, marginTop: Spacing.xs }}>{idError}</Text> : null}
           </ScrollView>
         </SafeAreaView>
       </Modal>

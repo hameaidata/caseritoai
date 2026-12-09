@@ -17,6 +17,7 @@ from app.models.suscripcion import Suscripcion, EstadoSuscripcion
 from app.models.configuracion import ConfiguracionSistema, ConfiguracionNegocio, SesionUsuario
 from app.models.recuperacion import TokenRecuperacion
 from app.schemas.auth import (
+    CompletarDatosRequest, CompletarDatosResponse,
     RegisterRequest, LoginRequest, TokenResponse, MeResponse,
     CambiarPasswordRequest, RecuperarPasswordRequest, ConfirmarRecuperacionRequest,
 )
@@ -276,6 +277,7 @@ async def login(data: LoginRequest, request: Request, db: AsyncSession = Depends
         es_admin=usuario.es_admin,
         es_superadmin=usuario.es_superadmin,
         suscripcion_estado=suscripcion_estado,
+        datos_pendientes=_pendientes(negocio, usuario),
     )
 
 
@@ -565,4 +567,35 @@ async def me(current_user: Usuario = Depends(get_current_usuario), db: AsyncSess
         es_admin=current_user.es_admin,
         es_superadmin=current_user.es_superadmin,
         suscripcion_estado=suscripcion_estado,
+        datos_pendientes=_pendientes(negocio, current_user),
     )
+
+
+def _pendientes(negocio: Negocio, usuario: Usuario) -> list[str]:
+    # La cuenta del dueño de la plataforma (superadmin) nunca queda frenada.
+    from app.services.identidad_fiscal import datos_pendientes
+    return [] if usuario.es_superadmin else datos_pendientes(negocio.ruc, negocio.pais)
+
+
+@router.patch("/completar-datos", response_model=CompletarDatosResponse)
+async def completar_datos(data: CompletarDatosRequest, current_user: Usuario = Depends(get_current_usuario),
+                          db: AsyncSession = Depends(get_db)):
+    """[v2.1] Negocios registrados antes de que el RUC/RUT/NIT fuera obligatorio
+    (o con uno mal escrito): el administrador del negocio lo completa una vez.
+    Vive en auth.router para funcionar aunque el plan esté vencido. Si el
+    negocio ya tiene un número válido, se cambia en Datos fiscales."""
+    from app.services.identidad_fiscal import asignar_id_fiscal, datos_pendientes, etiqueta, tipo_contribuyente
+    if not current_user.es_admin:
+        raise HTTPException(status_code=403, detail="Solo el administrador del negocio puede completar estos datos")
+    negocio = (await db.execute(select(Negocio).where(Negocio.id == current_user.negocio_id))).scalar_one()
+    if not datos_pendientes(negocio.ruc, negocio.pais):
+        raise HTTPException(status_code=409, detail="Tu negocio ya tiene sus datos completos. Puedes cambiarlos en Datos fiscales.")
+    await asignar_id_fiscal(db, negocio, data.pais, data.ruc)
+    try:
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        raise HTTPException(status_code=409, detail="Ese número ya está registrado en otro negocio de CaseritoAI") from None
+    return CompletarDatosResponse(pais=negocio.pais, ruc=negocio.ruc, etiqueta_id=etiqueta(negocio.pais),
+                                  tipo_contribuyente=tipo_contribuyente(negocio.ruc, negocio.pais),
+                                  datos_pendientes=datos_pendientes(negocio.ruc, negocio.pais))

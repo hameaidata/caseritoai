@@ -277,7 +277,12 @@ Migración `0015`: tabla `parametros_precio` (una fila: tipo de cambio, segundos
 - Datos fiscales (`/negocio/datos-fiscales`): valida con el país del negocio, no permite el número de otro negocio (409) ni quitarlo (400); devuelve `tipo_contribuyente`, `pais` y `etiqueta_id`. El país no se cambia después del registro.
 - Reportes para el contador: la cabecera muestra "RUC/RUT/NIT número" según el país.
 - App: selector de país en el paso 1 del registro (Perú marcado), el campo cambia a RUC/RUT/NIT con su ejemplo y muestra el tipo de contribuyente; el celular acepta desde 8 dígitos (Bolivia).
-- Negocios antiguos sin número siguen funcionando; lo completan en Datos fiscales.
+- **Negocios ya registrados sin número (o con uno mal escrito)**: `/auth/login` y `/auth/me` devuelven `datos_pendientes: ["ruc"]`.
+  - Al administrador del negocio la app lo lleva a **"Actualiza los datos de tu negocio"** (`app/completar-datos.tsx`): elige país e ingresa su RUC/RUT/NIT. No puede salir de ahí sin completarlo (solo cerrar sesión). Se pide una sola vez y va antes que la pantalla de suscripción.
+  - Guarda con `PATCH /auth/completar-datos` (mismas validaciones y unicidad; funciona aunque el plan esté vencido; solo administradores; 409 si el negocio ya tiene un número válido).
+  - Los empleados no quedan frenados. La cuenta superadmin nunca recibe datos pendientes.
+  - Panel "Negocios y pagos" (superadmin): muestra país y número de cada negocio, avisa cuántos no lo tienen y el botón **"Corregir RUC"** lo cambia con `PATCH /suscripcion/admin/negocios/{id}/identificacion`.
+  - Las versiones anteriores de la app ignoran `datos_pendientes`: el pedido aparece al instalar esta versión.
 - Pruebas: `tests/test_ruc_v2.py` (cada país válido e inválido, país no permitido, único dentro del país, Perú por defecto).
 
 ## 2. Pipeline backend (`.github/workflows/deploy-caseritoai.yml`)

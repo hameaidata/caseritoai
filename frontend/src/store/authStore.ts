@@ -26,6 +26,9 @@ interface AuthState {
     // es_superadmin es exclusivo del dueno de la plataforma (Hamer) - solo
     // asi se muestra la pantalla de configuracion del sistema.
     es_superadmin: boolean;
+    // [v2.1] Datos obligatorios que le faltan al negocio (hoy: ['ruc']). Si
+    // el usuario es administrador, AuthGuard lo lleva a /completar-datos.
+    datos_pendientes: string[];
   } | null;
   // Estado de la suscripción del negocio ("TRIAL" | "ACTIVA" | "VENCIDA" |
   // "CANCELADA"), separado de `usuario` porque puede cambiar SIN un login
@@ -128,6 +131,7 @@ interface AuthState {
   // instante de que ya puede dejar navegar al resto de la app, sin esperar
   // a otro login ni a la próxima revalidación en background.
   actualizarSuscripcionEstado: (estado: string) => void;
+  marcarDatosCompletos: () => void;
 }
 
 const PERSONALIZACION_DEFAULT: Personalizacion = {
@@ -267,6 +271,7 @@ async function _intentarCargarSesion(): Promise<SesionCargada> {
       nombre_negocio: res.data.nombre_negocio,
       es_admin: res.data.es_admin,
       es_superadmin: res.data.es_superadmin,
+      datos_pendientes: res.data.datos_pendientes ?? [],
     },
     personalizacion,
     suscripcionEstado: res.data.suscripcion_estado,
@@ -351,6 +356,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
           nombre_negocio,
           es_admin,
           es_superadmin: me.data.es_superadmin,
+          datos_pendientes: me.data.datos_pendientes ?? [],
         },
         // Login siempre se permite aunque el plan esté vencido (ver
         // auth.py backend) - acá solo se refleja el estado para que
@@ -391,6 +397,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
           es_admin,
           // Un negocio recien registrado nunca es dueno de la plataforma.
           es_superadmin: false,
+          // El registro ya exige un RUC/RUT/NIT válido.
+          datos_pendientes: [],
         },
         // Un negocio recién registrado siempre arranca en TRIAL (ver
         // auth.py register()) - no hace falta consultarlo al backend.
@@ -496,5 +504,10 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
   actualizarSuscripcionEstado: (estado) => {
     set({ suscripcionEstado: estado });
+  },
+
+  marcarDatosCompletos: () => {
+    const { usuario } = get();
+    if (usuario) set({ usuario: { ...usuario, datos_pendientes: [] } });
   },
 }));

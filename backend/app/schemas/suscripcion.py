@@ -137,6 +137,16 @@ class NegocioAdminItem(BaseModel):
     solicitud_dispositivos: Optional[int]
     ultimo_pago_monto_cents: Optional[int]
     ultimo_pago_fecha: Optional[datetime]
+    # [v2.1] Identificación fiscal (RUC/RUT/NIT) y lo que le falta completar
+    pais: str = "PE"
+    ruc: Optional[str] = None
+    etiqueta_id: str = "RUC"
+    datos_pendientes: list[str] = []
+
+
+class IdentificacionNegocioRequest(BaseModel):
+    pais: str = "PE"
+    ruc: str
 
 
 class NegociosAdminListResponse(BaseModel):

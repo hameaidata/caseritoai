@@ -112,6 +112,8 @@ export const authApi = {
       ? { email, password, liberar_dispositivo: true }
       : { email, password }),
   me: () => api.get('/auth/me'),
+  // [v2.1] Negocios antiguos sin RUC/RUT/NIT: el administrador lo completa (funciona con el plan vencido)
+  completarDatos: (data: { pais: string; ruc: string }) => api.patch('/auth/completar-datos', data),
   // tokenExplicito: para el logout manual (authStore.ts), que captura el
   // token ANTES de borrarlo del almacenamiento local y lo manda directo
   // aca, sin depender de que el interceptor de arriba llegue a leerlo de
@@ -253,6 +255,9 @@ export const adminNegociosApi = {
     api.post(`/suscripcion/admin/negocios/${negocioId}/confirmar-pago`, data),
   actualizarOpenaiKey: (negocioId: string, data: { openai_api_key?: string | null }) =>
     api.patch(`/suscripcion/admin/negocios/${negocioId}/openai-key`, data),
+  // [v2.1] Corregir país y RUC/RUT/NIT de cualquier negocio
+  corregirIdentificacion: (negocioId: string, data: { pais: string; ruc: string }) =>
+    api.patch(`/suscripcion/admin/negocios/${negocioId}/identificacion`, data),
 };
 
 // -- Negocio / Personalizacion ----------------------------------------------------

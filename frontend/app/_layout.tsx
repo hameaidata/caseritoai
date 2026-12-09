@@ -61,11 +61,22 @@ function AuthGuard() {
       !usuario?.es_superadmin &&
       (suscripcionEstado === 'VENCIDA' || suscripcionEstado === 'CANCELADA');
 
+    // [v2.1] Negocios registrados antes de que el RUC/RUT/NIT fuera obligatorio
+    // (o con uno mal escrito): el administrador debe completarlo antes de seguir,
+    // incluso antes de la pantalla de suscripción. El backend ya devuelve la
+    // lista vacía para el superadmin; los empleados no quedan frenados.
+    const faltanDatos =
+      !!usuario?.es_admin && !usuario?.es_superadmin && (usuario?.datos_pendientes?.length ?? 0) > 0;
+
     if (token && inPublicRoute) {
-      router.replace(planVencido ? '/suscripcion' : '/(tabs)');
+      router.replace(faltanDatos ? '/completar-datos' : planVencido ? '/suscripcion' : '/(tabs)');
     } else if (!token && !inPublicRoute) {
       router.replace('/login');
-    } else if (token && planVencido && segments[0] !== 'suscripcion') {
+    } else if (token && faltanDatos && segments[0] !== 'completar-datos') {
+      router.replace('/completar-datos');
+    } else if (token && !faltanDatos && segments[0] === 'completar-datos') {
+      router.replace(planVencido ? '/suscripcion' : '/(tabs)');
+    } else if (token && !faltanDatos && planVencido && segments[0] !== 'suscripcion') {
       router.replace('/suscripcion');
     }
   }, [token, loadingInicial, usuario, suscripcionEstado, segments]);
@@ -134,6 +145,7 @@ export default function RootLayout() {
           <Stack.Screen name="recuperar-password" />
           <Stack.Screen name="(tabs)" />
           <Stack.Screen name="suscripcion" />
+          <Stack.Screen name="completar-datos" options={{ gestureEnabled: false }} />
           <Stack.Screen name="clientes/nuevo" />
           <Stack.Screen name="clientes/[id]/index" />
           <Stack.Screen name="clientes/[id]/movimiento" />

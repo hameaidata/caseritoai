@@ -19,6 +19,7 @@ from app.db.base import get_db
 from app.models.usuario import Usuario
 from app.models.suscripcion import Suscripcion, PagoSuscripcion, OperacionDiaria, EstadoSuscripcion
 from app.schemas.suscripcion import (
+    IdentificacionNegocioRequest,
     SuscripcionResponse, LimiteOperacionResponse,
     PagarSuscripcionRequest, AdminStatsResponse,
     PlanesResponse, PlanDispositivosInfo,
@@ -603,6 +604,7 @@ async def listar_negocios_admin(
     OpenAI propia configurada. Solo para es_superadmin.
     """
     _solo_superadmin(current_user)
+    from app.services.identidad_fiscal import datos_pendientes, etiqueta
 
     r = await db.execute(
         select(Negocio, Suscripcion, ConfiguracionNegocio, ConfiguracionSistema)
@@ -659,9 +661,38 @@ async def listar_negocios_admin(
             solicitud_dispositivos=suscripcion.solicitud_contacto_dispositivos if suscripcion else None,
             ultimo_pago_monto_cents=ultimo_pago_monto,
             ultimo_pago_fecha=ultimo_pago_fecha,
+            pais=negocio.pais or "PE",
+            ruc=negocio.ruc,
+            etiqueta_id=etiqueta(negocio.pais),
+            datos_pendientes=datos_pendientes(negocio.ruc, negocio.pais),
         ))
 
     return NegociosAdminListResponse(negocios=items)
+
+
+@router.patch("/admin/negocios/{negocio_id}/identificacion")
+async def corregir_identificacion(
+    negocio_id: UUID,
+    data: IdentificacionNegocioRequest,
+    current_user: Usuario = Depends(get_current_usuario),
+    db: AsyncSession = Depends(get_db),
+):
+    """[v2.1] El desarrollador corrige el país y el RUC/RUT/NIT de cualquier
+    negocio (datos antiguos o mal escritos). Mismas validaciones que el registro."""
+    _solo_superadmin(current_user)
+    from sqlalchemy.exc import IntegrityError
+    from app.services.identidad_fiscal import asignar_id_fiscal, datos_pendientes, etiqueta
+    negocio = (await db.execute(select(Negocio).where(Negocio.id == negocio_id))).scalar_one_or_none()
+    if not negocio:
+        raise HTTPException(status_code=404, detail="Negocio no encontrado")
+    await asignar_id_fiscal(db, negocio, data.pais, data.ruc)
+    try:
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        raise HTTPException(status_code=409, detail="Ese número ya está registrado en otro negocio") from None
+    return {"negocio_id": str(negocio.id), "pais": negocio.pais, "ruc": negocio.ruc,
+            "etiqueta_id": etiqueta(negocio.pais), "datos_pendientes": datos_pendientes(negocio.ruc, negocio.pais)}
 
 
 @router.post("/admin/negocios/{negocio_id}/confirmar-pago")

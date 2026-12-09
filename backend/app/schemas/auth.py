@@ -55,6 +55,9 @@ class TokenResponse(BaseModel):
     # a la pantalla de suscripción y bloquear el resto de la funcionalidad
     # (ver AuthGuard en frontend/app/_layout.tsx).
     suscripcion_estado: str = "TRIAL"
+    # [v2.1] Datos obligatorios que le faltan al negocio (hoy: ["ruc"]). La app
+    # le pide completarlos al administrador antes de seguir (completar-datos).
+    datos_pendientes: list[str] = []
 
 
 class CambiarPasswordRequest(BaseModel):
@@ -75,6 +78,9 @@ class MeResponse(BaseModel):
     # el punto donde la app se entera si el plan venció DURANTE una sesión
     # ya abierta (ver _reanudarConRevalidacion en el frontend).
     suscripcion_estado: str = "TRIAL"
+    # [v2.1] Datos obligatorios que le faltan al negocio (hoy: ["ruc"]). La app
+    # le pide completarlos al administrador antes de seguir (completar-datos).
+    datos_pendientes: list[str] = []
 
     class Config:
         from_attributes = True
@@ -90,3 +96,17 @@ class ConfirmarRecuperacionRequest(BaseModel):
     email: EmailStr
     codigo: str       # 6 dígitos en texto
     password_nuevo: str
+
+
+class CompletarDatosRequest(BaseModel):
+    """[v2.1] Negocios antiguos sin RUC/RUT/NIT: el administrador lo completa."""
+    pais: str = "PE"
+    ruc: str
+
+
+class CompletarDatosResponse(BaseModel):
+    pais: str
+    ruc: str
+    etiqueta_id: str
+    tipo_contribuyente: str | None = None
+    datos_pendientes: list[str] = []

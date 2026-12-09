@@ -138,3 +138,37 @@ def tipo_contribuyente(numero: str | None, pais: str | None = PAIS_POR_DEFECTO) 
         return validar_id_fiscal(numero, pais or PAIS_POR_DEFECTO)[1]
     except ValueError:
         return None
+
+
+# ── [v2.1] Negocios registrados antes de que el número fiscal fuera obligatorio ──
+
+def datos_pendientes(numero: str | None, pais: str | None = PAIS_POR_DEFECTO) -> list[str]:
+    """Qué datos obligatorios le faltan al negocio. Hoy solo "ruc": vacío o mal
+    escrito (los RUC antiguos se guardaban sin validar). La app usa esta lista
+    para pedírselos al administrador del negocio al entrar."""
+    if not numero:
+        return ["ruc"]
+    try:
+        validar_id_fiscal(numero, pais or PAIS_POR_DEFECTO)
+    except ValueError:
+        return ["ruc"]
+    return []
+
+
+async def asignar_id_fiscal(db, negocio, pais: str | None, numero: str | None) -> None:
+    """Valida y guarda país + número fiscal en `negocio` (sin commit).
+    HTTPException 422 si no es válido y 409 si ya lo tiene otro negocio del país."""
+    from fastapi import HTTPException
+    from sqlalchemy import select
+    from app.models.negocio import Negocio
+    try:
+        p = normalizar_pais(pais or negocio.pais)
+        normal, _ = validar_id_fiscal(numero or "", p)
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e)) from None
+    if (await db.execute(select(Negocio.id).where(Negocio.pais == p, Negocio.ruc == normal,
+                                                   Negocio.id != negocio.id))).first():
+        raise HTTPException(status_code=409, detail=(
+            f"Ese {etiqueta(p)} ya está registrado en otro negocio de CaseritoAI. "
+            "Si es tuyo, escríbenos desde Soporte."))
+    negocio.pais, negocio.ruc = p, normal

@@ -164,3 +164,93 @@ def test_la_base_de_datos_impide_ruc_repetido():
         except Exception as e:
             return type(e).__name__
     assert asyncio.run(go()) == "UniqueViolationError"  # mismo país (PE por defecto) y mismo número
+
+
+# ── [v2.1] Negocios antiguos sin RUC: la app se lo pide al administrador ──────
+
+def test_datos_pendientes():
+    from app.services.identidad_fiscal import datos_pendientes
+    assert datos_pendientes(None) == ["ruc"]
+    assert datos_pendientes("12345", "PE") == ["ruc"]          # RUC antiguo mal escrito
+    assert datos_pendientes("20131312955", "PE") == []
+    assert datos_pendientes("60803000-K", "CL") == []
+
+
+@requiere_bd
+def test_negocio_antiguo_completa_ruc_aunque_el_plan_este_vencido():
+    async def go():
+        async with await _cliente() as c:
+            r = (await _post_registro(c, _ruc())).json()
+            nid = uuid.UUID(r["negocio_id"])
+            # Así quedaron los negocios registrados antes de v2.1: sin RUC y con plan vencido
+            await _sql("update negocios set ruc=null where id=$1", nid)
+            await _sql("update suscripciones set estado='VENCIDA' where negocio_id=$1", nid)
+            h = {"Authorization": f"Bearer {r['access_token']}"}
+            me = (await c.get(f"{V}/auth/me", headers=h)).json()
+            malo = await c.patch(f"{V}/auth/completar-datos", headers=h, json={"pais": "PE", "ruc": "20131312954"})
+            rut = _rut_cl()
+            ok = await c.patch(f"{V}/auth/completar-datos", headers=h, json={"pais": "CL", "ruc": rut})
+            otra_vez = await c.patch(f"{V}/auth/completar-datos", headers=h, json={"pais": "PE", "ruc": _ruc()})
+            me2 = (await c.get(f"{V}/auth/me", headers=h)).json()
+            fila = dict((await _sql("select pais, ruc from negocios where id=$1", nid, fetch=True))[0])
+            return me, malo, ok, otra_vez, me2, fila, rut
+    me, malo, ok, otra_vez, me2, fila, rut = asyncio.run(go())
+    assert me["datos_pendientes"] == ["ruc"]
+    assert malo.status_code == 422
+    assert ok.status_code == 200 and ok.json()["etiqueta_id"] == "RUT" and ok.json()["datos_pendientes"] == []
+    assert otra_vez.status_code == 409                          # ya completo: se cambia en Datos fiscales
+    assert me2["datos_pendientes"] == [] and fila == {"pais": "CL", "ruc": rut}
+
+
+@requiere_bd
+def test_solo_el_admin_completa_y_el_superadmin_no_queda_frenado():
+    async def go():
+        async with await _cliente() as c:
+            r = (await _post_registro(c, _ruc())).json()
+            nid, uid = uuid.UUID(r["negocio_id"]), uuid.UUID(r["usuario_id"])
+            await _sql("update negocios set ruc=null where id=$1", nid)
+            h = {"Authorization": f"Bearer {r['access_token']}"}
+            await _sql("update usuarios set es_admin=false where id=$1", uid)
+            empleado = await c.patch(f"{V}/auth/completar-datos", headers=h, json={"pais": "PE", "ruc": _ruc()})
+            await _sql("update usuarios set es_admin=true, es_superadmin=true where id=$1", uid)
+            try:
+                me = (await c.get(f"{V}/auth/me", headers=h)).json()
+            finally:
+                await _sql("update usuarios set es_superadmin=false where id=$1", uid)
+            return empleado, me
+    empleado, me = asyncio.run(go())
+    assert empleado.status_code == 403
+    assert me["datos_pendientes"] == []
+
+
+@requiere_bd
+def test_superadmin_corrige_el_ruc_de_cualquier_negocio():
+    async def go():
+        async with await _cliente() as c:
+            dev = (await _post_registro(c, _ruc())).json()
+            otro = (await _post_registro(c, _ruc())).json()
+            ajeno_ruc = _ruc()
+            tercero = (await _post_registro(c, ajeno_ruc)).json()
+            nid = uuid.UUID(otro["negocio_id"])
+            await _sql("update negocios set ruc='123' where id=$1", nid)   # dato antiguo mal escrito
+            hd = {"Authorization": f"Bearer {dev['access_token']}"}
+            ho = {"Authorization": f"Bearer {otro['access_token']}"}
+            sin_permiso = await c.patch(f"{V}/suscripcion/admin/negocios/{nid}/identificacion", headers=ho,
+                                        json={"pais": "PE", "ruc": _ruc()})
+            await _sql("update usuarios set es_superadmin=true where id=$1", uuid.UUID(dev["usuario_id"]))
+            try:
+                lista = (await c.get(f"{V}/suscripcion/admin/negocios", headers=hd)).json()["negocios"]
+                repetido = await c.patch(f"{V}/suscripcion/admin/negocios/{nid}/identificacion", headers=hd,
+                                         json={"pais": "PE", "ruc": ajeno_ruc})
+                nuevo = _ruc()
+                ok = await c.patch(f"{V}/suscripcion/admin/negocios/{nid}/identificacion", headers=hd,
+                                   json={"pais": "PE", "ruc": nuevo})
+            finally:
+                await _sql("update usuarios set es_superadmin=false where id=$1", uuid.UUID(dev["usuario_id"]))
+            item = next(n for n in lista if n["negocio_id"] == otro["negocio_id"])
+            return sin_permiso, item, repetido, ok, nuevo, tercero
+    sin_permiso, item, repetido, ok, nuevo, _ = asyncio.run(go())
+    assert sin_permiso.status_code == 403
+    assert item["datos_pendientes"] == ["ruc"] and item["ruc"] == "123" and item["etiqueta_id"] == "RUC"
+    assert repetido.status_code == 409
+    assert ok.status_code == 200 and ok.json()["ruc"] == nuevo and ok.json()["datos_pendientes"] == []
