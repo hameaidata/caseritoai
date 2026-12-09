@@ -2,6 +2,7 @@
 Endpoints para configuración y personalización del negocio.
 Permite al admin ver/actualizar clave OpenAI, límite de dispositivos, logo y colores.
 """
+from sqlalchemy.exc import IntegrityError
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
@@ -206,17 +207,17 @@ class DatosFiscales(BaseModel):
     ruc: Optional[str] = None
     direccion: Optional[str] = None
     regimen_tributario: Optional[str] = None
+    tipo_contribuyente: Optional[str] = None  # solo lectura: "Persona jurídica" / "Persona natural"
 
     @field_validator("ruc")
     @classmethod
     def _ruc(cls, v):
+        # [v2.1] Mismo validador que el registro (dígito de control incluido).
+        from app.services.identidad_fiscal import validar_id_fiscal
         v = (v or "").strip()
         if not v:
             return None
-        # RUC peruano: 11 dígitos; 10 = persona natural, 20 = persona jurídica (también 15/16/17).
-        if not re.fullmatch(r"(10|15|16|17|20)\d{9}", v):
-            raise ValueError("El RUC debe tener 11 dígitos y empezar con 10 o 20")
-        return v
+        return validar_id_fiscal(v, "PE")[0]
 
     @field_validator("direccion")
     @classmethod
@@ -235,10 +236,16 @@ class DatosFiscales(BaseModel):
         return v
 
 
+def _fiscales(n) -> "DatosFiscales":
+    from app.services.identidad_fiscal import tipo_contribuyente
+    return DatosFiscales(ruc=n.ruc, direccion=n.direccion, regimen_tributario=n.regimen_tributario,
+                         tipo_contribuyente=tipo_contribuyente(n.ruc))
+
+
 @router.get("/datos-fiscales", response_model=DatosFiscales)
 async def obtener_datos_fiscales(current_user: Usuario = Depends(get_current_usuario), db: AsyncSession = Depends(get_db)):
     n = (await db.execute(select(Negocio).where(Negocio.id == current_user.negocio_id))).scalar_one()
-    return DatosFiscales(ruc=n.ruc, direccion=n.direccion, regimen_tributario=n.regimen_tributario)
+    return _fiscales(n)
 
 
 @router.patch("/datos-fiscales", response_model=DatosFiscales)
@@ -247,7 +254,20 @@ async def actualizar_datos_fiscales(data: DatosFiscales, current_user: Usuario =
     if not current_user.es_admin:
         raise HTTPException(status_code=403, detail="Solo el administrador puede modificar los datos fiscales")
     n = (await db.execute(select(Negocio).where(Negocio.id == current_user.negocio_id))).scalar_one()
-    for campo, valor in data.model_dump(exclude_unset=True).items():
+    cambios = data.model_dump(exclude_unset=True)
+    cambios.pop("tipo_contribuyente", None)
+    if "ruc" in cambios:
+        nuevo = cambios["ruc"]
+        if nuevo is None and n.ruc:
+            raise HTTPException(status_code=400, detail="El RUC es obligatorio: no se puede quitar")
+        if nuevo and nuevo != n.ruc and (await db.execute(select(Negocio.id).where(
+                Negocio.ruc == nuevo, Negocio.id != n.id))).first():
+            raise HTTPException(status_code=409, detail="Ese RUC ya está registrado en otro negocio de CaseritoAI")
+    for campo, valor in cambios.items():
         setattr(n, campo, valor)
-    await db.commit()
-    return DatosFiscales(ruc=n.ruc, direccion=n.direccion, regimen_tributario=n.regimen_tributario)
+    try:
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        raise HTTPException(status_code=409, detail="Ese RUC ya está registrado en otro negocio de CaseritoAI") from None
+    return _fiscales(n)

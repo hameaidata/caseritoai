@@ -39,7 +39,8 @@ async def _escenario():
         neg = uuid.UUID(r["negocio_id"])
         h = {"Authorization": f"Bearer {r['access_token']}"}
         await _sql("update suscripciones set estado='ACTIVA', fecha_vencimiento=current_date+30 where negocio_id=$1", neg)
-        await _sql("update negocios set ruc='20123456789', direccion='Av. Prueba 123', regimen_tributario='MYPE' where id=$1", neg)
+        # [v2.1] El RUC ya viene del registro (único por negocio): solo se completan los demás datos.
+        await _sql("update negocios set direccion='Av. Prueba 123', regimen_tributario='MYPE' where id=$1", neg)
 
         async def post(ruta, cuerpo, esperado=201):
             res = await c.post(V + ruta, headers=h, json=cuerpo)
@@ -176,8 +177,9 @@ def test_endpoint_entrega_pdf_y_excel_de_cada_reporte():
                     out[(tipo, formato)] = r
             futuro = await c.get(f"{V}/reportes/contables/resultados",
                                  params={"anio": hoy.year + 1, "mes": 1}, headers=h)
-        return out, futuro
-    out, futuro = asyncio.run(go())
+        ruc = (await _sql("select ruc from negocios where id=$1", neg, fetch=True))[0]["ruc"]
+        return out, futuro, ruc
+    out, futuro, ruc = asyncio.run(go())
     from openpyxl import load_workbook
     from pypdf import PdfReader
     for (tipo, formato), r in out.items():
@@ -185,10 +187,10 @@ def test_endpoint_entrega_pdf_y_excel_de_cada_reporte():
         assert "attachment" in r.headers["content-disposition"]
         if formato == "pdf":
             texto = "".join(p.extract_text() for p in PdfReader(io.BytesIO(r.content)).pages)
-            assert "RUC 20123456789" in texto and "Página 1 de" in texto, tipo
+            assert f"RUC {ruc}" in texto and "Página 1 de" in texto, tipo
         else:
             wb = load_workbook(io.BytesIO(r.content))
-            assert "RUC 20123456789" in wb.active["A2"].value
+            assert f"RUC {ruc}" in wb.active["A2"].value
     assert futuro.status_code == 400
 
 
@@ -203,13 +205,14 @@ def test_datos_fiscales_validan_ruc_y_regimen():
             malo = await c.patch(f"{V}/negocio/datos-fiscales", headers=h, json={"ruc": "123"})
             malo2 = await c.patch(f"{V}/negocio/datos-fiscales", headers=h, json={"regimen_tributario": "OTRO"})
             ok = await c.patch(f"{V}/negocio/datos-fiscales", headers=h,
-                               json={"ruc": "20601234567", "direccion": " Av. Lima 1 ", "regimen_tributario": "nrus"})
+                               json={"ruc": "20601234565", "direccion": " Av. Lima 1 ", "regimen_tributario": "nrus"})
             leido = await c.get(f"{V}/negocio/datos-fiscales", headers=h)
             await _sql("update usuarios set es_admin=false where negocio_id=$1", uuid.UUID(r["negocio_id"]))
             empleado = await c.patch(f"{V}/negocio/datos-fiscales", headers=h, json={"direccion": "x"})
         return malo, malo2, ok, leido, empleado
     malo, malo2, ok, leido, empleado = asyncio.run(go())
     assert malo.status_code == 422 and malo2.status_code == 422
-    assert ok.status_code == 200 and leido.json() == {"ruc": "20601234567", "direccion": "Av. Lima 1",
-                                                      "regimen_tributario": "NRUS"}
+    assert ok.status_code == 200 and leido.json() == {"ruc": "20601234565", "direccion": "Av. Lima 1",
+                                                      "regimen_tributario": "NRUS",
+                                                      "tipo_contribuyente": "Persona jurídica"}
     assert empleado.status_code == 403

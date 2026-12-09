@@ -51,7 +51,7 @@ interface AuthState {
   loading: boolean;
   // liberarDispositivo: solo admins, cuando el plan esta lleno (ver LoginScreen).
   login: (email: string, password: string, liberarDispositivo?: boolean) => Promise<void>;
-  register: (negocio: { nombre: string; celular: string }, usuario: { nombre: string; email: string; password: string }) => Promise<void>;
+  register: (negocio: { nombre: string; celular: string; ruc: string }, usuario: { nombre: string; email: string; password: string }) => Promise<void>;
   logout: () => Promise<void>;
   // Pedido explicito del usuario (no un default de Expo/React Native):
   // cada arranque de la app DESDE CERO - proceso nuevo, sea porque el

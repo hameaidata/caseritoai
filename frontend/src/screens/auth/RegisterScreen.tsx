@@ -15,10 +15,16 @@ import { Input } from '../../components/common/Input';
 import { Button } from '../../components/common/Button';
 import { useAuthStore } from '../../store/authStore';
 import { mensajeErrorApi } from '../../utils/mensajeErrorApi';
+import { errorRuc, limpiarRuc, tipoRuc } from '../../utils/ruc';
 import { Colors, Typography, Spacing, moderateScale } from '../../theme';
 
 const schema = z.object({
   nombre_negocio: z.string().min(2, 'Nombre del negocio requerido'),
+  // [v2.1] RUC obligatorio (persona natural 10… o jurídica 20…), único por negocio
+  ruc: z.string().superRefine((v, ctx) => {
+    const e = errorRuc(v);
+    if (e) ctx.addIssue({ code: z.ZodIssueCode.custom, message: e });
+  }),
   celular_negocio: z.string().min(9, 'Celular inválido'),
   nombre_usuario: z.string().min(2, 'Tu nombre es requerido'),
   email: z.string().email('Email inválido'),
@@ -36,25 +42,31 @@ export default function RegisterScreen() {
   const { register: registerUser, loading } = useAuthStore();
   const [paso, setPaso] = useState<1 | 2>(1);
 
-  const { control, handleSubmit, formState: { errors }, trigger } = useForm<FormData>({
+  const { control, handleSubmit, formState: { errors }, trigger, setError } = useForm<FormData>({
     resolver: zodResolver(schema),
     mode: 'onBlur',
   });
 
   const irPaso2 = async () => {
-    const ok = await trigger(['nombre_negocio', 'celular_negocio']);
+    const ok = await trigger(['nombre_negocio', 'ruc', 'celular_negocio']);
     if (ok) setPaso(2);
   };
 
   const onSubmit = async (data: FormData) => {
     try {
       await registerUser(
-        { nombre: data.nombre_negocio, celular: data.celular_negocio },
+        { nombre: data.nombre_negocio, celular: data.celular_negocio, ruc: limpiarRuc(data.ruc) },
         { nombre: data.nombre_usuario, email: data.email, password: data.password }
       );
       router.replace('/(tabs)');
     } catch (e: any) {
       const msg = mensajeErrorApi(e, 'Error al registrar');
+      // [v2.1] Un problema con el RUC se muestra en su campo (paso 1)
+      if (/RUC/i.test(msg)) {
+        setPaso(1);
+        setError('ruc', { type: 'server', message: msg });
+        return;
+      }
       Toast.show({ type: 'error', text1: msg });
     }
   };
@@ -102,6 +114,23 @@ export default function RegisterScreen() {
                     value={value}
                     error={errors.nombre_negocio?.message}
                     autoCapitalize="words"
+                  />
+                )}
+              />
+
+              <Controller
+                control={control}
+                name="ruc"
+                render={({ field: { onChange, value } }) => (
+                  <Input
+                    label={tipoRuc(value || '') ? `RUC · ${tipoRuc(value || '')}` : 'RUC del negocio'}
+                    placeholder="20xxxxxxxxx o 10xxxxxxxxx"
+                    leftIcon="document-text-outline"
+                    keyboardType="number-pad"
+                    maxLength={13}
+                    onChangeText={onChange}
+                    value={value}
+                    error={errors.ruc?.message}
                   />
                 )}
               />

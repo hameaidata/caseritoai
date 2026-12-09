@@ -101,8 +101,17 @@ async def _cliente():
     return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t")
 
 
-async def _registrar(c, email):
-    r = await c.post("/api/v1/auth/register", json={"negocio": {"nombre": f"Bodega {email}", "celular": "999"},
+def _ruc(prefijo="20"):
+    """RUC peruano válido (dígito de control correcto) y casi seguro único."""
+    import random
+    diez = prefijo + "".join(random.choice("0123456789") for _ in range(8))
+    r = 11 - sum(int(d) * p for d, p in zip(diez, (5, 4, 3, 2, 7, 6, 5, 4, 3, 2))) % 11
+    return diez + str({10: 0, 11: 1}.get(r, r))
+
+
+async def _registrar(c, email, ruc=None):
+    r = await c.post("/api/v1/auth/register", json={"negocio": {"nombre": f"Bodega {email}", "celular": "999",
+                                                                "ruc": ruc or _ruc()},
                                                     "usuario": {"nombre": "Dueño", "email": email, "password": "secreta123"}})
     assert r.status_code == 201, r.text
     return r.json()

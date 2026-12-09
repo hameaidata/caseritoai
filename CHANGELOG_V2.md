@@ -260,6 +260,15 @@ Migración `0015`: tabla `parametros_precio` (una fila: tipo de cambio, segundos
 - Al terminar la prueba sin suscribirse se bloquea **toda la app** (reportes y voz incluidos), solo queda iniciar sesión y suscribirse. `bloquear_si_suscripcion_vencida` ahora aplica el vencimiento en el momento (prueba o plan pagado), no solo al iniciar sesión o en el job diario.
 - Al suscribirse se habilitan los dispositivos y minutos de voz del plan elegido.
 
+## 1.13 RUC obligatorio y único en el registro — v2.1
+
+- El registro de negocio pide el **RUC** (obligatorio). Se valida por país (`app/services/identidad_fiscal.py`; hoy Perú): 11 dígitos, prefijo 20 (persona jurídica), 10/15/17 (persona natural) o 16, y **dígito de control** módulo 11. Se aceptan espacios o guiones y se guarda solo con dígitos.
+- **Único**: índice `ux_negocios_ruc` (migración 0016; si hubiera RUC repetidos, la migración se detiene y los lista). Registro con un RUC ya usado → 409 "Ya existe un negocio registrado con ese RUC…".
+- Datos fiscales (`/negocio/datos-fiscales`): mismo validador, no se puede cambiar al RUC de otro negocio (409) ni quitarlo (400); devuelve `tipo_contribuyente`.
+- App: campo RUC en el paso 1 del registro, con la misma validación y el tipo (persona natural / jurídica) a la vista; un error de RUC del servidor vuelve al paso 1 y se muestra en el campo.
+- Negocios antiguos sin RUC siguen funcionando; lo completan en Datos fiscales.
+- Pruebas: `tests/test_ruc_v2.py`.
+
 ## 2. Pipeline backend (`.github/workflows/deploy-caseritoai.yml`)
 
 | # | Cambio | Por qué |

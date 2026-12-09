@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 from typing import Optional
-from sqlalchemy import String, DateTime, Boolean, func
+from sqlalchemy import String, DateTime, Boolean, Index, func, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.db.base import Base
 
@@ -23,6 +23,9 @@ class Negocio(Base):
     regimen_tributario: Mapped[Optional[str]] = mapped_column(String(10), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+    # [v2.1] Un RUC solo puede pertenecer a un negocio (migración 0016).
+    __table_args__ = (Index("ux_negocios_ruc", "ruc", unique=True, postgresql_where=text("ruc is not null")),)
 
     # Relationships
     usuarios: Mapped[list["Usuario"]] = relationship("Usuario", back_populates="negocio")

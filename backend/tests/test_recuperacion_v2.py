@@ -66,7 +66,11 @@ def _email():
 
 
 async def _registrar(c, email, pw="secreta123"):
-    r = await c.post(f"{API}/register", json={"negocio": {"nombre": f"Bodega {email}", "celular": "999"},
+    import random
+    diez = "20" + "".join(random.choice("0123456789") for _ in range(8))
+    dv = 11 - sum(int(d) * p for d, p in zip(diez, (5, 4, 3, 2, 7, 6, 5, 4, 3, 2))) % 11
+    ruc = diez + str({10: 0, 11: 1}.get(dv, dv))
+    r = await c.post(f"{API}/register", json={"negocio": {"nombre": f"Bodega {email}", "celular": "999", "ruc": ruc},
                                               "usuario": {"nombre": "Dueño", "email": email, "password": pw}})
     assert r.status_code == 201, r.text
     return r.json()

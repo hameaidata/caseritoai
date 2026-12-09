@@ -1,10 +1,24 @@
-from pydantic import BaseModel, EmailStr
+from pydantic import BaseModel, EmailStr, model_validator
 from uuid import UUID
 
 
 class NegocioCreate(BaseModel):
     nombre: str
     celular: str
+    # [v2.1] RUC obligatorio y único (persona natural 10…, jurídica 20…), validado
+    # con su dígito de control según el país (app/services/identidad_fiscal.py).
+    ruc: str
+    pais: str = "PE"
+
+    @model_validator(mode="after")
+    def _ruc_valido(self):
+        from app.services.identidad_fiscal import validar_id_fiscal
+        try:
+            self.ruc, _ = validar_id_fiscal(self.ruc, self.pais)
+        except ValueError as e:
+            raise ValueError(str(e)) from None
+        self.pais = (self.pais or "PE").upper()
+        return self
 
 
 class UsuarioCreate(BaseModel):
