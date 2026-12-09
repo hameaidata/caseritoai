@@ -34,6 +34,10 @@ class Suscripcion(Base):
     fecha_inicio_plan: Mapped[date] = mapped_column(Date, nullable=True)
     fecha_vencimiento: Mapped[date] = mapped_column(Date, nullable=True)
     renovacion_automatica: Mapped[bool] = mapped_column(Boolean, default=True)
+    # [v2.1] Plan contratado y los minutos de voz que incluía AL PAGAR (si el
+    # superadmin cambia el plan después, este ciclo conserva lo que se pagó).
+    plan_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("planes.id"), nullable=True)
+    minutos_voz_mes: Mapped[int] = mapped_column(Integer, nullable=True)
 
     # Avisos de vencimiento — evitan reenviar el mismo correo si el job
     # diario corre más de una vez el mismo día. Se reinician a False cada
@@ -71,6 +75,9 @@ class PagoSuscripcion(Base):
     estado: Mapped[str] = mapped_column(String(50), default="exitoso")
     periodo_inicio: Mapped[date] = mapped_column(Date, nullable=True)
     periodo_fin: Mapped[date] = mapped_column(Date, nullable=True)
+    # [v2.1] Qué plan se pagó y en qué cuenta Culqi entró el dinero.
+    plan_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("planes.id"), nullable=True)
+    cuenta_culqi_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("cuentas_culqi.id"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     suscripcion: Mapped["Suscripcion"] = relationship("Suscripcion", back_populates="pagos")

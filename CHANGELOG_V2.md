@@ -221,6 +221,38 @@ Cinco reportes mensuales en PDF (A4) y Excel, según el diseño aprobado en el l
 
 Pruebas: `tests/test_clientes_v2.py` (15 casos).
 
+## 1.10 Planes en tabla, cuenta Culqi por plan y minutos de voz — v2.1
+
+**Tablas nuevas** (migración `0014`, `app/models/plan.py`), sembradas con los datos actuales:
+- `cuentas_culqi`: a qué cuenta entra el dinero. La clave secreta solo se copia si tiene formato Culqi (`sk_test_`/`sk_live_`), nunca vuelve completa por la API y no se acepta otra clave (p. ej. la de OpenAI).
+- `planes`: nombre, precio (IGV incluido), dispositivos, días, **minutos de voz al mes**, cuenta Culqi, activo, destacado, orden. Siembra (prioridad: que el cliente no se quede sin voz): Bodega 600 min, Local 3 1500, Local 5 2400, Empresa 4500 (≈ 150 comandos de voz por celular al día).
+- `modelos_ia`: precio de cada modelo de OpenAI y fecha en que OpenAI lo apaga (gpt-4o y gpt-4o-mini el 14-ene-2027; whisper-1 el 26-feb-2027).
+- `consumo_ia`: cada uso de voz (segundos de audio medidos en el servidor, tokens, costo USD, modelo). **Nunca se borra**: al purgar un negocio solo se anonimiza el usuario.
+- `configuracion_sistema`: `modelo_transcripcion`, `modelo_interpretacion` (cambiables sin desplegar) y `trial_plan_id`.
+- `suscripciones` y `pagos_suscripcion`: plan pagado, minutos incluidos al pagar y cuenta Culqi que recibió el dinero.
+
+**Reglas:**
+- `/suscripcion/planes`, `/pagar`, la solicitud manual y la confirmación del superadmin leen la tabla. Se cobra el precio del plan en la cuenta Culqi del plan; un plan inactivo no se vende. Quien ya pagó conserva precio y minutos hasta renovar.
+- Minutos de voz por ciclos de 30 días. Al agotarse: 402 `VOZ_AGOTADA`; la voz se bloquea, el resto de la app sigue. Al **administrador** se le ofrece "Mejorar plan"; al empleado, avisar al administrador. Un negocio con clave OpenAI propia no tiene límite (paga su consumo).
+- **Prueba gratuita = plan completo** (`trial_plan_id`: dispositivos y minutos, sin tope diario de operaciones). Al terminar los días se corta y se ofrece el plan.
+- Interpretación de voz de clientes y proveedores: de gpt-4o a `modelo_interpretacion` (gpt-4o-mini por defecto, ~16 veces más barato, el que ya usaba ventas).
+- `/admin/sistema` ya no devuelve claves completas, ignora las enmascaradas y rechaza una clave secreta de Culqi con otro formato.
+- Endpoints de superadmin: `/sistema/planes`, `/sistema/cuentas-culqi`, `/sistema/modelos-ia`, `/sistema/ia`, `/sistema/consumo-ia` (rentabilidad por negocio). Negocio: `/suscripcion/consumo-voz`.
+- `infra/scripts/probar_openai.py --voz`: prueba real de cada modelo con el código de producción antes de cambiarlo.
+
+**App:** pantalla "Planes, cobro Culqi e IA" (Sistema → botón), minutos de voz en Suscripción, mejora de plan con plan activo para el admin, aviso único de voz agotada.
+
+Pruebas: `tests/test_planes_v2.py` (13 casos). Tabla de costo y ganancia por plan: Sheet «CaseritoAI — Costo y ganancia por plan».
+
+## 1.11 Precio automático de los planes — v2.1
+
+Migración `0015`: tabla `parametros_precio` (una fila: tipo de cambio, segundos y tokens por comando, retención a no domiciliados, IGV, Culqi, renta, costo fijo mensual, clientes estimados, uso de minutos, margen objetivo, cargo por dispositivo), columna `planes.precio_automatico` y función `calcular_precio_plan_cents(dispositivos, minutos)`.
+- Trigger en `planes`: si `precio_automatico`, el precio lo calcula Postgres al crear el plan o cambiar dispositivos o minutos (un precio escrito a mano se ignora). Termina en .90.
+- Triggers en `parametros_precio`, `modelos_ia` y en el modelo en uso de `configuracion_sistema`: recalculan todos los planes automáticos.
+- Un margen imposible para los costos se rechaza (400 en la API).
+- Planes sembrados: Bodega 1 disp./600 min S/49.90, Local 3 disp./1500 min S/91.90, Local 5 disp./2400 min S/133.90, Empresa 10 disp./4500 min S/233.90. La app los lee de la tabla (`/suscripcion/planes`).
+- API superadmin: `GET/PATCH /sistema/parametros-precio`, `GET /sistema/precio-simulado`. App: interruptor "Precio automático" con el precio calculado al vuelo y editor "Fórmula de precio automático".
+
 ## 2. Pipeline backend (`.github/workflows/deploy-caseritoai.yml`)
 
 | # | Cambio | Por qué |

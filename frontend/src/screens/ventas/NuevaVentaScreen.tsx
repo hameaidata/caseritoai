@@ -273,6 +273,7 @@ export default function NuevaVentaScreen() {
         setSearchProd(noEncontrados[0] || '');
       }
     } catch (e: any) {
+      if (e?.manejado) return; // [v2.1] voz agotada: ya se mostró el aviso con su opción
       Toast.show({ type: 'error', text1: e.response?.data?.detail || 'Error al interpretar voz' });
     } finally {
       setInterpretando(false);

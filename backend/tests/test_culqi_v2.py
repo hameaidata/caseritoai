@@ -67,6 +67,9 @@ async def _negocio_con_clave():
         await _sql(f"insert into configuracion_sistema ({','.join(ks)}) values ({','.join('$%d' % (i + 1) for i in range(len(ks)))})",
                    1, *vals.values())
     await _sql("update configuracion_sistema set culqi_secret_key='sk_test_SIMULADA', plan_1_dispositivo_cents=3990 where id=1")
+    # [v2.1] El cobro usa la cuenta Culqi del plan (tablas cuentas_culqi y planes)
+    await _sql("update cuentas_culqi set secret_key='sk_test_SIMULADA', public_key='pk_test_SIMULADA'")
+    await _sql("update planes set precio_automatico=false, precio_cents=3990, activo=true where codigo='bodega-1'")
     async with await _cliente() as c:
         r = await _registrar(c, _email())
     return r

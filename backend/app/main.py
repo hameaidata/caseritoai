@@ -149,6 +149,17 @@ from app.db.base import engine as _engine  # noqa: E402
 medicion.instrumentar_engine(_engine)
 app.middleware("http")(medicion.middleware)
 
+# [v2.1] Minutos de voz del plan agotados → 402 con un mensaje para el usuario
+# (detail en texto, para que también lo muestre la app anterior) y datos para la nueva.
+from fastapi.responses import JSONResponse as _JSONResponse  # noqa: E402
+from app.services.planes_service import VozAgotada  # noqa: E402
+
+
+@app.exception_handler(VozAgotada)
+async def _voz_agotada(request, exc: VozAgotada):
+    return _JSONResponse(status_code=402, content=exc.respuesta())
+
+
 app.include_router(api_router)
 # [v2] Páginas públicas que exige Google Play (/privacidad, /eliminar-cuenta)
 app.include_router(web_publica.router)

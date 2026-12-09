@@ -112,6 +112,7 @@ export default function MovimientoScreen() {
         setItems(nuevosItems);
       }
     } catch (e: any) {
+      if (e?.manejado) return; // [v2.1] voz agotada: ya se mostró el aviso con su opción
       const msg = e.response?.data?.detail || 'Error al interpretar audio';
       Toast.show({ type: 'error', text1: msg });
     } finally {

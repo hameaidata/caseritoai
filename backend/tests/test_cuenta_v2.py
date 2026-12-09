@@ -125,7 +125,8 @@ def test_orden_purga_cubre_todas_las_tablas_del_negocio():
         return {r["t"] for r in filas}
     con_negocio = run(go())
     en_orden = {t for t, _ in ORDEN_PURGA}
-    faltan = con_negocio - en_orden
+    from app.services.cuenta_service import CONSERVAR_ANONIMIZADO
+    faltan = con_negocio - en_orden - set(CONSERVAR_ANONIMIZADO)
     assert not faltan, f"tablas con negocio_id fuera de ORDEN_PURGA: {faltan}"
     assert "pagos_suscripcion" in en_orden and "negocios" in en_orden
 

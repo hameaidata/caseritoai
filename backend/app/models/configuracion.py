@@ -43,6 +43,17 @@ class ConfiguracionSistema(Base):
     plan_5_dispositivos_cents: Mapped[int] = mapped_column(Integer, default=15990)  # S/159.90 — Local (5 disp.)
     plan_10_dispositivos_cents: Mapped[int] = mapped_column(Integer, default=28990) # S/289.90 — Empresa
 
+    # [v2.1] Los precios plan_*_cents y culqi_* de arriba quedan SOLO como
+    # respaldo histórico: la fuente de verdad ahora son las tablas `planes` y
+    # `cuentas_culqi` (app/models/plan.py, migración 0014).
+    # Modelos de OpenAI en uso: se cambian desde la app sin desplegar (OpenAI
+    # apaga gpt-4o/gpt-4o-mini el 14-ene-2027 y whisper-1 el 26-feb-2027).
+    modelo_transcripcion: Mapped[str] = mapped_column(String(60), default="whisper-1", server_default="whisper-1")
+    modelo_interpretacion: Mapped[str] = mapped_column(String(60), default="gpt-4o-mini", server_default="gpt-4o-mini")
+    # Plan que se activa COMPLETO durante la prueba gratuita (dispositivos y
+    # minutos de voz). Al terminar la prueba se corta y se ofrece el plan.
+    trial_plan_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("planes.id"), nullable=True)
+
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()

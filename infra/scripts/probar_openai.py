@@ -2,6 +2,13 @@
 [v2.1] Diagnóstico de las claves de OpenAI (voz). NUNCA imprime una clave.
 
 Uso (PowerShell, raíz del repo):   python infra/scripts/probar_openai.py
+                                   python infra/scripts/probar_openai.py --voz   (prueba REAL de modelos)
+
+[v2.1] --voz llama de verdad a cada modelo registrado (cuesta menos de 1 centavo):
+transcribe 2 segundos de audio y pide un JSON, con EXACTAMENTE el mismo código
+que usa la app (backend/app/services/voz_service.py). Úsalo antes de cambiar el
+modelo en Sistema → IA: OpenAI apaga gpt-4o/gpt-4o-mini el 14-ene-2027 y
+whisper-1 el 26-feb-2027.
 
 [APRENDE] La app elige la clave en este orden (app/services/voz_service.py):
   1. Clave PROPIA del negocio   → configuracion_negocio.openai_api_key  (pantalla "Negocios y pagos")
@@ -78,4 +85,50 @@ async def main():
     print("\nLa voz de un negocio usa: su clave propia si tiene; si no, la global del panel; si no, la del JSON.")
 
 
-asyncio.run(main())
+async def probar_voz():
+    """Prueba REAL de cada modelo con el código de producción."""
+    import base64 as b64
+    import io
+    import math
+    import struct
+    import sys
+    import wave
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "backend"))
+    from openai import AsyncOpenAI
+    from app.services.voz_service import ContextoIA, completar_json, transcribir_audio
+
+    clave = (v.get("OPENAI_API_KEY") or "").strip()
+    if not clave:
+        print("Falta OPENAI_API_KEY en infra/aws/caseritoai-lambda-env.json")
+        return
+    wav = io.BytesIO()
+    with wave.open(wav, "wb") as w:                     # 2 s de un tono suave (16 kHz mono)
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000)
+        w.writeframes(b"".join(struct.pack("<h", int(3000 * math.sin(2 * math.pi * 440 * i / 16000)))
+                               for i in range(32000)))
+    audio = b64.b64encode(wav.getvalue()).decode()
+    cliente = AsyncOpenAI(api_key=clave)
+    print(f"Clave del JSON (huella {huella(clave)})\n")
+    for m in ("whisper-1", "gpt-transcribe", "gpt-4o-mini-transcribe"):
+        ctx = ContextoIA(cliente, m, "gpt-4o-mini", False)
+        try:
+            await transcribir_audio(cliente, audio, m, ctx)
+            print(f"  ✓ transcripción {m:<24} ({ctx.segundos_audio:.1f} s medidos)")
+        except Exception as e:
+            print(f"  ✗ transcripción {m:<24} {type(e).__name__}: {str(e)[:120]}")
+    for m in ("gpt-4o-mini", "gpt-6-luna"):
+        ctx = ContextoIA(cliente, "whisper-1", m, False)
+        try:
+            r = json.loads(await completar_json(ctx, [{"role": "user", "content":
+                'Responde en JSON {"items":[{"descripcion":..., "monto":...}]} para: le fié arroz cinco soles'}], 200))
+            ok = isinstance(r.get("items"), list) and r["items"]
+            print(f"  {'✓' if ok else '✗'} interpretación {m:<23} tokens {ctx.tokens_entrada}+{ctx.tokens_salida}  {json.dumps(r, ensure_ascii=False)[:80]}")
+        except Exception as e:
+            print(f"  ✗ interpretación {m:<23} {type(e).__name__}: {str(e)[:120]}")
+    print("\nSi un modelo sale ✓, puedes elegirlo en la app: Sistema → Planes e IA → Modelos en uso.")
+
+
+if "--voz" in __import__("sys").argv:
+    asyncio.run(probar_voz())
+else:
+    asyncio.run(main())

@@ -337,6 +337,7 @@ async def interpretar_voz(
             contexto="cliente",
             negocio_id=current_user.negocio_id,
             db=db,
+            usuario=current_user,  # [v2.1] minutos de voz del plan + registro de consumo
         )
     except Exception as e:
         from app.services.voz_service import error_voz_http

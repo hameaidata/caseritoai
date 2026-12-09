@@ -54,6 +54,12 @@ async def verificar_limite_operacion(
                 detail=f"Tu período de prueba de {suscripcion.trial_dias} días ha finalizado."
             )
 
+        # [v2.1] Prueba gratuita con el plan COMPLETO (configuracion_sistema.trial_plan_id):
+        # sin tope de operaciones por día; solo se corta al terminar los días de prueba.
+        from app.services import planes_service
+        if await planes_service.max_dispositivos_trial(db) is not None:
+            return
+
         # Verificar operaciones del día
         result = await db.execute(
             select(OperacionDiaria).where(

@@ -33,7 +33,17 @@ interface Plan {
   precio_cents: number;
   precio_soles: number;
   nombre: string;
+  // [v2.1] planes desde la tabla del sistema
+  id?: string;
+  descripcion?: string | null;
+  minutos_voz_mes?: number;
+  duracion_dias?: number;
+  destacado?: boolean;
+  culqi_public_key?: string | null;
 }
+
+const clavePlan = (p: Plan) => p.id ?? String(p.dispositivos);
+const periodo = (p: Plan) => (!p.duracion_dias || p.duracion_dias === 30 ? '/mes' : `/${p.duracion_dias} días`);
 
 export default function SuscripcionScreen() {
   const router = useRouter();
@@ -46,6 +56,9 @@ export default function SuscripcionScreen() {
   const [loading, setLoading] = useState(true);
   const [pagando, setPagando] = useState(false);
   const [checkoutVisible, setCheckoutVisible] = useState(false);
+  const [voz, setVoz] = useState<any>(null);
+  // [v2.1] Cada plan se cobra en SU cuenta Culqi: se usa la clave pública del plan elegido.
+  const clavePublica = planSeleccionado?.culqi_public_key || culqiPublicKey;
 
   // Pedido explícito del usuario: cuando el plan está vencido/cancelado,
   // AuthGuard (_layout.tsx) fuerza esta pantalla y bloquea cualquier otra -
@@ -66,7 +79,9 @@ export default function SuscripcionScreen() {
         setCulqiPublicKey(pRes.data.culqi_public_key || '');
         // Bodega Familiar (1 dispositivo) es el plan de entrada para el
         // mercado principal — bodegas y tiendas operadas por una familia.
-        setPlanSeleccionado(prev => prev ?? listaPlanes.find(p => p.dispositivos === 1) ?? listaPlanes[0]);
+        setPlanSeleccionado(prev => (prev && listaPlanes.find(p => clavePlan(p) === clavePlan(prev)))
+          ?? listaPlanes.find(p => p.dispositivos === 1) ?? listaPlanes[0]);
+        suscripcionApi.consumoVoz().then((r) => setVoz(r.data)).catch(() => setVoz(null));
         // Mantiene sincronizado el authStore global con lo que devuelve
         // /suscripcion/estado - así AuthGuard se entera al instante si el
         // plan ya se activó (o si de repente aparece vencido) sin esperar
@@ -104,14 +119,14 @@ export default function SuscripcionScreen() {
     // pendiente — ver README), no se intenta cobrar: se manda una
     // solicitud por correo al desarrollador para activar el plan
     // manualmente, en vez de mostrar un checkout que no puede funcionar.
-    if (!culqiPublicKey) {
+    if (!clavePublica) {
       handleSolicitarContacto();
       return;
     }
 
     Alert.alert(
       'Activar plan',
-      `¿Activar ${planSeleccionado.nombre} por S/${planSeleccionado.precio_soles.toFixed(2)}/mes para ${planSeleccionado.dispositivos} dispositivo(s)?\n\nEn el siguiente paso ingresas los datos de tu tarjeta directamente en el formulario seguro de Culqi.`,
+      `¿Activar ${planSeleccionado.nombre} por S/${planSeleccionado.precio_soles.toFixed(2)}${periodo(planSeleccionado)} para ${planSeleccionado.dispositivos} dispositivo(s) y ${planSeleccionado.minutos_voz_mes ?? 0} minutos de voz al mes?\n\nEn el siguiente paso ingresas los datos de tu tarjeta directamente en el formulario seguro de Culqi.`,
       [
         { text: 'Cancelar', style: 'cancel' },
         { text: 'Continuar', onPress: () => setCheckoutVisible(true) },
@@ -128,7 +143,7 @@ export default function SuscripcionScreen() {
     if (!planSeleccionado) return;
     setPagando(true);
     try {
-      const res = await suscripcionApi.solicitarContacto(planSeleccionado.dispositivos);
+      const res = await suscripcionApi.solicitarContacto(planSeleccionado.dispositivos, planSeleccionado.id);
       Toast.show({ type: 'success', text1: 'Solicitud enviada', text2: res.data.mensaje });
     } catch (e: any) {
       Toast.show({
@@ -175,7 +190,7 @@ export default function SuscripcionScreen() {
   // la pantalla solo le pasa cómo llamar al backend y qué hacer al terminar.
   const procesarPago = async (token: string, device: string | null, auth3ds?: Autenticacion3DS) => {
     if (!planSeleccionado) throw new Error('Selecciona un plan');
-    const res = await suscripcionApi.pagar(token, planSeleccionado.dispositivos, device, auth3ds);
+    const res = await suscripcionApi.pagar(token, planSeleccionado.dispositivos, device, auth3ds, planSeleccionado.id);
     return res.data as ResultadoPago;
   };
 
@@ -283,18 +298,41 @@ export default function SuscripcionScreen() {
           )}
         </Card>
 
-        {/* Selector de planes */}
-        {!esActiva && planes.length > 0 && (
+        {/* [v2.1] Minutos de voz del plan */}
+        {voz && !voz.sin_limite && voz.minutos_incluidos > 0 && (
           <Card style={styles.planesCard}>
-            <Text style={styles.planesTitulo}>Elige tu plan</Text>
-            <Text style={styles.planesSub}>Un precio por mes · Cancela cuando quieras</Text>
+            <Text style={styles.planesTitulo}>Voz con IA</Text>
+            <Text style={styles.planesSub}>
+              {voz.minutos_usados} de {voz.minutos_incluidos} minutos usados · se renueva el {format(new Date(voz.periodo_fin + 'T12:00:00'), "d 'de' MMMM", { locale: es })}
+            </Text>
+            <View style={{ height: 8, borderRadius: 4, backgroundColor: Colors.gray200, overflow: 'hidden', marginTop: Spacing.sm }}>
+              <View style={{ height: 8, width: `${Math.min(100, (voz.minutos_usados / voz.minutos_incluidos) * 100)}%`,
+                             backgroundColor: voz.agotado ? Colors.danger : Colors.primary }} />
+            </View>
+            {voz.agotado && (
+              <Text style={[styles.planesSub, { color: Colors.danger, marginTop: Spacing.sm }]}>
+                Se agotaron los minutos de voz de este periodo. {usuario?.es_admin ? 'Elige un plan con más minutos.' : 'Avisa al administrador.'}
+              </Text>
+            )}
+          </Card>
+        )}
+
+        {/* Selector de planes */}
+        {/* [v2.1] Con plan activo, el administrador también puede mejorarlo (p. ej. al
+            agotar los minutos de voz): el pago suma días y aplica el nuevo plan al instante. */}
+        {(!esActiva || usuario?.es_admin) && planes.length > 0 && (
+          <Card style={styles.planesCard}>
+            <Text style={styles.planesTitulo}>{esActiva ? 'Mejora o renueva tu plan' : 'Elige tu plan'}</Text>
+            <Text style={styles.planesSub}>
+              {esActiva ? 'Se aplica al instante y se suman los días que te quedan' : 'Un precio por mes · Cancela cuando quieras'}
+            </Text>
 
             <View style={styles.planesGrid}>
               {planes.map((plan) => {
-                const seleccionado = planSeleccionado?.dispositivos === plan.dispositivos;
+                const seleccionado = !!planSeleccionado && clavePlan(planSeleccionado) === clavePlan(plan);
                 return (
                   <TouchableOpacity
-                    key={plan.dispositivos}
+                    key={clavePlan(plan)}
                     style={[styles.planCard, seleccionado && styles.planCardActivo]}
                     onPress={() => setPlanSeleccionado(plan)}
                     activeOpacity={0.8}
@@ -319,11 +357,14 @@ export default function SuscripcionScreen() {
                     <Text style={[styles.planDispositivos, seleccionado && { color: Colors.primary }]}>
                       {plan.dispositivos} {plan.dispositivos === 1 ? 'celular' : 'celulares'}
                     </Text>
+                    {!!plan.minutos_voz_mes && (
+                      <Text style={styles.planDispositivos}>{plan.minutos_voz_mes} min de voz/mes</Text>
+                    )}
                     <View style={styles.planPrecioRow}>
                       <Text style={[styles.planPrecio, seleccionado && { color: Colors.primary }]}>
                         S/{plan.precio_soles.toFixed(0)}
                       </Text>
-                      <Text style={styles.planPrecioMes}>/mes</Text>
+                      <Text style={styles.planPrecioMes}>{periodo(plan)}</Text>
                     </View>
                   </TouchableOpacity>
                 );
@@ -333,7 +374,7 @@ export default function SuscripcionScreen() {
             {planSeleccionado && (
               <View style={styles.resumenPlan}>
                 <Text style={styles.resumenText}>
-                  {planSeleccionado.nombre} · {planSeleccionado.dispositivos} dispositivo(s) · S/{planSeleccionado.precio_soles.toFixed(2)}/mes
+                  {planSeleccionado.nombre} · {planSeleccionado.dispositivos} dispositivo(s) · {planSeleccionado.minutos_voz_mes ?? 0} min de voz · S/{planSeleccionado.precio_soles.toFixed(2)}{periodo(planSeleccionado)}
                 </Text>
               </View>
             )}
@@ -351,8 +392,8 @@ export default function SuscripcionScreen() {
             <Button
               title={
                 !planSeleccionado ? 'Selecciona un plan' :
-                !culqiPublicKey ? `Solicitar ${planSeleccionado.nombre} por correo` :
-                `Activar ${planSeleccionado.nombre} — S/${planSeleccionado.precio_soles.toFixed(2)}/mes`
+                !clavePublica ? `Solicitar ${planSeleccionado.nombre} por correo` :
+                `Activar ${planSeleccionado.nombre} — S/${planSeleccionado.precio_soles.toFixed(2)}${periodo(planSeleccionado)}`
               }
               onPress={handlePagar}
               loading={pagando}
@@ -361,7 +402,7 @@ export default function SuscripcionScreen() {
               disabled={!planSeleccionado}
             />
 
-            {!culqiPublicKey && planSeleccionado && (
+            {!clavePublica && planSeleccionado && (
               <Text style={styles.cancelText}>
                 Los pagos en línea aún no están habilitados — te contactaremos por correo para coordinar la activación.
               </Text>
@@ -394,7 +435,7 @@ export default function SuscripcionScreen() {
       {planSeleccionado && (
         <CulqiCheckout
           visible={checkoutVisible}
-          publicKey={culqiPublicKey}
+          publicKey={clavePublica}
           amountCents={planSeleccionado.precio_cents}
           title={`CaseritoAI — ${planSeleccionado.nombre}`}
           email={usuario?.email}

@@ -91,6 +91,11 @@ async def _get_max_dispositivos(db: AsyncSession, negocio_id, config: Configurac
     conf_negocio = result.scalar_one_or_none()
     if conf_negocio and conf_negocio.max_dispositivos is not None:
         return conf_negocio.max_dispositivos
+    # [v2.1] En prueba gratuita: los dispositivos del plan de prueba (tabla planes).
+    from app.services import planes_service
+    disp_trial = await planes_service.max_dispositivos_trial(db)
+    if disp_trial is not None:
+        return disp_trial
     # [v2] `or 3`: si la fila de configuracion_sistema aún no existe, _get_config
     # devuelve un objeto sin guardar y el default de la columna (3) no se aplica
     # (SQLAlchemy lo pone recién al INSERT) → None → TypeError en el registro.

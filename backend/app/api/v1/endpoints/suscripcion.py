@@ -6,6 +6,8 @@ Endpoints de suscripción:
 - POST /suscripcion/cancelar
 """
 import logging
+from typing import Optional
+
 import httpx
 from uuid import UUID
 from datetime import date, datetime, timezone, timedelta
@@ -29,7 +31,7 @@ from app.models.negocio import Negocio
 from app.api.v1.deps import get_current_usuario
 from app.core.config import settings
 from app.services.email_service import enviar_email
-from app.services import dispositivos, sesion_cache
+from app.services import dispositivos, planes_service, sesion_cache
 from app.core.security import hash_token
 from app.services.realtime_service import notificar_negocio
 
@@ -93,41 +95,35 @@ CACHE_PLANES = "public, max-age=300, s-maxage=300"
 
 @router.get("/planes", response_model=PlanesResponse)
 async def obtener_planes(response: Response, db: AsyncSession = Depends(get_db)):
-    """Lista los 4 planes disponibles con precios actuales."""
+    """[v2.1] Planes activos desde la tabla `planes` (los controla el superadmin)."""
     response.headers["Cache-Control"] = CACHE_PLANES  # [v2]
-    r = await db.execute(select(ConfiguracionSistema).where(ConfiguracionSistema.id == 1))
-    cfg = r.scalar_one_or_none()
+    planes = await planes_service.planes_activos(db)
+    info = []
+    for p in planes:
+        pk, _ = planes_service.claves_culqi(p.cuenta_culqi)
+        info.append(PlanDispositivosInfo(
+            id=str(p.id), codigo=p.codigo, nombre=p.nombre, descripcion=p.descripcion,
+            dispositivos=p.dispositivos, precio_cents=p.precio_cents, precio_soles=p.precio_cents / 100,
+            minutos_voz_mes=p.minutos_voz_mes, duracion_dias=p.duracion_dias, destacado=p.destacado,
+            culqi_public_key=pk,
+        ))
+    # Clave pública general (la app anterior usa una sola): la del primer plan.
+    general = info[0].culqi_public_key if info else planes_service.claves_culqi(None)[0]
+    return PlanesResponse(planes=info, culqi_public_key=general or "")
 
-    precios = {
-        1:  cfg.plan_1_dispositivo_cents  if cfg else 3990,
-        3:  cfg.plan_3_dispositivos_cents if cfg else 9990,
-        5:  cfg.plan_5_dispositivos_cents if cfg else 15990,
-        10: cfg.plan_10_dispositivos_cents if cfg else 28990,
-    }
-    # Nombres alineados a los segmentos reales del negocio: bodegas/tiendas
-    # familiares (núcleo del mercado), locales con equipo de 3 a 5 personas,
-    # y empresas de 10+ dispositivos.
-    nombres = {
-        1: "Bodega Familiar",
-        3: "Local (3 dispositivos)",
-        5: "Local (5 dispositivos)",
-        10: "Empresa",
-    }
 
-    public_key, _ = _resolver_claves_culqi(cfg)
-
-    return PlanesResponse(
-        planes=[
-            PlanDispositivosInfo(
-                dispositivos=d,
-                precio_cents=p,
-                precio_soles=p / 100,
-                nombre=nombres[d],
-            )
-            for d, p in precios.items()
-        ],
-        culqi_public_key=public_key,
-    )
+async def _plan_elegido(db: AsyncSession, plan_id, dispositivos: Optional[int], solo_activos: bool = True):
+    """Plan por id (app nueva) o por número de dispositivos (app anterior)."""
+    plan = None
+    if plan_id:
+        plan = await planes_service.plan_por_id(db, plan_id)
+        if plan is not None and solo_activos and not plan.activo:
+            plan = None
+    elif dispositivos:
+        plan = await planes_service.plan_para_dispositivos(db, dispositivos, solo_activos=solo_activos)
+    if plan is None:
+        raise HTTPException(status_code=400, detail="Ese plan no existe o ya no está disponible. Elige otro plan.")
+    return plan
 
 
 @router.post("/solicitar-contacto", status_code=200)
@@ -148,15 +144,8 @@ async def solicitar_contacto_suscripcion(
     nombre_negocio = negocio.nombre if negocio else "(negocio no encontrado)"
     celular_negocio = negocio.celular if negocio else "-"
 
-    r2 = await db.execute(select(ConfiguracionSistema).where(ConfiguracionSistema.id == 1))
-    cfg = r2.scalar_one_or_none()
-    precios = {
-        1:  cfg.plan_1_dispositivo_cents  if cfg else 3990,
-        3:  cfg.plan_3_dispositivos_cents if cfg else 9990,
-        5:  cfg.plan_5_dispositivos_cents if cfg else 15990,
-        10: cfg.plan_10_dispositivos_cents if cfg else 28990,
-    }
-    precio_soles = precios.get(data.dispositivos, precios[1]) / 100
+    plan_sol = await _plan_elegido(db, data.plan_id, data.dispositivos)  # [v2.1] tabla planes
+    precio_soles = plan_sol.precio_cents / 100
 
     # Deja registro en BD — antes esto solo mandaba un correo y no quedaba
     # nada consultable desde el panel de desarrollador (GET
@@ -166,7 +155,7 @@ async def solicitar_contacto_suscripcion(
     suscripcion = r_sus.scalar_one_or_none()
     if suscripcion:
         suscripcion.solicitud_contacto_fecha = datetime.now(timezone.utc)
-        suscripcion.solicitud_contacto_dispositivos = data.dispositivos
+        suscripcion.solicitud_contacto_dispositivos = plan_sol.dispositivos
         await db.commit()
 
     # Avisa en tiempo real al desarrollador (dueño de la plataforma), no al
@@ -178,7 +167,7 @@ async def solicitar_contacto_suscripcion(
             "negocio_nombre": nombre_negocio,
             "celular": celular_negocio,
             "usuario": current_user.nombre,
-            "dispositivos": data.dispositivos,
+            "dispositivos": plan_sol.dispositivos,
             "precio_soles": precio_soles,
         })
 
@@ -187,7 +176,7 @@ async def solicitar_contacto_suscripcion(
 Negocio: {nombre_negocio}
 Celular del negocio: {celular_negocio}
 Usuario: {current_user.nombre} <{current_user.email}>
-Plan de interes: {data.dispositivos} dispositivo(s) — S/{precio_soles:.2f}/mes
+Plan de interes: {plan_sol.nombre} — {plan_sol.dispositivos} dispositivo(s) — S/{precio_soles:.2f}
 
 Culqi esta pausado — coordinar el alta manualmente con este negocio.
 """
@@ -197,7 +186,7 @@ Culqi esta pausado — coordinar el alta manualmente con este negocio.
       <tr><td style="padding:6px 0;color:#64748B;">Negocio</td><td style="padding:6px 0;font-weight:600;">{nombre_negocio}</td></tr>
       <tr><td style="padding:6px 0;color:#64748B;">Celular</td><td style="padding:6px 0;">{celular_negocio}</td></tr>
       <tr><td style="padding:6px 0;color:#64748B;">Usuario</td><td style="padding:6px 0;">{current_user.nombre} ({current_user.email})</td></tr>
-      <tr><td style="padding:6px 0;color:#64748B;">Plan</td><td style="padding:6px 0;font-weight:600;">{data.dispositivos} dispositivo(s) — S/{precio_soles:.2f}/mes</td></tr>
+      <tr><td style="padding:6px 0;color:#64748B;">Plan</td><td style="padding:6px 0;font-weight:600;">{plan_sol.nombre} — {plan_sol.dispositivos} dispositivo(s) — S/{precio_soles:.2f}</td></tr>
     </table>
     """
     from app.services.email_service import _envoltorio_html
@@ -289,6 +278,15 @@ async def verificar_limite(
             mensaje=f"Período de prueba finalizado"
         )
 
+    # [v2.1] Prueba con el plan completo: sin tope diario de operaciones.
+    if await planes_service.max_dispositivos_trial(db) is not None:
+        return LimiteOperacionResponse(
+            puede_operar=True, es_trial=True, operaciones_hoy=0,
+            limite_diario=999999, operaciones_restantes_hoy=999999,
+            dias_trial_restantes=dias_restantes,
+            mensaje=f"Período de prueba: {dias_restantes} días restantes",
+        )
+
     result2 = await db.execute(
         select(OperacionDiaria).where(
             OperacionDiaria.negocio_id == current_user.negocio_id,
@@ -349,11 +347,6 @@ async def pagar_suscripcion(
       duplicados por reintentos de red o doble-tap accidental.
     - La clave secreta de Culqi nunca sale del backend.
     """
-    # Validar plan solicitado
-    planes_validos = {1, 3, 5, 10}
-    if data.num_dispositivos not in planes_validos:
-        raise HTTPException(status_code=400, detail="Plan inválido. Elige: 1, 3, 5 o 10 dispositivos")
-
     if not data.culqi_token or not data.culqi_token.strip():
         raise HTTPException(status_code=400, detail="Falta el token de pago")
 
@@ -362,22 +355,16 @@ async def pagar_suscripcion(
     if not suscripcion:
         raise HTTPException(status_code=404, detail="Sin suscripción")
 
-    # Leer precio del plan y claves de Culqi desde BD
-    r_cfg = await db.execute(select(ConfiguracionSistema).where(ConfiguracionSistema.id == 1))
-    cfg = r_cfg.scalar_one_or_none()
-    precios = {
-        1:  cfg.plan_1_dispositivo_cents  if cfg else 3990,
-        3:  cfg.plan_3_dispositivos_cents if cfg else 9990,
-        5:  cfg.plan_5_dispositivos_cents if cfg else 15990,
-        10: cfg.plan_10_dispositivos_cents if cfg else 28990,
-    }
-    nombres = {1: "Bodega Familiar", 3: "Local", 5: "Local", 10: "Empresa"}
-    precio_cents = precios[data.num_dispositivos]
-    nombre_plan = f"{nombres[data.num_dispositivos]} ({data.num_dispositivos} disp.)"
+    # [v2.1] Precio, días, dispositivos, minutos de voz y cuenta Culqi salen de
+    # la tabla `planes`: el monto nunca lo manda el celular.
+    plan = await _plan_elegido(db, data.plan_id, data.num_dispositivos)
+    precio_cents = plan.precio_cents
+    nombre_plan = f"{plan.nombre} ({plan.dispositivos} disp.)"
 
-    _, secret_key = _resolver_claves_culqi(cfg)
-    if not secret_key or secret_key == _CULQI_PLACEHOLDER_SK:
-        logger.error("Intento de cobro sin clave secreta de Culqi configurada (negocio_id=%s)", current_user.negocio_id)
+    _, secret_key = planes_service.claves_culqi(plan.cuenta_culqi)
+    if not secret_key or secret_key == _CULQI_PLACEHOLDER_SK or not secret_key.startswith(("sk_test_", "sk_live_")):
+        logger.error("Intento de cobro sin clave secreta de Culqi válida (negocio_id=%s, cuenta=%s)",
+                     current_user.negocio_id, plan.cuenta_culqi_id)
         raise HTTPException(status_code=503, detail="Los pagos no están disponibles en este momento. Contáctanos por WhatsApp.")
 
     # Datos best-effort para el motor antifraude de Culqi (reduce denegaciones
@@ -397,7 +384,8 @@ async def pagar_suscripcion(
             "negocio_id": str(current_user.negocio_id),
             "usuario_id": str(current_user.id),
             "plan": nombre_plan,
-            "dispositivos": data.num_dispositivos,
+            "plan_id": str(plan.id),
+            "dispositivos": plan.dispositivos,
         },
         "antifraud_details": {
             "email": current_user.email,
@@ -477,7 +465,9 @@ async def pagar_suscripcion(
     suscripcion.plan_precio_cents = precio_cents
     if desde == hoy:
         suscripcion.fecha_inicio_plan = hoy
-    suscripcion.fecha_vencimiento = desde + timedelta(days=30)
+    suscripcion.fecha_vencimiento = desde + timedelta(days=plan.duracion_dias)
+    suscripcion.plan_id = plan.id
+    suscripcion.minutos_voz_mes = plan.minutos_voz_mes
     suscripcion.recordatorio_2d_enviado = False
     suscripcion.recordatorio_1d_enviado = False
     # Ya se pagó — la solicitud manual (si la había) queda resuelta.
@@ -491,7 +481,9 @@ async def pagar_suscripcion(
         culqi_charge_id=charge.get("id"),
         estado="exitoso",
         periodo_inicio=desde,
-        periodo_fin=desde + timedelta(days=30),
+        periodo_fin=desde + timedelta(days=plan.duracion_dias),
+        plan_id=plan.id,
+        cuenta_culqi_id=plan.cuenta_culqi_id,  # [v2.1] a qué cuenta Culqi entró el dinero
     )
     db.add(pago)
 
@@ -501,15 +493,15 @@ async def pagar_suscripcion(
     )
     conf_negocio = r_conf.scalar_one_or_none()
     if conf_negocio:
-        conf_negocio.max_dispositivos = data.num_dispositivos
+        conf_negocio.max_dispositivos = plan.dispositivos
     else:
-        db.add(ConfiguracionNegocio(negocio_id=current_user.negocio_id, max_dispositivos=data.num_dispositivos))
+        db.add(ConfiguracionNegocio(negocio_id=current_user.negocio_id, max_dispositivos=plan.dispositivos))
 
     # [v2.1] Si el plan nuevo tiene MENOS dispositivos que los conectados, se
     # quedan los más recientes (siempre el que pagó) y el resto se desconecta.
     token_actual = (request.headers.get("Authorization") or "").removeprefix("Bearer ").strip()
     cerradas = await dispositivos.ajustar_al_limite(
-        db, current_user.negocio_id, data.num_dispositivos, hash_token(token_actual) if token_actual else None)
+        db, current_user.negocio_id, plan.dispositivos, hash_token(token_actual) if token_actual else None)
 
     await db.commit()
     await sesion_cache.revocar(cerradas)
@@ -531,9 +523,9 @@ async def pagar_suscripcion(
 
     return {
         "requiere_3ds": False,  # [v2.1]
-        "mensaje": f"Pago exitoso. {nombre_plan} activado por 30 días.",
+        "mensaje": f"Pago exitoso. {nombre_plan} activado por {plan.duracion_dias} días.",
         "vencimiento": suscripcion.fecha_vencimiento,
-        "dispositivos": data.num_dispositivos,
+        "dispositivos": plan.dispositivos,
         "precio_soles": precio_cents / 100,
     }
 
@@ -687,8 +679,6 @@ async def confirmar_pago_manual(
     """
     _solo_superadmin(current_user)
 
-    if data.dispositivos not in {1, 3, 5, 10}:
-        raise HTTPException(status_code=400, detail="Plan inválido. Elige: 1, 3, 5 o 10 dispositivos")
     if data.monto_cents <= 0:
         raise HTTPException(status_code=400, detail="El monto debe ser mayor a 0")
 
@@ -697,21 +687,16 @@ async def confirmar_pago_manual(
     if not suscripcion:
         raise HTTPException(status_code=404, detail="Negocio sin suscripción")
 
-    r_cfg = await db.execute(select(ConfiguracionSistema).where(ConfiguracionSistema.id == 1))
-    cfg = r_cfg.scalar_one_or_none()
-    precios = {
-        1:  cfg.plan_1_dispositivo_cents  if cfg else 3990,
-        3:  cfg.plan_3_dispositivos_cents if cfg else 9990,
-        5:  cfg.plan_5_dispositivos_cents if cfg else 15990,
-        10: cfg.plan_10_dispositivos_cents if cfg else 28990,
-    }
-    nombres = {1: "Bodega Familiar", 3: "Local", 5: "Local", 10: "Empresa"}
-    nombre_plan = f"{nombres[data.dispositivos]} ({data.dispositivos} disp.)"
+    # [v2.1] Plan de la tabla (el superadmin puede activar también un plan oculto).
+    plan = await _plan_elegido(db, data.plan_id, data.dispositivos, solo_activos=False)
+    nombre_plan = f"{plan.nombre} ({plan.dispositivos} disp.)"
 
     hoy = date.today()
     suscripcion.estado = EstadoSuscripcion.ACTIVA
     suscripcion.plan_nombre = nombre_plan
-    suscripcion.plan_precio_cents = precios[data.dispositivos]
+    suscripcion.plan_precio_cents = plan.precio_cents
+    suscripcion.plan_id = plan.id
+    suscripcion.minutos_voz_mes = plan.minutos_voz_mes
     suscripcion.fecha_inicio_plan = hoy
     suscripcion.fecha_vencimiento = hoy + timedelta(days=data.dias)
     suscripcion.recordatorio_2d_enviado = False
@@ -727,14 +712,15 @@ async def confirmar_pago_manual(
         estado="exitoso",
         periodo_inicio=hoy,
         periodo_fin=hoy + timedelta(days=data.dias),
+        plan_id=plan.id,
     ))
 
     r_conf = await db.execute(select(ConfiguracionNegocio).where(ConfiguracionNegocio.negocio_id == negocio_id))
     conf_negocio = r_conf.scalar_one_or_none()
     if conf_negocio:
-        conf_negocio.max_dispositivos = data.dispositivos
+        conf_negocio.max_dispositivos = plan.dispositivos
     else:
-        db.add(ConfiguracionNegocio(negocio_id=negocio_id, max_dispositivos=data.dispositivos))
+        db.add(ConfiguracionNegocio(negocio_id=negocio_id, max_dispositivos=plan.dispositivos))
 
     await db.commit()
 

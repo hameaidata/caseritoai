@@ -1,4 +1,6 @@
 import axios from 'axios';
+import { Alert } from 'react-native';
+import { router } from 'expo-router';
 import { tokenStorage } from './tokenStorage';
 import { errorLogger } from './errorLogger';
 import { obtenerDispositivo } from './dispositivo';
@@ -75,6 +77,19 @@ api.interceptors.response.use(
         _limpiandoSesionPor401 = false;
       }
     }
+    // [v2.1] Minutos de voz del plan agotados (402 VOZ_AGOTADA): un solo aviso
+    // para todas las pantallas de voz. Al administrador se le ofrece mejorar
+    // el plan; a un empleado, avisar al administrador. La pantalla que llamó
+    // ve `error.manejado` y no repite el mensaje.
+    if (error.response?.status === 402 && error.response?.data?.codigo === 'VOZ_AGOTADA') {
+      const d = error.response.data;
+      error.manejado = true;
+      const botones: any[] = [{ text: 'Entendido', style: 'cancel' }];
+      if (d.puede_mejorar) {
+        botones.push({ text: 'Mejorar plan', onPress: () => router.push('/suscripcion') });
+      }
+      Alert.alert('Minutos de voz agotados', String(d.detail), botones);
+    }
     return Promise.reject(error);
   }
 );
@@ -121,15 +136,18 @@ export const suscripcionApi = {
   planes: () => api.get('/suscripcion/planes'),
   // [v2.1] device_finger_print_id y authentication_3DS: ver CulqiCheckout.tsx (3D Secure).
   // Timeout mayor: el backend espera hasta 20 s a Culqi.
+  // [v2.1] plan_id: el plan se elige por su id (tabla planes); num_dispositivos queda por compatibilidad.
   pagar: (culqi_token: string, num_dispositivos: number, device_finger_print_id?: string | null,
-          authentication_3DS?: object) =>
+          authentication_3DS?: object, plan_id?: string) =>
     api.post('/suscripcion/pagar',
-      { culqi_token, num_dispositivos, device_finger_print_id: device_finger_print_id || undefined, authentication_3DS },
+      { culqi_token, num_dispositivos, plan_id, device_finger_print_id: device_finger_print_id || undefined, authentication_3DS },
       { timeout: 30000 }),
+  // [v2.1] minutos de voz usados / incluidos del plan en el periodo actual
+  consumoVoz: () => api.get('/suscripcion/consumo-voz'),
   // Mientras Culqi este pausado (sin afiliacion aun), esto reemplaza el pago:
   // envia un correo al desarrollador con el plan de interes del negocio.
-  solicitarContacto: (dispositivos: number) =>
-    api.post('/suscripcion/solicitar-contacto', { dispositivos }),
+  solicitarContacto: (dispositivos: number, plan_id?: string) =>
+    api.post('/suscripcion/solicitar-contacto', { dispositivos, plan_id }),
   cancelar: () => api.post('/suscripcion/cancelar'),
   adminStats: () => api.get('/suscripcion/admin/stats'),
 };
@@ -191,6 +209,27 @@ export const adminApi = {
 };
 
 // -- Sistema (solo es_superadmin, dueno de la plataforma) ------------------------
+// -- [v2.1] Planes, cuentas Culqi, modelos de IA y consumo (solo superadmin) ---
+export const planesAdminApi = {
+  planes: () => api.get('/sistema/planes'),
+  crearPlan: (data: any) => api.post('/sistema/planes', data),
+  editarPlan: (id: string, data: any) => api.patch(`/sistema/planes/${id}`, data),
+  cuentas: () => api.get('/sistema/cuentas-culqi'),
+  crearCuenta: (data: any) => api.post('/sistema/cuentas-culqi', data),
+  editarCuenta: (id: string, data: any) => api.patch(`/sistema/cuentas-culqi/${id}`, data),
+  modelos: () => api.get('/sistema/modelos-ia'),
+  editarModelo: (modelo: string, data: any) => api.patch(`/sistema/modelos-ia/${encodeURIComponent(modelo)}`, data),
+  ia: () => api.get('/sistema/ia'),
+  editarIa: (data: any) => api.patch('/sistema/ia', data),
+  // [v2.1] fórmula del precio automático (la base de datos recalcula los planes al guardar)
+  parametrosPrecio: () => api.get('/sistema/parametros-precio'),
+  editarParametrosPrecio: (data: any) => api.patch('/sistema/parametros-precio', data),
+  precioSimulado: (dispositivos: number, minutos: number) =>
+    api.get('/sistema/precio-simulado', { params: { dispositivos, minutos } }),
+  consumo: (params?: { desde?: string; hasta?: string; tipo_cambio?: number }) =>
+    api.get('/sistema/consumo-ia', { params }),
+};
+
 export const sistemaApi = {
   obtener: () => api.get('/admin/sistema'),
   actualizar: (data: {

@@ -21,7 +21,8 @@ from app.main import app
 
 class _DBSinConfig:
     async def execute(self, _stmt):
-        return SimpleNamespace(scalar_one_or_none=lambda: None)
+        return SimpleNamespace(scalar_one_or_none=lambda: None,
+                               scalars=lambda: SimpleNamespace(all=lambda: []))
 
 
 async def _db_falsa():
@@ -61,7 +62,8 @@ def test_planes_es_cacheable_5_minutos():
     r = _cliente().get("/api/v1/suscripcion/planes")
     assert r.status_code == 200
     assert r.headers["cache-control"] == "public, max-age=300, s-maxage=300"
-    assert len(r.json()["planes"]) == 4
+    # [v2.1] Los planes salen de la tabla `planes` (esta BD falsa no tiene ninguno)
+    assert r.json()["planes"] == []
 
 
 def test_respuesta_grande_sale_comprimida():

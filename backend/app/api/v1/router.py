@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Depends
-from app.api.v1.endpoints import auth, clientes, proveedores, suscripcion, reportes, negocio, admin, inventario, ventas, cron, cuenta
+from app.api.v1.endpoints import auth, clientes, proveedores, suscripcion, reportes, negocio, admin, inventario, ventas, cron, cuenta, planes
 from app.middleware.suscripcion import bloquear_si_suscripcion_vencida
 
 api_router = APIRouter(prefix="/api/v1")
@@ -26,3 +26,6 @@ api_router.include_router(ventas.router, dependencies=_bloqueo)
 api_router.include_router(cron.router)
 # [v2] Eliminación de cuenta (Google Play): sin bloqueo por plan vencido
 api_router.include_router(cuenta.router)
+# [v2.1] planes, cuentas Culqi, modelos IA y consumo (sin bloqueo por plan vencido:
+# el superadmin y el consumo de voz deben responder siempre)
+api_router.include_router(planes.router)

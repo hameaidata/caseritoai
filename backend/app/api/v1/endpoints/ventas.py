@@ -355,32 +355,24 @@ async def interpretar_voz_venta(
     Ejemplo: "2 gaseosas 1 chifle y 3 caramelos" →
       items: [{nombre: "gaseosas", cantidad: 2}, {nombre: "chifle", cantidad: 1}, ...]
     """
-    from app.services.voz_service import get_openai_client, get_openai_api_key, transcribir_audio
+    from app.services.voz_service import completar_json, error_voz_http, sesion_ia, transcribir_audio
 
     if not data.texto and not data.audio_base64:
         raise HTTPException(400, "Debes enviar texto o audio")
 
-    # Misma resolución de clave que usan fiados/proveedores: negocio → sistema → .env
-    api_key = await get_openai_api_key(current_user.negocio_id, db)
-    if not api_key:
-        raise HTTPException(400, "No hay clave OpenAI configurada. El administrador debe configurarla en el panel.")
+    # [v2.1] sesion_ia: verifica los minutos de voz del plan, usa los modelos
+    # configurados en el sistema y registra el consumo (segundos y tokens).
+    try:
+        async with sesion_ia(db, current_user, "voz_venta") as ctx:
+            if data.audio_base64 and not data.texto:
+                texto = await transcribir_audio(ctx.client, data.audio_base64, ctx.modelo_transcripcion, ctx)
+            else:
+                texto = (data.texto or "").strip()
 
-    client = get_openai_client(api_key)
+            if not texto:
+                return VozVentaResponse(items=[], texto_original="")
 
-    # ── Transcripción con Whisper si vino audio (igual que en clientes/proveedores) ──
-    if data.audio_base64 and not data.texto:
-        try:
-            texto = await transcribir_audio(client, data.audio_base64)
-        except Exception as e:
-            from app.services.voz_service import error_voz_http
-            raise error_voz_http(e, "transcribir el audio") from None  # [v2.1]
-    else:
-        texto = (data.texto or "").strip()
-
-    if not texto:
-        return VozVentaResponse(items=[], texto_original="")
-
-    prompt = f"""Eres un asistente de ventas de bodega peruana.
+            prompt = f"""Eres un asistente de ventas de bodega peruana.
 Extrae de este texto los productos y cantidades mencionados para una venta.
 Responde SOLO con JSON válido, sin explicaciones.
 
@@ -401,18 +393,9 @@ Reglas:
 - Si mencionan "kilo" o "kg", la unidad es "kg"
 - Si no hay productos reconocibles, devuelve items vacío: []"""
 
-    try:
-        response = await client.chat.completions.create(
-            model="gpt-4o-mini",
-            messages=[{"role": "user", "content": prompt}],
-            temperature=0,
-            response_format={"type": "json_object"},
-            max_tokens=400,
-        )
-        import json
-        result = json.loads(response.choices[0].message.content)
+            import json
+            result = json.loads(await completar_json(ctx, [{"role": "user", "content": prompt}], max_tokens=400))
     except Exception as e:
-        from app.services.voz_service import error_voz_http
         raise error_voz_http(e, "interpretar la voz") from None  # [v2.1]
 
     # Cada item se valida por separado: si uno viene mal formado (ej. el modelo

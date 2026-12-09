@@ -46,6 +46,13 @@ DIAS_GRACIA = 30
 # Este orden se verificó contra el esquema real de las 13 migraciones, y
 # tests/test_cuenta_v2.py comprueba que NINGUNA tabla con negocio_id quede
 # fuera de la lista (si mañana se agrega una tabla nueva, el test falla).
+# [v2.1] Tablas con negocio_id que NO se borran al purgar: solo se anonimizan.
+# consumo_ia es el registro de costo de IA de la plataforma (segundos de audio,
+# tokens, USD): sin datos personales una vez quitado el usuario.
+CONSERVAR_ANONIMIZADO: dict[str, str] = {
+    "consumo_ia": "UPDATE consumo_ia SET usuario_id = NULL WHERE negocio_id = :n",
+}
+
 ORDEN_PURGA: list[tuple[str, str]] = [
     ("reporte_cliente_resumen", "negocio_id = :n"),
     ("reporte_producto_resumen", "negocio_id = :n"),
@@ -156,6 +163,8 @@ async def purgar_negocios_vencidos(db: AsyncSession) -> int:
     purgados = 0
     for nid in ids:
         try:
+            for sql in CONSERVAR_ANONIMIZADO.values():
+                await db.execute(text(sql), {"n": nid})
             for tabla, condicion in ORDEN_PURGA:
                 await db.execute(text(f"DELETE FROM {tabla} WHERE {condicion}"), {"n": nid})
             await db.commit()

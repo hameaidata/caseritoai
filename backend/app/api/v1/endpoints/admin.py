@@ -379,7 +379,16 @@ async def obtener_configuracion_sistema(
     """
     _solo_superadmin(current_user)
     config = await _get_o_crear_config_sistema(db)
-    return config
+    return _config_enmascarada(config)
+
+
+def _config_enmascarada(config) -> ConfiguracionSistemaResponse:
+    """[v2.1] Las claves secretas nunca vuelven completas a la app (solo inicio y fin)."""
+    from app.services.planes_service import enmascarar
+    r = ConfiguracionSistemaResponse.model_validate(config)
+    r.culqi_secret_key = enmascarar(r.culqi_secret_key)
+    r.openai_api_key = enmascarar(r.openai_api_key)
+    return r
 
 
 @router.patch("/sistema", response_model=ConfiguracionSistemaResponse)
@@ -399,8 +408,15 @@ async def actualizar_configuracion_sistema(
     for campo, valor in datos.items():
         if isinstance(valor, str):
             valor = valor.strip()
+            # [v2.1] La app recibe las claves enmascaradas ("sk-proj-…abcd"): si
+            # las devuelve sin cambiar, se ignoran en vez de pisar la clave real.
+            if "…" in valor:
+                continue
+        if campo == "culqi_secret_key" and valor and not str(valor).startswith(("sk_test_", "sk_live_")):
+            raise HTTPException(status_code=400, detail="La clave secreta de Culqi empieza con sk_test_ o sk_live_. "
+                                                        "Revisa que no sea otra clave (por ejemplo la de OpenAI).")
         setattr(config, campo, valor)
 
     await db.commit()
     await db.refresh(config)
-    return config
+    return _config_enmascarada(config)

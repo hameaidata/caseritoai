@@ -144,6 +144,7 @@ export default function RootLayout() {
           <Stack.Screen name="acerca" />
           <Stack.Screen name="eliminar-cuenta" />
           <Stack.Screen name="sistema" />
+          <Stack.Screen name="planes-admin" />
           <Stack.Screen name="negocios" />
           <Stack.Screen name="reportes-contables" />
         </Stack>

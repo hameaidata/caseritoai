@@ -35,6 +35,14 @@ class PlanDispositivosInfo(BaseModel):
     precio_cents: int
     precio_soles: float
     nombre: str
+    # [v2.1] Planes desde la tabla `planes`
+    id: Optional[str] = None
+    codigo: Optional[str] = None
+    descripcion: Optional[str] = None
+    minutos_voz_mes: int = 0
+    duracion_dias: int = 30
+    destacado: bool = False
+    culqi_public_key: Optional[str] = None   # de la cuenta Culqi a la que se cobra este plan
 
 
 class PlanesResponse(BaseModel):
@@ -60,7 +68,10 @@ class Autenticacion3DS(BaseModel):
 
 class PagarSuscripcionRequest(BaseModel):
     culqi_token: str          # token generado por Culqi.js en el frontend
-    num_dispositivos: int = 1  # 1, 3, 5 o 10
+    # [v2.1] El plan se elige por id (tabla planes). num_dispositivos queda para
+    # la app anterior: se usa el plan activo con ese número de dispositivos.
+    plan_id: Optional[UUID] = None
+    num_dispositivos: int = 1
     # [v2.1] huella del dispositivo (Culqi3DS.generateDevice()): ayuda al
     # antifraude de Culqi y DEBE ser la misma en el 1er cargo y en el reintento 3DS
     device_finger_print_id: Optional[str] = Field(default=None, max_length=100)
@@ -74,6 +85,7 @@ class SolicitarSuscripcionRequest(BaseModel):
     # payload solo dice que plan le interesa, para que el desarrollador
     # pueda armar el cobro/afiliacion manual y responder ya con esa info.
     dispositivos: int = 1
+    plan_id: Optional[UUID] = None  # [v2.1]
 
 
 class ConfigurarTrialRequest(BaseModel):
@@ -95,7 +107,8 @@ class AdminStatsResponse(BaseModel):
 class ConfirmarPagoRequest(BaseModel):
     # Cuantos dispositivos activa el plan (define tambien el precio de
     # catalogo que queda registrado en Suscripcion.plan_precio_cents).
-    dispositivos: int
+    dispositivos: Optional[int] = None
+    plan_id: Optional[UUID] = None  # [v2.1] preferido sobre `dispositivos`
     # Monto REAL depositado (Yape/transferencia) — puede diferir del precio
     # de catalogo si hubo descuento/negociacion. Esto es lo que queda en
     # PagoSuscripcion.monto_cents (lo que de verdad se cobro).

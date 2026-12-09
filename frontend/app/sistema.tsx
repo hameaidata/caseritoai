@@ -96,16 +96,12 @@ export default function SistemaScreen() {
     setGuardando(true);
     try {
       await sistemaApi.actualizar({
+        // [v2.1] La clave llega enmascarada ("sk-proj-…abcd"); el backend ignora
+        // el valor si no se cambió. Culqi y precios se manejan en "Planes, Culqi e IA".
         openai_api_key: form.openai_api_key.trim(),
-        culqi_public_key: form.culqi_public_key.trim(),
-        culqi_secret_key: form.culqi_secret_key.trim(),
         trial_days: enteroOUndefined(form.trial_days),
         trial_operations_per_day: enteroOUndefined(form.trial_operations_per_day),
         max_dispositivos_por_negocio: enteroOUndefined(form.max_dispositivos_por_negocio),
-        plan_1_dispositivo_cents: solesACentavos(form.plan_1_dispositivo_soles),
-        plan_3_dispositivos_cents: solesACentavos(form.plan_3_dispositivos_soles),
-        plan_5_dispositivos_cents: solesACentavos(form.plan_5_dispositivos_soles),
-        plan_10_dispositivos_cents: solesACentavos(form.plan_10_dispositivos_soles),
       });
       Toast.show({ type: 'success', text1: 'Configuración guardada' });
     } catch (e: any) {
@@ -168,25 +164,10 @@ export default function SistemaScreen() {
               mostrar={mostrarClaves}
             />
 
-            {/* ── Culqi ── */}
-            <Text style={styles.seccion}>Culqi (pasarela de pago)</Text>
-            <Text style={styles.label}>Clave pública</Text>
-            <TextInput
-              style={styles.input}
-              value={form.culqi_public_key}
-              onChangeText={(v) => setForm((f) => ({ ...f, culqi_public_key: v }))}
-              placeholder="pk_live_..."
-              placeholderTextColor={Colors.textSecondary}
-              autoCapitalize="none"
-              autoCorrect={false}
-            />
-            <Text style={styles.label}>Clave secreta</Text>
-            <CampoClave
-              valor={form.culqi_secret_key}
-              onChange={(v) => setForm((f) => ({ ...f, culqi_secret_key: v }))}
-              placeholder="sk_live_..."
-              mostrar={mostrarClaves}
-            />
+            {/* [v2.1] Planes, cuentas Culqi, minutos de voz y modelos de IA: pantalla propia */}
+            <TouchableOpacity style={[styles.btnGuardar, { marginTop: Spacing.lg }]} onPress={() => router.push('/planes-admin')}>
+              <Text style={styles.btnGuardarTexto}>Planes, cobro Culqi e IA</Text>
+            </TouchableOpacity>
 
             <TouchableOpacity
               style={styles.toggleClaves}
@@ -198,7 +179,7 @@ export default function SistemaScreen() {
                 color={Colors.primary}
               />
               <Text style={styles.toggleClavesTexto}>
-                {mostrarClaves ? 'Ocultar claves' : 'Mostrar claves'}
+                {mostrarClaves ? 'Ocultar clave' : 'Mostrar clave'}
               </Text>
             </TouchableOpacity>
 
@@ -211,6 +192,10 @@ export default function SistemaScreen() {
               onChangeText={(v) => setForm((f) => ({ ...f, trial_days: soloDigitos(v) }))}
               keyboardType="number-pad"
             />
+            <Text style={styles.ayuda}>
+              El plan que se activa completo durante la prueba (dispositivos y minutos de voz) se elige en
+              "Planes, cobro Culqi e IA". Si hay plan de prueba elegido, el tope diario de abajo no se aplica.
+            </Text>
             <Text style={styles.label}>Operaciones por día en prueba</Text>
             <TextInput
               style={styles.input}
@@ -224,37 +209,6 @@ export default function SistemaScreen() {
               value={form.max_dispositivos_por_negocio}
               onChangeText={(v) => setForm((f) => ({ ...f, max_dispositivos_por_negocio: soloDigitos(v) }))}
               keyboardType="number-pad"
-            />
-
-            {/* ── Precios de planes ── */}
-            <Text style={styles.seccion}>Precios de planes (S/)</Text>
-            <Text style={styles.label}>Bodega Familiar (1 dispositivo)</Text>
-            <TextInput
-              style={styles.input}
-              value={form.plan_1_dispositivo_soles}
-              onChangeText={(v) => setForm((f) => ({ ...f, plan_1_dispositivo_soles: soloDecimal(v) }))}
-              keyboardType="decimal-pad"
-            />
-            <Text style={styles.label}>Local (3 dispositivos)</Text>
-            <TextInput
-              style={styles.input}
-              value={form.plan_3_dispositivos_soles}
-              onChangeText={(v) => setForm((f) => ({ ...f, plan_3_dispositivos_soles: soloDecimal(v) }))}
-              keyboardType="decimal-pad"
-            />
-            <Text style={styles.label}>Local (5 dispositivos)</Text>
-            <TextInput
-              style={styles.input}
-              value={form.plan_5_dispositivos_soles}
-              onChangeText={(v) => setForm((f) => ({ ...f, plan_5_dispositivos_soles: soloDecimal(v) }))}
-              keyboardType="decimal-pad"
-            />
-            <Text style={styles.label}>Empresa (10 dispositivos)</Text>
-            <TextInput
-              style={styles.input}
-              value={form.plan_10_dispositivos_soles}
-              onChangeText={(v) => setForm((f) => ({ ...f, plan_10_dispositivos_soles: soloDecimal(v) }))}
-              keyboardType="decimal-pad"
             />
 
             <TouchableOpacity

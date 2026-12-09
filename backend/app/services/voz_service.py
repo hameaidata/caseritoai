@@ -13,6 +13,9 @@ import base64
 import io
 import json
 import logging
+from contextlib import asynccontextmanager
+from dataclasses import dataclass, field
+from decimal import Decimal
 
 import openai
 from fastapi import HTTPException
@@ -106,7 +109,7 @@ def get_openai_client(api_key: str) -> AsyncOpenAI:
     return AsyncOpenAI(api_key=api_key)
 
 
-def error_voz_http(e: Exception, accion: str = "procesar la voz") -> HTTPException:
+def error_voz_http(e: Exception, accion: str = "procesar la voz") -> Exception:
     """[v2.1] Traduce un error de OpenAI a un mensaje que el bodeguero entienda.
 
     [APRENDE] Antes todo salía como 500 "Error al procesar voz: <texto técnico
@@ -117,6 +120,10 @@ def error_voz_http(e: Exception, accion: str = "procesar la voz") -> HTTPExcepti
       - 401                    → la clave está mal o fue revocada
     El detalle técnico va al log (CloudWatch), no a la pantalla del cliente.
     """
+    # [v2.1] Errores ya preparados para el usuario (minutos agotados, sin clave...) pasan tal cual.
+    from app.services.planes_service import VozAgotada
+    if isinstance(e, (HTTPException, VozAgotada)):
+        return e
     logging.getLogger("voz").warning("OpenAI falló al %s: %s: %s", accion, type(e).__name__, str(e)[:300])
     if isinstance(e, openai.RateLimitError):
         if "insufficient_quota" in str(e):
@@ -131,24 +138,186 @@ def error_voz_http(e: Exception, accion: str = "procesar la voz") -> HTTPExcepti
     return HTTPException(500, f"No se pudo {accion}. Intenta de nuevo o registra a mano.")
 
 
-async def transcribir_audio(client: AsyncOpenAI, audio_base64: str) -> str:
+# ── [v2.1] Medición de consumo de IA ─────────────────────────────────────────
+# [APRENDE] Cada uso de voz deja una fila en consumo_ia (segundos de audio,
+# tokens, costo en USD con los precios de la tabla modelos_ia). Los minutos de
+# voz del plan se descuentan de ahí. Los modelos se eligen en
+# configuracion_sistema (modelo_transcripcion / modelo_interpretacion) para
+# poder cambiarlos sin desplegar cuando OpenAI apague los actuales.
+
+@dataclass
+class ContextoIA:
+    client: AsyncOpenAI
+    modelo_transcripcion: str
+    modelo_texto: str
+    clave_propia: bool
+    segundos_audio: float = 0.0
+    tokens_entrada: int = 0
+    tokens_salida: int = 0
+    transcribio: bool = False
+    interpreto: bool = False
+    extra: dict = field(default_factory=dict)
+
+
+async def resolver_clave(negocio_id: UUID | None, db: AsyncSession | None) -> tuple[str, bool]:
+    """(clave, es_propia_del_negocio). Propia = el negocio paga su consumo: no se le limita."""
+    if db is not None and negocio_id is not None:
+        from app.models.configuracion import ConfiguracionNegocio
+        propia = (await db.execute(select(ConfiguracionNegocio.openai_api_key)
+                                   .where(ConfiguracionNegocio.negocio_id == negocio_id))).scalar_one_or_none()
+        if propia:
+            return propia, True
+    return await get_openai_api_key(negocio_id, db), False
+
+
+def duracion_audio(audio_bytes: bytes) -> float:
+    """Segundos de audio REALES (se mide en el servidor, no se confía en el celular)."""
+    try:
+        from mutagen import File as MutagenFile
+        m = MutagenFile(io.BytesIO(audio_bytes))
+        if m is not None and m.info and m.info.length:
+            return float(m.info.length)
+    except Exception:
+        pass
+    # Respaldo: la app graba AAC a 64 kbps (VOZ_PRESET) → 8000 bytes por segundo.
+    return len(audio_bytes) / 8000.0
+
+
+def _nombre_por_formato(b: bytes) -> str:
+    """OpenAI deduce el formato por la extensión: se elige según los primeros bytes
+    (la app Android graba m4a; la versión web, webm)."""
+    if b[:4] == b"RIFF":
+        return "voz.wav"
+    if b[:4] == b"OggS":
+        return "voz.ogg"
+    if b[:4] == b"\x1aE\xdf\xa3":
+        return "voz.webm"
+    if b[:3] == b"ID3" or b[:2] == b"\xff\xfb":
+        return "voz.mp3"
+    return "voz.m4a"
+
+
+async def transcribir_audio(client: AsyncOpenAI, audio_base64: str, modelo: str = "whisper-1",
+                            ctx: "ContextoIA | None" = None) -> str:
     """
-    Transcribe un audio en base64 (m4a) a texto en español usando Whisper.
+    Transcribe un audio en base64 (m4a) a texto en español.
     Reutilizable por cualquier módulo que capture voz (clientes, proveedores, ventas).
     """
     audio_bytes = base64.b64decode(audio_base64)
     buf = io.BytesIO(audio_bytes)
-    buf.name = "voz.m4a"
+    buf.name = _nombre_por_formato(audio_bytes)
+    segundos = duracion_audio(audio_bytes)
 
-    transcript = await client.audio.transcriptions.create(
-        model="whisper-1",
-        file=buf,
-        language="es",                 # español forzado
-        response_format="text",        # más rápido que json
-        prompt=WHISPER_PROMPT,         # contexto bodega peruana
-        temperature=0,                 # sin creatividad = más literal y preciso
+    if modelo == "whisper-1" or modelo.startswith("gpt-4o"):
+        transcript = await client.audio.transcriptions.create(
+            model=modelo,
+            file=buf,
+            language="es",                 # español forzado
+            response_format="text",        # más rápido que json
+            prompt=WHISPER_PROMPT,         # contexto bodega peruana
+            temperature=0,                 # sin creatividad = más literal y preciso
+        )
+    else:
+        # gpt-transcribe y sucesores: `languages` (lista) en vez de `language`.
+        # Si el modelo rechaza el contexto (prompt), se reintenta solo con lo mínimo.
+        try:
+            transcript = await client.audio.transcriptions.create(
+                model=modelo, file=buf, prompt=WHISPER_PROMPT, extra_body={"languages": ["es"]})
+        except openai.BadRequestError:
+            buf.seek(0)
+            transcript = await client.audio.transcriptions.create(model=modelo, file=buf)
+
+    texto = transcript if isinstance(transcript, str) else getattr(transcript, "text", "") or ""
+    usage = getattr(transcript, "usage", None)
+    if usage is not None and getattr(usage, "seconds", None):
+        segundos = float(usage.seconds)  # lo que OpenAI dice que cobró
+    if ctx is not None:
+        ctx.segundos_audio += segundos
+        ctx.transcribio = True
+    return texto.strip()
+
+
+async def completar_json(ctx: ContextoIA, messages: list[dict], max_tokens: int) -> str:
+    """Llama al modelo de texto configurado pidiendo JSON y suma los tokens al consumo.
+    Los modelos nuevos (gpt-5/6) no aceptan max_tokens ni temperature: se reintenta sin ellos."""
+    try:
+        r = await ctx.client.chat.completions.create(
+            model=ctx.modelo_texto, messages=messages, temperature=0, max_tokens=max_tokens,
+            response_format={"type": "json_object"})
+    except openai.BadRequestError as e:
+        if "max_tokens" not in str(e) and "temperature" not in str(e):
+            raise
+        r = await ctx.client.chat.completions.create(
+            model=ctx.modelo_texto, messages=messages, max_completion_tokens=max_tokens,
+            response_format={"type": "json_object"})
+    if r.usage is not None:
+        ctx.tokens_entrada += int(r.usage.prompt_tokens or 0)
+        ctx.tokens_salida += int(r.usage.completion_tokens or 0)
+    ctx.interpreto = True
+    return r.choices[0].message.content or ""
+
+
+async def _costo_usd(db: AsyncSession, ctx: ContextoIA) -> Decimal:
+    from app.models.plan import ModeloIA
+    filas = {m.modelo: m for m in (await db.execute(select(ModeloIA).where(
+        ModeloIA.modelo.in_([ctx.modelo_transcripcion, ctx.modelo_texto])))).scalars().all()}
+    total = Decimal("0")
+    t = filas.get(ctx.modelo_transcripcion)
+    if ctx.segundos_audio and t is not None and t.usd_por_minuto is not None:
+        total += Decimal(str(ctx.segundos_audio)) / 60 * t.usd_por_minuto
+    m = filas.get(ctx.modelo_texto)
+    if m is not None:
+        total += Decimal(ctx.tokens_entrada) / 1_000_000 * (m.usd_entrada_millon or 0)
+        total += Decimal(ctx.tokens_salida) / 1_000_000 * (m.usd_salida_millon or 0)
+    return total.quantize(Decimal("0.000001"))
+
+
+async def registrar_consumo(db: AsyncSession, usuario, funcion: str, ctx: ContextoIA, exito: bool,
+                            plan_id=None) -> None:
+    """Guarda el uso en consumo_ia (nunca se borra). Nunca rompe la respuesta al usuario."""
+    if not (ctx.transcribio or ctx.interpreto):
+        return
+    from app.models.plan import ConsumoIA
+    negocio_id, usuario_id = usuario.negocio_id, usuario.id
+    try:
+        db.add(ConsumoIA(
+            negocio_id=negocio_id, usuario_id=usuario_id, plan_id=plan_id, funcion=funcion,
+            modelo_transcripcion=ctx.modelo_transcripcion if ctx.transcribio else None,
+            segundos_audio=Decimal(str(round(ctx.segundos_audio, 2))),
+            modelo_texto=ctx.modelo_texto if ctx.interpreto else None,
+            tokens_entrada=ctx.tokens_entrada, tokens_salida=ctx.tokens_salida,
+            costo_usd=await _costo_usd(db, ctx), clave_propia=ctx.clave_propia, exito=exito,
+        ))
+        await db.commit()
+    except Exception:
+        logging.getLogger("voz").exception("No se pudo registrar el consumo de IA")
+
+
+@asynccontextmanager
+async def sesion_ia(db: AsyncSession, usuario, funcion: str):
+    """Verifica que queden minutos de voz, entrega el cliente de OpenAI con los
+    modelos configurados y, al terminar (bien o mal), registra el consumo."""
+    from app.services import planes_service
+
+    clave, propia = await resolver_clave(usuario.negocio_id, db)
+    if not clave:
+        raise HTTPException(400, "No hay clave OpenAI configurada. El administrador debe configurarla en el panel.")
+    cupo = None
+    if not propia:
+        cupo = await planes_service.exigir_voz_disponible(db, usuario)
+    cfg = await planes_service.config(db)
+    ctx = ContextoIA(
+        client=get_openai_client(clave),
+        modelo_transcripcion=(cfg.modelo_transcripcion if cfg and cfg.modelo_transcripcion else "whisper-1"),
+        modelo_texto=(cfg.modelo_interpretacion if cfg and cfg.modelo_interpretacion else "gpt-4o-mini"),
+        clave_propia=propia,
     )
-    return transcript.strip() if isinstance(transcript, str) else str(transcript)
+    exito = False
+    try:
+        yield ctx
+        exito = True
+    finally:
+        await registrar_consumo(db, usuario, funcion, ctx, exito, plan_id=cupo.plan_id if cupo else None)
 
 
 async def procesar_voz(
@@ -157,39 +326,30 @@ async def procesar_voz(
     contexto: str = "cliente",
     negocio_id: UUID | None = None,
     db: AsyncSession | None = None,
+    usuario=None,
 ) -> dict:
     """
     Entrada: audio base64 o texto ya transcrito.
     Salida: {"items": [...], "transcripcion": "..."}
+    [v2.1] Con `usuario`: verifica los minutos del plan y registra el consumo.
     """
-    api_key = await get_openai_api_key(negocio_id, db)
-    if not api_key:
-        return {"items": [], "transcripcion": "", "error": "No hay clave de OpenAI configurada"}
+    async with sesion_ia(db, usuario, f"voz_{contexto}") as ctx:
+        # ── Paso 1: Transcripción ──────────────────────────────────────────
+        transcripcion = texto or ""
+        if audio_base64 and not texto:
+            transcripcion = await transcribir_audio(ctx.client, audio_base64, ctx.modelo_transcripcion, ctx)
 
-    client = get_openai_client(api_key)
+        if not transcripcion:
+            return {"items": [], "transcripcion": ""}
 
-    # ── Paso 1: Transcripción con Whisper ──────────────────────────────────────
-    transcripcion = texto or ""
-    if audio_base64 and not texto:
-        transcripcion = await transcribir_audio(client, audio_base64)
-
-    if not transcripcion:
-        return {"items": [], "transcripcion": ""}
-
-    # ── Paso 2: Extracción de items con GPT-4o ────────────────────────────────
-    # Usamos gpt-4o (no mini) para máxima precisión en interpretación de montos
-    response = await client.chat.completions.create(
-        model="gpt-4o",
-        messages=[
+        # ── Paso 2: Extracción de items con el modelo configurado ──────────
+        # [v2.1] Antes gpt-4o fijo (unas 16 veces más caro que gpt-4o-mini, que ya
+        # usaba ventas). Ahora configuracion_sistema.modelo_interpretacion.
+        content = await completar_json(ctx, [
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": f"Contexto: {contexto}.\nTranscripción: {transcripcion}"},
-        ],
-        temperature=0,                          # respuesta determinista
-        max_tokens=600,                         # suficiente para ~10 items
-        response_format={"type": "json_object"},
-    )
+        ], max_tokens=600)
 
-    content = response.choices[0].message.content
     try:
         data = json.loads(content)
     except json.JSONDecodeError:
