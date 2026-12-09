@@ -26,7 +26,7 @@ import { readAsStringAsync, EncodingType } from 'expo-file-system/legacy'; // [v
 import Toast from 'react-native-toast-message';
 
 import { inventarioApi, ventasApi, clientesApi } from '../../services/api';
-import { EditorPagos, PagosForm, ClienteSel, pagosIniciales, pagosParaEnviar, errorPagos } from '../../components/ventas/EditorPagos';
+import { EditorPagos, PagosForm, ClienteSel, pagosIniciales, pagosParaEnviar, errorPagos, ajustarPagos } from '../../components/ventas/EditorPagos';
 import { useAuthStore } from '../../store/authStore';
 import { solicitarPermisoMicrofono } from '../../services/permisos';
 import { VOZ_PRESET } from '../../components/common/BotonVoz';
@@ -70,6 +70,10 @@ export default function NuevaVentaScreen() {
   const [ventaCodigo, setVentaCodigo] = useState('');
 
   const [pagos, setPagos] = useState<PagosForm>(pagosIniciales());
+  // [v2.2] Corrección: lo que el cliente ya pagó. Mientras el vendedor no toque el
+  // pago a mano, se ajusta solo a la diferencia cuando cambia el total.
+  const [pagosOriginales, setPagosOriginales] = useState<{ metodo: string; monto: number }[] | null>(null);
+  const [pagosTocados, setPagosTocados] = useState(false);
   const [cliente, setCliente] = useState<ClienteSel | null>(null);
   const metodoPago = pagos.dividido ? 'MIXTO' : pagos.items[0].metodo;
   const [lineas, setLineas] = useState<Linea[]>([]);
@@ -316,6 +320,14 @@ export default function NuevaVentaScreen() {
 
   const subtotal = lineas.reduce((s, l) => s + l.cantidad * l.precio_unitario - l.descuento, 0);
 
+  // [v2.2] Al corregir productos: conservar lo ya pagado y cobrar/devolver solo la diferencia
+  useEffect(() => {
+    if (!corrigiendo || !pagosOriginales || pagosTocados) return;
+    setPagos(ajustarPagos(pagosOriginales, Math.round(subtotal * 100) / 100));
+  }, [subtotal, pagosOriginales, pagosTocados, corrigiendo]);
+  const pagadoAntes = (pagosOriginales || []).reduce((a, p) => a + p.monto, 0);
+  const diferencia = Math.round((subtotal - pagadoAntes) * 100) / 100;
+
   useEffect(() => {
     if (!ventaId) return;
     ventasApi.obtener(ventaId).then(async (r) => {
@@ -325,10 +337,10 @@ export default function NuevaVentaScreen() {
         producto_id: d.producto_id, descripcion: d.descripcion, cantidad: Number(d.cantidad),
         precio_unitario: Number(d.precio_unitario), descuento: Number(d.descuento || 0), unidad: '', stock_max: 0,
       })));
-      const ps = v.pagos || [];
-      setPagos(ps.length > 1
-        ? { dividido: true, items: ps.map((p: any) => ({ metodo: p.metodo, monto: String(p.monto) })) }
-        : pagosIniciales(ps[0]?.metodo === 'MIXTO' ? 'EFECTIVO' : (ps[0]?.metodo || 'EFECTIVO')));
+      const ps = (v.pagos || []).map((p: any) => ({ metodo: p.metodo, monto: Number(p.monto) }));
+      setPagosOriginales(ps);
+      setPagosTocados(false);
+      setPagos(ajustarPagos(ps, Number(v.total)));
       if (v.cliente_id) {
         try { const c = (await clientesApi.obtener(v.cliente_id)).data; setCliente({ id: c.id, nombre: c.nombre }); } catch { /* sin nombre */ }
       }
@@ -591,7 +603,23 @@ export default function NuevaVentaScreen() {
 
         {/* [v2.2] Pago: un método (un toque) o dividido; Fiado pide cliente */}
         <Text style={styles.sectionTitle}>Pago</Text>
-        <EditorPagos total={Math.round(subtotal * 100) / 100} valor={pagos} onCambiar={setPagos} cliente={cliente} onCliente={setCliente} />
+        {corrigiendo && pagosOriginales && Math.abs(diferencia) >= 0.01 && (
+          <View style={[styles.hintBox, { backgroundColor: diferencia > 0 ? '#16A34A15' : '#A3444415', borderColor: diferencia > 0 ? '#16A34A' : '#A34444' }]}>
+            <Ionicons name={diferencia > 0 ? 'add-circle-outline' : 'return-down-back-outline'} size={moderateScale(18)} color={diferencia > 0 ? '#16A34A' : '#A34444'} />
+            <Text style={[styles.hintText, { color: diferencia > 0 ? '#16A34A' : '#A34444' }]}>
+              Ya pagó S/{pagadoAntes.toFixed(2)} ({pagosOriginales.map((p) => p.metodo.charAt(0) + p.metodo.slice(1).toLowerCase()).join(' + ')}).
+              {diferencia > 0 ? ` Cobra la diferencia: S/${diferencia.toFixed(2)}` : ` Devuélvele S/${(-diferencia).toFixed(2)}`}
+              {pagosTocados ? '' : ' (ya está calculado abajo; cambia el método si hace falta)'}
+            </Text>
+          </View>
+        )}
+        <EditorPagos total={Math.round(subtotal * 100) / 100} valor={pagos}
+          onCambiar={(f) => { setPagosTocados(true); setPagos(f); }} cliente={cliente} onCliente={setCliente} />
+        {corrigiendo && pagosTocados && pagosOriginales && (
+          <TouchableOpacity onPress={() => setPagosTocados(false)}>
+            <Text style={{ color: Colors.primary, fontWeight: '700', fontSize: Typography.sm, marginTop: Spacing.xs }}>↺ Volver al cálculo automático (lo ya pagado + la diferencia)</Text>
+          </TouchableOpacity>
+        )}
 
         {/* Hint QR */}
         {(metodoPago === 'YAPE' || metodoPago === 'PLIN') && (

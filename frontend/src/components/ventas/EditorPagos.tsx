@@ -32,6 +32,33 @@ const num = (t: string) => {
 };
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
+/**
+ * [v2.2] Corregir productos de una venta ya cobrada: se conserva lo que el cliente
+ * ya pagó y solo se ajusta la diferencia.
+ * - Total mayor: se agrega una parte "por cobrar" con la diferencia (Efectivo por
+ *   defecto; el vendedor puede cambiar el método).
+ * - Total menor: se descuenta de las últimas partes (lo que se devuelve al cliente).
+ */
+export function ajustarPagos(originales: { metodo: string; monto: number }[], total: number): PagosForm {
+  const orig = originales.filter((p) => p.monto > 0).map((p) => ({ metodo: p.metodo === 'MIXTO' ? 'EFECTIVO' : p.metodo, monto: r2(p.monto) }));
+  if (!orig.length || total <= 0) return pagosIniciales(orig[0]?.metodo || 'EFECTIVO');
+  const pagado = r2(orig.reduce((a, p) => a + p.monto, 0));
+  let partes = orig;
+  if (total > pagado + 0.009) {
+    const nuevo = METODOS_VENTA.find((m) => m.value !== 'FIADO' && !orig.some((p) => p.metodo === m.value))?.value || 'EFECTIVO';
+    partes = [...orig, { metodo: nuevo, monto: r2(total - pagado) }];
+  } else if (total < pagado - 0.009) {
+    let exceso = r2(pagado - total);
+    partes = [...orig].reverse().map((p) => {
+      const baja = Math.min(p.monto, exceso);
+      exceso = r2(exceso - baja);
+      return { ...p, monto: r2(p.monto - baja) };
+    }).reverse().filter((p) => p.monto > 0);
+  }
+  if (partes.length === 1) return pagosIniciales(partes[0].metodo);
+  return { dividido: true, items: partes.map((p) => ({ metodo: p.metodo, monto: p.monto.toFixed(2) })) };
+}
+
 /** Partes a enviar al servidor (un método = el total). */
 export function pagosParaEnviar(f: PagosForm, total: number) {
   if (!f.dividido) return [{ metodo: f.items[0].metodo, monto: r2(total) }];
