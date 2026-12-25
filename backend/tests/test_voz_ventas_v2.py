@@ -281,3 +281,24 @@ def test_fiado_no_acepta_cantidad_ni_monto_negativos(monkeypatch):
     assert it["cantidad"] == 20 and it["monto"] == 60 and it["confianza"] == "baja"
     assert neg.status_code == 422 and cero.status_code == 422 and monto_neg.status_code == 422
     assert ok.status_code in (200, 201), ok.text
+
+
+@con_bd
+def test_cobro_no_puede_pasar_de_la_deuda(monkeypatch):
+    async def go():
+        async with await _cliente() as c:
+            h, _ = await _tienda(c)
+            cli = (await c.post(f"{V}/clientes", headers=h, json={"nombre": "Lucho", "celular": "988333444"})).json()["id"]
+            url = f"{V}/clientes/{cli}/movimientos"
+            sin_deuda = await c.post(url, headers=h, json={"tipo": "PAGO", "monto": 5})
+            await c.post(url, headers=h, json={"tipo": "FIADO", "monto": 30, "descripcion": "Arroz"})
+            de_mas = await c.post(url, headers=h, json={"tipo": "PAGO", "monto": 30.01})
+            parcial = await c.post(url, headers=h, json={"tipo": "PAGO", "monto": 10})
+            exacto = await c.post(url, headers=h, json={"tipo": "PAGO", "monto": 20})
+            saldo = (await c.get(f"{V}/clientes/{cli}", headers=h)).json()["saldo"]
+            return sin_deuda, de_mas, parcial, exacto, saldo
+    sin_deuda, de_mas, parcial, exacto, saldo = asyncio.run(go())
+    assert sin_deuda.status_code == 400 and "no tiene deuda" in sin_deuda.json()["detail"]
+    assert de_mas.status_code == 400 and "S/30.00" in de_mas.json()["detail"]
+    assert parcial.status_code == 201 and exacto.status_code == 201
+    assert float(saldo) == 0

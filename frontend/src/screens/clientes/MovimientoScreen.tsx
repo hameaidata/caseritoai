@@ -72,6 +72,14 @@ export default function MovimientoScreen() {
   // Solo un FIADO a un cliente consume stock — un PAGO o una COMPRA a proveedor no.
   const esFiadoCliente = tipoParam === 'FIADO' && !esProveedor;
   const tipoLabel = tipoParam === 'FIADO' ? 'Fiado' : tipoParam === 'PAGO' ? 'Pago recibido' : 'Compra';
+  // [v2.2] Cobro a cliente: el pago no puede pasar de la deuda (la bodega no le debe al cliente)
+  const esCobroCliente = tipoParam === 'PAGO' && !esProveedor;
+  const [deudaCliente, setDeudaCliente] = useState<number | null>(
+    esCobroCliente && saldoActual !== undefined && saldoActual !== '' ? parseFloat(saldoActual) : null);
+  useEffect(() => {
+    if (!esCobroCliente) return;
+    clientesApi.obtener(id).then(r => setDeudaCliente(parseFloat(r.data.saldo) || 0)).catch(() => {});
+  }, [esCobroCliente, id]);
   const colorTipo = tipoParam === 'PAGO' ? Colors.secondary : tipoParam === 'FIADO' ? Colors.danger : Colors.warning;
 
   // Catálogo de inventario para vincular productos a los fiados (opcional,
@@ -248,6 +256,20 @@ export default function MovimientoScreen() {
     if (activos.length === 0) {
       Toast.show({ type: 'error', text1: 'Selecciona al menos un item' });
       return;
+    }
+
+    if (esCobroCliente && deudaCliente !== null) {
+      const total = activos.reduce((sum, i) => sum + (parseFloat(i.monto) || 0), 0);
+      const deuda = redondear(Math.max(deudaCliente, 0));
+      if (deuda <= 0) {
+        Toast.show({ type: 'error', text1: 'Este cliente no tiene deuda pendiente' });
+        return;
+      }
+      if (redondear(total) > deuda) {
+        Toast.show({ type: 'error', text1: `El pago (S/${total.toFixed(2)}) es mayor que la deuda`,
+                     text2: `Puedes cobrar como máximo S/${deuda.toFixed(2)}`, visibilityTime: 4000 });
+        return;
+      }
     }
 
     const sinCantidad = activos.filter(i => i.productoId && !(parseFloat(i.cantidadProducto) > 0));
@@ -453,6 +475,24 @@ export default function MovimientoScreen() {
         </View>
 
         {/* Botón de cobro QR — solo pago recibido de cliente */}
+        {esCobroCliente && deudaCliente !== null && (
+          <View style={styles.deudaBox}>
+            <Text style={styles.deudaTexto}>
+              Deuda actual: <Text style={styles.deudaMonto}>S/{Math.max(deudaCliente, 0).toFixed(2)}</Text>
+              {'  '}· el pago no puede ser mayor
+            </Text>
+            {deudaCliente > 0 && (
+              <TouchableOpacity onPress={() => {
+                setModoManual(true);
+                setItems([{ descripcion: 'Pago', monto: Math.max(deudaCliente, 0).toFixed(2), confianza: 'alta', activo: true,
+                  productoId: null, productoNombre: null, stockDisponible: 0, cantidadProducto: '1', precioUnitario: null, montoAuto: false }]);
+              }}>
+                <Text style={styles.deudaAccion}>Cobrar toda la deuda</Text>
+              </TouchableOpacity>
+            )}
+          </View>
+        )}
+
         {puedeCobrarQR && (
           <View style={styles.qrBtnRow}>
             {!!personalizacion.yape_qr_base64 && (
@@ -713,6 +753,11 @@ export default function MovimientoScreen() {
 }
 
 const styles = StyleSheet.create({
+  deudaBox: { marginBottom: Spacing.md, padding: Spacing.md, borderRadius: Radius.md, backgroundColor: Colors.white,
+              borderWidth: 1, borderColor: Colors.secondary, gap: Spacing.xs },
+  deudaTexto: { fontSize: Typography.sm, color: Colors.textSecondary },
+  deudaMonto: { fontWeight: Typography.bold, color: Colors.textPrimary },
+  deudaAccion: { fontSize: Typography.sm, fontWeight: Typography.bold, color: Colors.secondary },
   safe: { flex: 1, backgroundColor: Colors.background },
   scroll: { flexGrow: 1, padding: Spacing.base, paddingBottom: moderateScale(120) },
   header: { flexDirection: 'row', alignItems: 'center', gap: Spacing.md, marginBottom: Spacing.xl },

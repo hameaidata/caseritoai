@@ -244,8 +244,10 @@ async def registrar_movimiento(
     depender de que esté cargada en el inventario. El stock puede quedar
     en negativo (no se valida stock suficiente).
     """
+    # [v2.2] FOR UPDATE: dos cobros a la vez desde dos celulares no pueden pasar de la deuda
     result = await db.execute(
         select(Cliente).where(Cliente.id == cliente_id, Cliente.negocio_id == current_user.negocio_id)
+        .with_for_update()
     )
     cliente = result.scalar_one_or_none()
     if not cliente:
@@ -255,6 +257,14 @@ async def registrar_movimiento(
         raise HTTPException(status_code=400, detail="El monto debe ser mayor a 0")
 
     saldo_anterior = float(cliente.saldo)
+    # [v2.2] La bodega no puede quedar debiéndole al cliente: el cobro no pasa de la deuda
+    if data.tipo == TipoMovimiento.PAGO:
+        deuda = round(max(saldo_anterior, 0), 2)
+        if deuda <= 0:
+            raise HTTPException(400, "Este cliente no tiene deuda pendiente.")
+        if round(data.monto, 2) > deuda:
+            raise HTTPException(400, f"El pago (S/{data.monto:.2f}) es mayor que la deuda (S/{deuda:.2f}). "
+                                     f"Puedes cobrar como máximo S/{deuda:.2f}.")
     if data.tipo == TipoMovimiento.FIADO:
         nuevo_saldo = saldo_anterior + data.monto
     else:  # PAGO

@@ -334,7 +334,7 @@ export default function ClientePerfilScreen() {
             <Text style={styles.accionText}>Fiado</Text>
           </TouchableOpacity>
           <TouchableOpacity style={[styles.accionBtn, { backgroundColor: Colors.secondary }]}
-            onPress={() => router.push({ pathname: '/clientes/[id]/movimiento', params: { id, tipo: 'PAGO' } })}>
+            onPress={() => router.push({ pathname: '/clientes/[id]/movimiento', params: { id, tipo: 'PAGO', saldoActual: String(cliente.saldo ?? '') } })}>
             <Ionicons name="cash-outline" size={moderateScale(22)} color={Colors.white} />
             <Text style={styles.accionText}>Cobro</Text>
           </TouchableOpacity>
