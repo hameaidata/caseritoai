@@ -30,6 +30,7 @@ import { mensajeErrorApi } from '../../utils/mensajeErrorApi';
 import { MIME_XLSX, aNumero, compartirArchivo, dinero, fechaAISO, hoyISO, isoAFecha, nombreMedio, sumarDias } from '../../utils/compras';
 import { DESTINOS } from '../../types/compras';
 import type { BorradorCompra, ConfigCompras, Destino, Origen } from '../../types/compras';
+import { soloDecimal, soloEntero } from '../../utils/numeros';
 
 interface LineaForm {
   key: string;
@@ -537,7 +538,8 @@ function Campo({ etiqueta, valor, onCambiar, placeholder, ancho, teclado, mayus 
   return (
     <View style={[{ marginBottom: Spacing.sm }, ancho ? { flex: ancho } : null]}>
       <Text style={styles.label}>{etiqueta}</Text>
-      <TextInput style={styles.input} value={valor} onChangeText={onCambiar} placeholder={placeholder}
+      <TextInput style={styles.input} value={valor} placeholder={placeholder}
+        onChangeText={(v) => onCambiar(teclado === 'decimal-pad' ? soloDecimal(v) : teclado === 'number-pad' ? soloEntero(v) : v)}
         placeholderTextColor={Colors.gray400} keyboardType={teclado || 'default'} autoCapitalize={mayus ? 'characters' : 'sentences'} />
     </View>
   );

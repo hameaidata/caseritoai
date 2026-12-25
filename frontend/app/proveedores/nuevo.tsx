@@ -16,6 +16,7 @@ import { Colors, Typography, Spacing, Radius, moderateScale } from '../../src/th
 import { mensajeErrorApi } from '../../src/utils/mensajeErrorApi';
 import { useAuthStore } from '../../src/store/authStore';
 import { useCatalogos } from '../../src/components/compras/useCatalogos';
+import { soloEntero } from '../../src/utils/numeros';
 
 const schema = z.object({
   nombre: z.string().min(2, 'Nombre requerido'),
@@ -92,7 +93,7 @@ export default function NuevoProveedorScreen() {
             <Input label={`${etiquetaId} (opcional)`} placeholder={etiquetaId} leftIcon="card-outline" autoCapitalize="characters" onChangeText={onChange} value={value || ''} />
           )} />
           <Controller control={control} name="dias_credito" render={({ field: { onChange, value } }) => (
-            <Input label="Días de crédito habituales (opcional)" placeholder="0 = paga al contado" leftIcon="calendar-outline" keyboardType="number-pad" onChangeText={onChange} value={value || ''} />
+            <Input label="Días de crédito habituales (opcional)" placeholder="0 = paga al contado" leftIcon="calendar-outline" keyboardType="number-pad" onChangeText={(v: string) => onChange(soloEntero(v))} value={value || ''} />
           )} />
 
           <Button title="Guardar proveedor" onPress={handleSubmit(onSubmit)} loading={guardando} fullWidth size="lg" />

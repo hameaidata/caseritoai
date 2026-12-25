@@ -10,6 +10,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { clientesApi } from '../../services/api';
 import { Colors, Typography, Spacing, Radius, moderateScale } from '../../theme';
+import { soloDecimal } from '../../utils/numeros';
 
 export const METODOS_VENTA = [
   { value: 'EFECTIVO', label: 'Efectivo', icon: 'cash-outline', color: '#16A34A' },
@@ -140,7 +141,7 @@ export const EditorPagos: React.FC<{
           {valor.items[0].metodo === 'EFECTIVO' && total > 0 && (
             <View style={styles.vuelto}>
               <Text style={styles.ayuda}>Recibido (opcional)</Text>
-              <TextInput style={styles.inputChico} value={recibido} onChangeText={setRecibido} keyboardType="decimal-pad"
+              <TextInput style={styles.inputChico} value={recibido} onChangeText={(v) => setRecibido(soloDecimal(v))} keyboardType="decimal-pad"
                 placeholder={total.toFixed(2)} placeholderTextColor={Colors.gray400} />
               {vuelto > 0 && <Text style={styles.vueltoTexto}>Vuelto S/{vuelto.toFixed(2)}</Text>}
             </View>
@@ -151,7 +152,7 @@ export const EditorPagos: React.FC<{
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: Spacing.sm, marginBottom: 6 }}>
             <Text style={styles.parteNum}>{idx + 1}</Text>
             <TextInput style={[styles.inputChico, { flex: 1 }]} value={it.monto} keyboardType="decimal-pad"
-              onChangeText={(t) => setItem(idx, { monto: t })} onEndEditing={completarUltima}
+              onChangeText={(t) => setItem(idx, { monto: soloDecimal(t) })} onEndEditing={completarUltima}
               placeholder={idx === valor.items.length - 1 && falta > 0 ? falta.toFixed(2) : '0.00'} placeholderTextColor={Colors.gray400} />
             <TouchableOpacity onPress={() => quitar(idx)}><Ionicons name="close-circle" size={22} color={Colors.gray400} /></TouchableOpacity>
           </View>

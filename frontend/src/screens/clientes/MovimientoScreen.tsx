@@ -21,6 +21,7 @@ import { emparejarProducto, ProductoBase } from '../../utils/matchProducto';
 import { sugerirProductos, revisarFiado, indexarCatalogo, ProductoCatalogo } from '../../utils/validarFiado';
 import { catalogoEnMemoria, refrescarCatalogo } from '../../services/catalogoCache';
 import { Colors, Typography, Spacing, Radius, moderateScale } from '../../theme';
+import { soloDecimal } from '../../utils/numeros';
 
 type Tipo = 'FIADO' | 'PAGO' | 'COMPRA';
 
@@ -43,12 +44,7 @@ interface ItemEditable {
 
 const redondear = (n: number) => Math.round(n * 100) / 100;
 
-// [v2.2] Montos y cantidades: solo cifras y un punto decimal (sin signo menos ni letras)
-const soloPositivo = (v: string) => {
-  const limpio = v.replace(',', '.').replace(/[^0-9.]/g, '');
-  const [entero, ...resto] = limpio.split('.');
-  return resto.length ? `${entero}.${resto.join('')}` : entero;
-};
+const soloPositivo = soloDecimal;   // [v2.2] filtro común de campos numéricos
 
 // Alert como promesa: devuelve el índice del botón elegido (cerrar el diálogo = el primero, "Revisar")
 const preguntar = (titulo: string, mensaje: string, botones: string[]): Promise<number> =>

@@ -8,6 +8,7 @@ import { useRouter, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { inventarioApi } from '../../src/services/api';
 import { Colors, Typography, Spacing, Radius, moderateScale } from '../../src/theme';
+import { soloDecimal } from '../../src/utils/numeros';
 
 export default function AjusteStockScreen() {
   const router = useRouter();
@@ -91,7 +92,7 @@ export default function AjusteStockScreen() {
         <TextInput
           style={styles.input}
           value={cantidad}
-          onChangeText={setCantidad}
+          onChangeText={(v) => setCantidad(soloDecimal(v))}
           keyboardType="decimal-pad"
           placeholder="Ej: 10"
           placeholderTextColor={Colors.gray400}

@@ -20,6 +20,7 @@ import { Colors, Typography, Spacing, Radius, moderateScale, Shadow } from '../.
 import { mensajeErrorApi } from '../../utils/mensajeErrorApi';
 import { MIME_XLSX, aNumero, compartirArchivo, dinero } from '../../utils/compras';
 import type { FilaPrecio, ProductoPrecio, ResultadoPrecios } from '../../types/compras';
+import { soloDecimal } from '../../utils/numeros';
 
 const GRUPOS: { motivo: ProductoPrecio['motivo']; titulo: string; ayuda: string; color: string }[] = [
   { motivo: 'BLOQUEADO', titulo: '🔒 Bloqueados para la venta', ayuda: 'Llegaron en una compra y aún no tienen precio.', color: Colors.warning },
@@ -164,7 +165,7 @@ export default function PreciosPendientesScreen() {
                       </View>
                       <TextInput style={styles.input} value={precios[p.producto_id] || ''} keyboardType="decimal-pad"
                         placeholder="Precio" placeholderTextColor={Colors.gray400}
-                        onChangeText={(t) => setPrecios((x) => ({ ...x, [p.producto_id]: t }))} />
+                        onChangeText={(t) => setPrecios((x) => ({ ...x, [p.producto_id]: soloDecimal(t) }))} />
                     </View>
                   </View>
                 );

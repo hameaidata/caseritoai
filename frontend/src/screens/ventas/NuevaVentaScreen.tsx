@@ -29,6 +29,7 @@ import { useAuthStore } from '../../store/authStore';
 import { useGrabadorVoz } from '../../hooks/useGrabadorVoz';
 import { emparejarProducto } from '../../utils/matchProducto';
 import { Colors, Typography, Spacing, Radius, moderateScale, Shadow } from '../../theme';
+import { soloDecimal } from '../../utils/numeros';
 
 // ─── Tipos ────────────────────────────────────────────────────────────────────
 
@@ -592,7 +593,7 @@ export default function NuevaVentaScreen() {
                     <TextInput
                       style={styles.cantInput}
                       value={String(l.cantidad)}
-                      onChangeText={v => actualizarCantidad(idx, v)}
+                      onChangeText={v => actualizarCantidad(idx, soloDecimal(v))}
                       keyboardType="decimal-pad"
                     />
                     <TouchableOpacity
@@ -606,7 +607,7 @@ export default function NuevaVentaScreen() {
                     <TextInput
                       style={[styles.precioInput, corrigiendo && !esAdmin && { opacity: 0.5 }]}
                       value={String(l.precio_unitario)}
-                      onChangeText={v => actualizarPrecio(idx, v)}
+                      onChangeText={v => actualizarPrecio(idx, soloDecimal(v))}
                       keyboardType="decimal-pad"
                       editable={!corrigiendo || esAdmin}
                     />

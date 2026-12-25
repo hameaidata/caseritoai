@@ -14,6 +14,7 @@ import { Colors, Typography, Spacing, Radius, moderateScale } from '../../theme'
 import { mensajeErrorApi } from '../../utils/mensajeErrorApi';
 import { ESTADO_COMPRA, aNumero, dinero, fechaAISO, hoyISO, isoAFecha, nombreMedio, textoVencimiento } from '../../utils/compras';
 import type { Compra } from '../../types/compras';
+import { soloDecimal } from '../../utils/numeros';
 
 export default function RegistrarPagoScreen() {
   const router = useRouter();
@@ -78,7 +79,7 @@ export default function RegistrarPagoScreen() {
         </View>
 
         <Text style={styles.label}>Monto pagado</Text>
-        <TextInput style={styles.input} value={monto} onChangeText={setMonto} keyboardType="decimal-pad" placeholder="0.00" placeholderTextColor={Colors.gray400} />
+        <TextInput style={styles.input} value={monto} onChangeText={(v) => setMonto(soloDecimal(v))} keyboardType="decimal-pad" placeholder="0.00" placeholderTextColor={Colors.gray400} />
         {deuda > 0 && <TouchableOpacity onPress={() => setMonto(String(elegido ? elegido.saldo : Math.round(deuda * 100) / 100))}><Text style={styles.link}>Pagar todo ({dinero(elegido ? elegido.saldo : deuda, cat)})</Text></TouchableOpacity>}
 
         <Text style={styles.label}>Fecha del pago</Text>

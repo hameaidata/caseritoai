@@ -15,6 +15,7 @@ import { mensajeErrorApi } from '../../utils/mensajeErrorApi';
 import { ESTADO_COMPRA, aNumero, dinero, isoAFecha, nombreMedio, textoVencimiento } from '../../utils/compras';
 import { DESTINOS } from '../../types/compras';
 import type { Compra, Destino, LineaResponse } from '../../types/compras';
+import { soloDecimal } from '../../utils/numeros';
 
 export default function CompraDetalleScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -188,7 +189,7 @@ export default function CompraDetalleScreen() {
             <Text style={styles.seccion}>{destino === 'YA_INGRESADO' ? 'Ya ingresado como' : 'Asociar a'} {producto?.nombre}</Text>
             <Text style={styles.ayuda}>"{linea?.descripcion}" · {linea?.cantidad} {linea?.presentacion || ''}</Text>
             <Text style={styles.label}>¿Cuántas unidades de venta trae cada una?</Text>
-            <TextInput style={styles.input} value={factor} onChangeText={setFactor} keyboardType="decimal-pad" />
+            <TextInput style={styles.input} value={factor} onChangeText={(v) => setFactor(soloDecimal(v))} keyboardType="decimal-pad" />
             <Text style={styles.ayuda}>{destino === 'YA_INGRESADO' ? 'No se mueve el stock: solo se guarda el costo y el proveedor.'
               : `Entrarán ${((linea?.cantidad || 0) * (aNumero(factor) || 1)).toLocaleString('es-PE')} unidades al stock.`}</Text>
             <View style={{ flexDirection: 'row', gap: Spacing.sm, marginTop: Spacing.md }}>
@@ -205,9 +206,9 @@ export default function CompraDetalleScreen() {
             <Text style={styles.label}>Nombre</Text>
             <TextInput style={styles.input} value={nombreNuevo} onChangeText={setNombreNuevo} />
             <Text style={styles.label}>Unidades por presentación</Text>
-            <TextInput style={styles.input} value={factor} onChangeText={setFactor} keyboardType="decimal-pad" />
+            <TextInput style={styles.input} value={factor} onChangeText={(v) => setFactor(soloDecimal(v))} keyboardType="decimal-pad" />
             <Text style={styles.label}>Precio de venta por unidad (opcional)</Text>
-            <TextInput style={styles.input} value={precioNuevo} onChangeText={setPrecioNuevo} keyboardType="decimal-pad" placeholder="Vacío = bloqueado hasta ponerlo" placeholderTextColor={Colors.gray400} />
+            <TextInput style={styles.input} value={precioNuevo} onChangeText={(v) => setPrecioNuevo(soloDecimal(v))} keyboardType="decimal-pad" placeholder="Vacío = bloqueado hasta ponerlo" placeholderTextColor={Colors.gray400} />
             {nuevo && <Text style={styles.ayuda}>Costo por unidad: {dinero(nuevo.costo_unitario / (aNumero(factor) || 1), cat)}</Text>}
             <View style={{ flexDirection: 'row', gap: Spacing.sm, marginTop: Spacing.md }}>
               <TouchableOpacity style={[styles.boton, { flex: 1, backgroundColor: Colors.gray400 }]} onPress={() => setNuevo(null)}><Text style={styles.botonTexto}>Cancelar</Text></TouchableOpacity>

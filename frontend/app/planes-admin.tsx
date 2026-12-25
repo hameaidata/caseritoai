@@ -26,6 +26,7 @@ import { planesAdminApi } from '../src/services/api';
 import { useAuthStore } from '../src/store/authStore';
 import { mensajeErrorApi } from '../src/utils/mensajeErrorApi';
 import { Colors, Typography, Spacing, Radius, moderateScale } from '../src/theme';
+import { soloDecimal, soloEntero } from '../src/utils/numeros';
 
 type Pestana = 'planes' | 'culqi' | 'ia' | 'rentabilidad';
 
@@ -229,7 +230,7 @@ export default function PlanesAdminScreen() {
             <>
               <View style={s.fila}>
                 <Text style={s.sub}>Tipo de cambio S/ por US$</Text>
-                <TextInput style={[s.input, { width: moderateScale(90) }]} value={tipoCambio} onChangeText={setTipoCambio}
+                <TextInput style={[s.input, { width: moderateScale(90) }]} value={tipoCambio} onChangeText={(v: string) => setTipoCambio(soloDecimal(v))}
                            keyboardType="decimal-pad" onEndEditing={cargarConsumo} />
               </View>
               {!consumo ? <ActivityIndicator color={Colors.primary} /> : (
@@ -369,11 +370,11 @@ function EditorPlan({ plan, cuentas, onCerrar, onGuardado }: any) {
       <Interruptor label="Precio automático (según la fórmula)" valor={f.automatico} onChange={set('automatico')} />
       {f.automatico
         ? <Text style={s.sub}>Precio calculado: {simulado != null ? soles(simulado) : '…'} (IGV incluido). Cambia al mover dispositivos o minutos.</Text>
-        : <Campo label="Precio (S/, IGV incluido)" value={f.precio} onChangeText={set('precio')} keyboardType="decimal-pad" />}
-      <Campo label="Dispositivos" value={f.dispositivos} onChangeText={set('dispositivos')} keyboardType="number-pad" />
-      <Campo label="Minutos de voz al mes" value={f.minutos} onChangeText={set('minutos')} keyboardType="number-pad" />
-      <Campo label="Días que dura" value={f.duracion} onChangeText={set('duracion')} keyboardType="number-pad" />
-      <Campo label="Orden en la lista" value={f.orden} onChangeText={set('orden')} keyboardType="number-pad" />
+        : <Campo label="Precio (S/, IGV incluido)" value={f.precio} onChangeText={(v: string) => set('precio')(soloDecimal(v))} keyboardType="decimal-pad" />}
+      <Campo label="Dispositivos" value={f.dispositivos} onChangeText={(v: string) => set('dispositivos')(soloEntero(v))} keyboardType="number-pad" />
+      <Campo label="Minutos de voz al mes" value={f.minutos} onChangeText={(v: string) => set('minutos')(soloEntero(v))} keyboardType="number-pad" />
+      <Campo label="Días que dura" value={f.duracion} onChangeText={(v: string) => set('duracion')(soloEntero(v))} keyboardType="number-pad" />
+      <Campo label="Orden en la lista" value={f.orden} onChangeText={(v: string) => set('orden')(soloEntero(v))} keyboardType="number-pad" />
       <Text style={s.label}>Cuenta Culqi</Text>
       <TouchableOpacity style={s.input} onPress={elegirCuenta}>
         <Text style={{ color: Colors.textPrimary }}>{cuentas.find((c: any) => c.id === f.cuenta)?.nombre ?? 'Elegir…'}</Text>
@@ -474,7 +475,7 @@ function EditorParametros({ onCerrar, onGuardado }: any) {
     <Hoja titulo="Fórmula de precio automático" onCerrar={onCerrar} onGuardar={guardar} guardando={guardando}>
       {!f ? <ActivityIndicator color={Colors.primary} /> : CAMPOS_PRECIO.map(([k, label, t]) => (
         <Campo key={k} label={`${label}${t === 'pct' ? ' (%)' : ''}`} value={f[k]}
-               onChangeText={(v: string) => setF((x) => ({ ...(x as any), [k]: v }))} keyboardType="decimal-pad" />
+               onChangeText={(v: string) => setF((x) => ({ ...(x as any), [k]: soloDecimal(v) }))} keyboardType="decimal-pad" />
       ))}
     </Hoja>
   );
@@ -505,10 +506,10 @@ function EditorModelo({ modelo, onCerrar, onGuardado }: any) {
   return (
     <Hoja titulo={modelo.modelo} onCerrar={onCerrar} onGuardar={guardar} guardando={guardando}>
       {audio
-        ? <Campo label="USD por minuto de audio" value={f.minuto} onChangeText={set('minuto')} keyboardType="decimal-pad" />
+        ? <Campo label="USD por minuto de audio" value={f.minuto} onChangeText={(v: string) => set('minuto')(soloDecimal(v))} keyboardType="decimal-pad" />
         : <>
-            <Campo label="USD por 1 millón de tokens de entrada" value={f.entrada} onChangeText={set('entrada')} keyboardType="decimal-pad" />
-            <Campo label="USD por 1 millón de tokens de salida" value={f.salida} onChangeText={set('salida')} keyboardType="decimal-pad" />
+            <Campo label="USD por 1 millón de tokens de entrada" value={f.entrada} onChangeText={(v: string) => set('entrada')(soloDecimal(v))} keyboardType="decimal-pad" />
+            <Campo label="USD por 1 millón de tokens de salida" value={f.salida} onChangeText={(v: string) => set('salida')(soloDecimal(v))} keyboardType="decimal-pad" />
           </>}
     </Hoja>
   );

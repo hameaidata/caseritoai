@@ -16,6 +16,7 @@ import Toast from 'react-native-toast-message';
 import { inventarioApi } from '../../services/api';
 import { Colors, Typography, Spacing, Radius, moderateScale } from '../../theme';
 import { mensajeErrorApi } from '../../utils/mensajeErrorApi';
+import { soloDecimal } from '../../utils/numeros';
 
 const UNIDADES = [
   { value: 'UND', label: 'Unidad (und)' },
@@ -219,7 +220,7 @@ export default function ProductoFormScreen() {
             <TextInput
               style={styles.input}
               value={factor}
-              onChangeText={setFactor}
+              onChangeText={(v) => setFactor(soloDecimal(v))}
               keyboardType="decimal-pad"
               placeholder="Ej: 12 (1 caja = 12 und)"
               placeholderTextColor={Colors.gray400}
@@ -238,20 +239,20 @@ export default function ProductoFormScreen() {
         {/* Precios */}
         <Text style={styles.section}>Precios</Text>
         <Text style={styles.label}>Precio de venta (S/)</Text>
-        <TextInput style={styles.input} value={precioVenta} onChangeText={setPrecioVenta} keyboardType="decimal-pad" placeholder="0.00" placeholderTextColor={Colors.gray400} />
+        <TextInput style={styles.input} value={precioVenta} onChangeText={(v) => setPrecioVenta(soloDecimal(v))} keyboardType="decimal-pad" placeholder="0.00" placeholderTextColor={Colors.gray400} />
         <Text style={styles.label}>Costo promedio (S/) — opcional</Text>
-        <TextInput style={styles.input} value={costo} onChangeText={setCosto} keyboardType="decimal-pad" placeholder="0.00" placeholderTextColor={Colors.gray400} />
+        <TextInput style={styles.input} value={costo} onChangeText={(v) => setCosto(soloDecimal(v))} keyboardType="decimal-pad" placeholder="0.00" placeholderTextColor={Colors.gray400} />
 
         {/* Stock */}
         <Text style={styles.section}>Stock</Text>
         {!isEdit && (
           <>
             <Text style={styles.label}>Stock inicial</Text>
-            <TextInput style={styles.input} value={stockInicial} onChangeText={setStockInicial} keyboardType="decimal-pad" placeholder="0" placeholderTextColor={Colors.gray400} />
+            <TextInput style={styles.input} value={stockInicial} onChangeText={(v) => setStockInicial(soloDecimal(v))} keyboardType="decimal-pad" placeholder="0" placeholderTextColor={Colors.gray400} />
           </>
         )}
         <Text style={styles.label}>Stock mínimo (alerta cuando baje de este nivel)</Text>
-        <TextInput style={styles.input} value={stockMinimo} onChangeText={setStockMinimo} keyboardType="decimal-pad" placeholder="0" placeholderTextColor={Colors.gray400} />
+        <TextInput style={styles.input} value={stockMinimo} onChangeText={(v) => setStockMinimo(soloDecimal(v))} keyboardType="decimal-pad" placeholder="0" placeholderTextColor={Colors.gray400} />
 
         {/* Vencimiento */}
         <Text style={styles.section}>Vencimiento</Text>

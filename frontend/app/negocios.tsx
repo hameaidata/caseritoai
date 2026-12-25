@@ -29,6 +29,7 @@ import { Colors, Typography, Spacing, Radius, moderateScale, Shadow } from '../s
 import { mensajeErrorApi } from '../src/utils/mensajeErrorApi';
 import { SelectorPais } from '../src/components/common/SelectorPais';
 import { CodigoPais, PAISES, PAIS_POR_DEFECTO, errorRuc, etiquetaId, tipoRuc } from '../src/utils/ruc';
+import { soloDecimal, soloEntero } from '../src/utils/numeros';
 
 interface NegocioItem {
   negocio_id: string;
@@ -437,7 +438,7 @@ export default function NegociosDesarrolladorScreen() {
             <TextInput
               style={styles.input}
               value={pagoMontoSoles}
-              onChangeText={setPagoMontoSoles}
+              onChangeText={(v) => setPagoMontoSoles(soloDecimal(v))}
               placeholder="39.90"
               placeholderTextColor={Colors.gray400}
               keyboardType="decimal-pad"
@@ -552,7 +553,7 @@ export default function NegociosDesarrolladorScreen() {
               <Switch value={docActiva} onValueChange={setDocActiva} />
             </View>
             <Text style={styles.inputLabel}>Documentos al mes</Text>
-            <TextInput style={styles.input} value={docCupo} onChangeText={setDocCupo} keyboardType="number-pad"
+            <TextInput style={styles.input} value={docCupo} onChangeText={(v) => setDocCupo(soloEntero(v))} keyboardType="number-pad"
               placeholder="50" placeholderTextColor={Colors.gray400} />
             {docTarget?.lectura_documentos_activa ? <Text style={styles.ayuda}>Usados este mes: {docTarget.lectura_documentos_usados}</Text> : null}
           </ScrollView>

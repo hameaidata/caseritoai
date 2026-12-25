@@ -20,6 +20,7 @@ import { useRealtimeStore } from '../../../src/store/realtimeStore';
 import { Card } from '../../../src/components/common/Card';
 import { Colors, Typography, Spacing, Radius, moderateScale, Shadow } from '../../../src/theme';
 import { mensajeErrorApi } from '../../../src/utils/mensajeErrorApi';
+import { soloEntero } from '../../../src/utils/numeros';
 
 export default function ProveedorPerfilScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -293,7 +294,7 @@ export default function ProveedorPerfilScreen() {
                 autoCapitalize="characters"
               />
               <Text style={styles.inputLabel}>Días de crédito habituales</Text>
-              <TextInput style={styles.input} value={editDias} onChangeText={setEditDias} placeholder="0 = paga al contado"
+              <TextInput style={styles.input} value={editDias} onChangeText={(v) => setEditDias(soloEntero(v))} placeholder="0 = paga al contado"
                 placeholderTextColor={Colors.gray400} keyboardType="number-pad" />
               <Text style={styles.inputLabel}>Vendedor / contacto</Text>
               <TextInput style={styles.input} value={editVendedor} onChangeText={setEditVendedor} placeholderTextColor={Colors.gray400} />
