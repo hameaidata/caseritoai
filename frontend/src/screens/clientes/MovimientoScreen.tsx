@@ -18,6 +18,7 @@ import { BotonVoz } from '../../components/common/BotonVoz';
 import { Button } from '../../components/common/Button';
 import { Card } from '../../components/common/Card';
 import { emparejarProducto, ProductoBase } from '../../utils/matchProducto';
+import { sugerirProductos, revisarFiado, ProductoCatalogo } from '../../utils/validarFiado';
 import { Colors, Typography, Spacing, Radius, moderateScale } from '../../theme';
 
 type Tipo = 'FIADO' | 'PAGO' | 'COMPRA';
@@ -40,6 +41,12 @@ interface ItemEditable {
 }
 
 const redondear = (n: number) => Math.round(n * 100) / 100;
+
+// Alert como promesa: devuelve el índice del botón elegido (cerrar el diálogo = el primero, "Revisar")
+const preguntar = (titulo: string, mensaje: string, botones: string[]): Promise<number> =>
+  new Promise(resolve => Alert.alert(titulo, mensaje,
+    botones.map((text, i) => ({ text, style: i === 0 ? 'cancel' as const : 'default' as const, onPress: () => resolve(i) })),
+    { cancelable: true, onDismiss: () => resolve(0) }));
 
 export default function MovimientoScreen() {
   const { id, tipo: tipoParam, entidad = 'cliente', saldoActual } = useLocalSearchParams<{
@@ -65,6 +72,8 @@ export default function MovimientoScreen() {
   const catalogoRef = useRef<ProductoBase[]>([]);
   const [buscandoIdx, setBuscandoIdx] = useState<number | null>(null);
   const [busquedaProducto, setBusquedaProducto] = useState('');
+  // [v2.2] Autocompletado: ítem cuya descripción se está escribiendo
+  const [sugerirIdx, setSugerirIdx] = useState<number | null>(null);
 
   useEffect(() => {
     if (!esFiadoCliente) return;
@@ -180,6 +189,26 @@ export default function MovimientoScreen() {
     setBusquedaProducto('');
   };
 
+  // [v2.2] Elegir una sugerencia del autocompletado: vincula el producto y pone su precio de venta
+  const elegirSugerencia = (index: number, producto: ProductoBase) => {
+    setItems(prev => prev.map((item, i) => {
+      if (i !== index) return item;
+      const precio = Number(producto.precio_venta) || null;
+      const cantidad = parseFloat(item.cantidadProducto) || 1;
+      return {
+        ...item,
+        descripcion: producto.nombre,
+        productoId: producto.id,
+        productoNombre: producto.nombre,
+        stockDisponible: producto.stock_actual,
+        cantidadProducto: item.cantidadProducto || '1',
+        precioUnitario: precio,
+        ...(precio != null ? { monto: String(redondear(precio * cantidad)), montoAuto: true } : {}),
+      };
+    }));
+    setSugerirIdx(null);
+  };
+
   const desvincularProducto = (index: number) => {
     setItems(prev => prev.map((item, i) => i === index ? {
       ...item, productoId: null, productoNombre: null, stockDisponible: 0, precioUnitario: null, montoAuto: false,
@@ -223,23 +252,94 @@ export default function MovimientoScreen() {
       return;
     }
 
-    const totalSoles = activos.reduce((sum, i) => sum + parseFloat(i.monto), 0);
+    // [v2.2] Fiado a cliente: revisar precio, cantidades y stock antes de confirmar
+    let lista = items.map((it, i) => ({ ...it, _i: i })).filter(i => i.activo);
+    if (esFiadoCliente) {
+      const ajustada = await revisarAntesDeGuardar(lista);
+      if (!ajustada) return;
+      lista = ajustada;
+    }
+
+    const totalSoles = lista.reduce((sum, i) => sum + parseFloat(i.monto), 0);
 
     Alert.alert(
-      `Confirmar ${activos.length} ${tipoLabel.toLowerCase()}${activos.length > 1 ? 's' : ''}`,
-      `Total: S/${totalSoles.toFixed(2)}\n\n${activos.map(i => `• ${i.descripcion || tipoLabel}: S/${parseFloat(i.monto).toFixed(2)}`).join('\n')}`,
+      `Confirmar ${lista.length} ${tipoLabel.toLowerCase()}${lista.length > 1 ? 's' : ''}`,
+      `Total: S/${totalSoles.toFixed(2)}\n\n${lista.map(i => `• ${i.descripcion || tipoLabel}: S/${parseFloat(i.monto).toFixed(2)}`).join('\n')}`,
       [
         { text: 'Cancelar', style: 'cancel' },
         {
           text: 'Confirmar todos',
-          onPress: guardarTodos,
+          onPress: () => guardarTodos(lista),
         },
       ]
     );
   };
 
-  const guardarTodos = async () => {
-    const activos = items.filter(i => i.activo && parseFloat(i.monto) > 0);
+  /**
+   * [v2.2] Revisiones del fiado. Devuelve la lista a guardar (con precios corregidos y
+   * productos quitados si así lo eligió) o null si el usuario prefiere revisar.
+   */
+  const revisarAntesDeGuardar = async (inicial: (ItemEditable & { _i: number })[]) => {
+    let lista = inicial;
+    const revisar = () => revisarFiado(lista.map(it => ({
+      indice: it._i,
+      descripcion: it.descripcion,
+      monto: parseFloat(it.monto) || 0,
+      productoId: it.productoId,
+      productoNombre: it.productoNombre,
+      cantidad: parseFloat(String(it.cantidadProducto).replace(',', '.')) || 0,
+      precioUnitario: it.precioUnitario,
+      stockDisponible: it.stockDisponible,
+      montoAuto: it.montoAuto,
+    })), catalogoRef.current as ProductoCatalogo[]);
+
+    // 1. Monto distinto al precio de inventario
+    const precios = revisar().preciosDistintos;
+    if (precios.length) {
+      const r = await preguntar('Verifica el precio',
+        `${precios.map(p => `• ${p.texto}`).join('\n')}\n\nVerifica nuevamente antes de guardar.`,
+        ['Revisar', 'Usar precio del inventario', 'Mantener mi monto']);
+      if (r === 0) return null;
+      if (r === 1) {
+        const sugeridos = new Map(precios.map(p => [p.indice, p.montoSugerido]));
+        lista = lista.map(it => sugeridos.has(it._i)
+          ? { ...it, monto: String(sugeridos.get(it._i)), montoAuto: true } : it);
+        setItems(prev => prev.map((it, i) => sugeridos.has(i)
+          ? { ...it, monto: String(sugeridos.get(i)), montoAuto: true } : it));
+      }
+    }
+
+    // 2. Cantidades inusuales (por voz o por teclado)
+    const raras = revisar().cantidadesRaras;
+    if (raras.length) {
+      const r = await preguntar('Cantidad inusual',
+        `${raras.map(c => `• ${c.texto}`).join('\n')}\n\n¿Las cantidades son correctas?`,
+        ['Revisar', 'Sí, son correctas']);
+      if (r === 0) return null;
+    }
+
+    // 3. Productos que no están en stock
+    const sinStock = revisar().sinStock;
+    if (sinStock.length) {
+      const r = await preguntar('No está en stock',
+        `${sinStock.map(c => `• ${c.texto}`).join('\n')}\n\n¿Deseas continuar con ${sinStock.length === 1 ? 'este producto' : 'estos productos'}?`,
+        ['Revisar', 'No, quitarlos', 'Sí, continuar']);
+      if (r === 0) return null;
+      if (r === 1) {
+        const quitar = new Set(sinStock.map(c => c.indice));
+        lista = lista.filter(it => !quitar.has(it._i));
+        setItems(prev => prev.map((it, i) => quitar.has(i) ? { ...it, activo: false } : it));
+        if (lista.length === 0) {
+          Toast.show({ type: 'info', text1: 'No quedan productos para guardar' });
+          return null;
+        }
+      }
+    }
+    return lista;
+  };
+
+  const guardarTodos = async (lista: ItemEditable[]) => {
+    const activos = lista.filter(i => parseFloat(i.monto) > 0);
     setGuardando(true);
     let guardados = 0;
     let errores = 0;
@@ -436,10 +536,28 @@ export default function MovimientoScreen() {
                     style={[styles.inputDesc, !item.activo && styles.inputInactivo]}
                     value={item.descripcion}
                     onChangeText={v => actualizarItem(index, 'descripcion', v)}
-                    placeholder="Descripción del producto"
+                    placeholder={esFiadoCliente ? 'Escribe el producto (te sugerimos del inventario)' : 'Descripción del producto'}
                     placeholderTextColor={Colors.gray400}
                     editable={item.activo}
+                    onFocus={() => esFiadoCliente && setSugerirIdx(index)}
+                    onBlur={() => setTimeout(() => setSugerirIdx(cur => (cur === index ? null : cur)), 200)}
                   />
+                  {/* [v2.2] Autocompletado desde el inventario (fiado a cliente, ítem sin producto) */}
+                  {esFiadoCliente && sugerirIdx === index && !item.productoId && (() => {
+                    const sugerencias = sugerirProductos(item.descripcion, catalogo as ProductoCatalogo[]);
+                    return sugerencias.length > 0 ? (
+                      <View style={styles.vinculoResultados}>
+                        {sugerencias.map(p => (
+                          <TouchableOpacity key={p.id} style={styles.vinculoResultItem} onPress={() => elegirSugerencia(index, p)}>
+                            <Text style={styles.vinculoResultText}>{p.nombre}</Text>
+                            <Text style={styles.vinculoResultSub}>
+                              S/{Number(p.precio_venta).toFixed(2)} · {p.stock_actual > 0 ? `Stock: ${p.stock_actual}` : 'Sin stock'}
+                            </Text>
+                          </TouchableOpacity>
+                        ))}
+                      </View>
+                    ) : null;
+                  })()}
                   <View style={styles.montoRow}>
                     <Text style={styles.montoPrefix}>S/</Text>
                     <TextInput

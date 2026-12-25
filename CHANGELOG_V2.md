@@ -400,6 +400,18 @@ Objetivo: dictar una venta y verla en el carrito en 1–3 s, con menos datos y m
 
 ---
 
+## 1.18 Fiados: autocompletado y revisiones antes de guardar — v2.2
+
+Solo en fiados a clientes (`MovimientoScreen.tsx`, lógica en `src/utils/validarFiado.ts`):
+
+- **Autocompletado:** al escribir el producto se sugieren hasta 5 del inventario (todas las palabras escritas, sin tildes; los que no tienen precio de venta no salen). Al elegir uno se vincula y el monto = precio de venta × cantidad.
+- **Al confirmar, tres revisiones en orden** (cada una con «Revisar», que vuelve a la lista sin guardar):
+  1. **Precio distinto al inventario** (monto escrito a mano): «Arroz Costeño 1kg está a S/5.00; pusiste S/2.00…». Opciones: usar el precio del inventario o mantener el monto.
+  2. **Cantidad inusual** (por voz o teclado): más de 100, decimales en productos por unidad, o más de 3 veces el stock (y 10 o más por encima). Opción: «Sí, son correctas».
+  3. **No está en stock:** producto sin stock suficiente o que no está en el inventario. «No, quitarlos» los excluye de la lista; «Sí, continuar» guarda igual (el servidor permite stock negativo).
+
+---
+
 ## 2. Pipeline backend (`.github/workflows/deploy-caseritoai.yml`)
 
 | # | Cambio | Por qué |
