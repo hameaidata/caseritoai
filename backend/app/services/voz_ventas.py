@@ -131,6 +131,9 @@ def _cantidad(tok: str) -> float | None:
 
 def interpretar_reglas(texto: str) -> list[ItemVoz] | None:
     """Devuelve los ítems si el pedido es simple; None si conviene que lo vea la IA."""
+    # [v2.2] Cantidad negativa ("-20 inca kola", "menos 20"): no es un pedido simple
+    if re.search(r"(^|[\s,;])-\s*\d", texto or ""):
+        return None
     # Las comas separan productos: se respetan antes de normalizar (la normalización las quita)
     t = " y ".join(x for x in (_norm(parte) for parte in re.split(r"[,;\n]+", texto or "")) if x)
     if not t or _RARO.search(t):
@@ -423,7 +426,7 @@ def items_desde_ia(contenido: str) -> list[ItemVoz]:
     for i in datos.get("items", []) if isinstance(datos, dict) else []:
         try:
             nombre = str(i.get("nombre_buscado") or "").strip()
-            cant = float(i.get("cantidad") or 1)
+            cant = abs(float(i.get("cantidad") or 1))      # [v2.2] nunca negativa
         except (TypeError, ValueError, AttributeError):
             continue
         if nombre and 0 < cant <= 500:
@@ -570,10 +573,15 @@ async def procesar_fiado(db, usuario, audio: bytes | None, texto: str | None) ->
             cantidad = float(i.get("cantidad") or 1)
         except (TypeError, ValueError):
             monto, cantidad = 0.0, 1.0
+        verificar = not 0 < cantidad <= 500 or monto < 0
+        if cantidad < 0:
+            cantidad = abs(cantidad)                 # "-20" → 20, y la app lo marca para verificar
         if not 0 < cantidad <= 500:
             cantidad = 1.0
         nombre = str(i.get("producto") or "").strip() or str(i.get("descripcion") or "").strip()
-        it = _item_fiado(nombre, cantidad, monto, str(i.get("confianza") or "media"), cat)
+        it = _item_fiado(nombre, cantidad, abs(monto), str(i.get("confianza") or "media"), cat)
+        if verificar:
+            it["confianza"] = "baja"
         if not it["producto_id"] and i.get("descripcion"):
             it["descripcion"] = str(i["descripcion"]).strip()   # se conserva lo que entendió la IA
         items.append(it)

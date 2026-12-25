@@ -88,8 +88,7 @@ export function revisarFiado(items: ItemRevision[], catalogo: ProductoCatalogo[]
 
     // 2. Cantidades que no se parecen a lo que hay (por voz o por teclado)
     const motivos: string[] = [];
-    if (!(it.cantidad > 0)) motivos.push('cantidad cero o vacía');
-    else {
+    if (it.cantidad > 0) {   // cero o negativa ya se bloquea antes de llegar aquí
       if (it.cantidad > CANTIDAD_MAXIMA) motivos.push(`más de ${CANTIDAD_MAXIMA}`);
       if (UNIDADES_ENTERAS.has(unidad) && !Number.isInteger(it.cantidad)) motivos.push('se vende por unidad entera');
       if (stock > 0 && it.cantidad > stock * 3 && it.cantidad - stock >= 10) motivos.push(`muy por encima del stock (${cant(stock)})`);

@@ -43,7 +43,7 @@ def test_reglas_entienden_pedidos_simples():
 
 
 def test_reglas_dejan_los_casos_raros_a_la_ia():
-    for t in ["Dos Inca Kola a 3 soles", "dos panes, no no, mejor tres", "quítale el arroz", "cinco", "", "y"]:
+    for t in ["-20 inca kolas de 500 ml", "menos 20 inca kola", "Dos Inca Kola a 3 soles", "dos panes, no no, mejor tres", "quítale el arroz", "cinco", "", "y"]:
         assert _r(t) is None, t
 
 
@@ -257,3 +257,27 @@ def test_fiado_por_voz_toma_el_precio_del_inventario(monkeypatch):
     assert arroz["monto"] == 5 and arroz["producto_id"] == ids["Arroz Costeño 1kg"]   # precio dicho: se respeta
     assert pan["monto"] == 0.3 and pan["producto_id"] == ids["Pan francés"]          # no dicho: del inventario
     assert pago["monto"] == 20 and pago["producto_id"] is None
+
+
+@con_bd
+def test_fiado_no_acepta_cantidad_ni_monto_negativos(monkeypatch):
+    falso = _Falso("menos veinte inca kola",
+                   '{"items": [{"descripcion": "Inca Kola", "monto": 0, "producto": "inca kola 500ml", "cantidad": -20}]}')
+    _usar(monkeypatch, falso)
+
+    async def go():
+        async with await _cliente() as c:
+            h, ids = await _tienda(c)
+            cli = (await c.post(f"{V}/clientes", headers=h, json={"nombre": "Rosa", "celular": "988111222"})).json()["id"]
+            voz = await c.post(f"{V}/clientes/voz/interpretar", headers=h, json={"texto": "menos veinte inca kola"})
+            base = {"tipo": "FIADO", "producto_id": ids["Inca Kola 500ml"], "descripcion": "Inca Kola"}
+            neg = await c.post(f"{V}/clientes/{cli}/movimientos", headers=h, json={**base, "monto": 60, "cantidad": -20})
+            cero = await c.post(f"{V}/clientes/{cli}/movimientos", headers=h, json={**base, "monto": 3, "cantidad": 0})
+            monto_neg = await c.post(f"{V}/clientes/{cli}/movimientos", headers=h, json={**base, "monto": -3, "cantidad": 1})
+            ok = await c.post(f"{V}/clientes/{cli}/movimientos", headers=h, json={**base, "monto": 6, "cantidad": 2})
+            return voz, neg, cero, monto_neg, ok
+    voz, neg, cero, monto_neg, ok = asyncio.run(go())
+    it = voz.json()["items"][0]
+    assert it["cantidad"] == 20 and it["monto"] == 60 and it["confianza"] == "baja"
+    assert neg.status_code == 422 and cero.status_code == 422 and monto_neg.status_code == 422
+    assert ok.status_code in (200, 201), ok.text

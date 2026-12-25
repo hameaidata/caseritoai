@@ -1,6 +1,6 @@
 import re
 
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, field_validator
 from uuid import UUID
 from datetime import datetime
 from typing import Optional, List
@@ -83,14 +83,14 @@ class ClienteResponse(BaseModel):
 
 class MovimientoCreate(BaseModel):
     tipo: TipoMovimiento
-    monto: float
+    monto: float = Field(gt=0)        # [v2.2] nunca cero ni negativo
     descripcion: Optional[str] = None
     transcripcion_voz: Optional[str] = None
     # Si el fiado corresponde a un producto real del inventario, se usa para
     # descontar stock automáticamente. Opcional: un fiado puede no estar
     # vinculado a ningún producto (no bloquea el registro).
     producto_id: Optional[UUID] = None
-    cantidad: Optional[float] = None
+    cantidad: Optional[float] = Field(None, gt=0, le=10000)   # [v2.2] no se puede fiar -20 unidades
 
 
 class MovimientoResponse(BaseModel):

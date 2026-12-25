@@ -43,6 +43,13 @@ interface ItemEditable {
 
 const redondear = (n: number) => Math.round(n * 100) / 100;
 
+// [v2.2] Montos y cantidades: solo cifras y un punto decimal (sin signo menos ni letras)
+const soloPositivo = (v: string) => {
+  const limpio = v.replace(',', '.').replace(/[^0-9.]/g, '');
+  const [entero, ...resto] = limpio.split('.');
+  return resto.length ? `${entero}.${resto.join('')}` : entero;
+};
+
 // Alert como promesa: devuelve el índice del botón elegido (cerrar el diálogo = el primero, "Revisar")
 const preguntar = (titulo: string, mensaje: string, botones: string[]): Promise<number> =>
   new Promise(resolve => Alert.alert(titulo, mensaje,
@@ -105,7 +112,7 @@ export default function MovimientoScreen() {
       const nuevosItems: ItemEditable[] = (data.items || []).map((item: any) => {
         const base: ItemEditable = {
           descripcion: item.descripcion || '',
-          monto: item.monto > 0 ? String(item.monto) : '',
+          monto: Math.abs(Number(item.monto)) > 0 ? String(Math.abs(Number(item.monto))) : '',
           confianza: item.confianza || 'baja',
           activo: true,
           productoId: null,
@@ -119,7 +126,7 @@ export default function MovimientoScreen() {
         // dijo el precio, puso el precio de venta × cantidad.
         if (esFiadoCliente && item.producto_id) {
           const enCatalogo = catalogoRef.current.find(p => p.id === item.producto_id);
-          const cantidad = Number(item.cantidad) || 1;
+          const cantidad = Math.abs(Number(item.cantidad)) || 1;
           const precio = item.precio_unitario != null ? Number(item.precio_unitario) : (enCatalogo ? Number(enCatalogo.precio_venta) : null);
           base.productoId = item.producto_id;
           base.productoNombre = item.producto_nombre || enCatalogo?.nombre || base.descripcion;
@@ -160,7 +167,8 @@ export default function MovimientoScreen() {
     }
   };
 
-  const actualizarItem = (index: number, campo: 'descripcion' | 'monto' | 'cantidadProducto', valor: string) => {
+  const actualizarItem = (index: number, campo: 'descripcion' | 'monto' | 'cantidadProducto', valorEscrito: string) => {
+    const valor = campo === 'descripcion' ? valorEscrito : soloPositivo(valorEscrito);
     setItems(prev => prev.map((item, i) => {
       if (i !== index) return item;
       if (campo === 'monto') return { ...item, monto: valor, montoAuto: false };   // lo escribió el usuario
@@ -239,6 +247,13 @@ export default function MovimientoScreen() {
     const activos = items.filter(i => i.activo);
     if (activos.length === 0) {
       Toast.show({ type: 'error', text1: 'Selecciona al menos un item' });
+      return;
+    }
+
+    const sinCantidad = activos.filter(i => i.productoId && !(parseFloat(i.cantidadProducto) > 0));
+    if (sinCantidad.length > 0) {
+      Toast.show({ type: 'error', text1: 'La cantidad debe ser mayor a cero',
+                   text2: sinCantidad.map(i => i.productoNombre || i.descripcion).join(', ') });
       return;
     }
 
