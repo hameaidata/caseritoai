@@ -26,9 +26,7 @@ const PALABRAS_VACIAS = new Set([
 export function normalizarTexto(texto: string): string {
   return texto
     .toLowerCase()
-    .split('')
-    .map(c => MAPA_ACENTOS[c] ?? c)
-    .join('')
+    .replace(/[áéíóúñÁÉÍÓÚÑ]/g, c => MAPA_ACENTOS[c] ?? c)
     .replace(/[^a-z0-9\s]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();

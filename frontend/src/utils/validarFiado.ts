@@ -35,23 +35,31 @@ const UNIDADES_ENTERAS = new Set(['UND', 'UNIDAD', 'CJA', 'PAQ', 'DOC']);
 const soles = (n: number) => `S/${n.toFixed(2)}`;
 const cant = (n: number) => (Number.isInteger(n) ? String(n) : String(Math.round(n * 1000) / 1000));
 
-/** Sugerencias mientras se escribe el producto: todas las palabras escritas deben estar en el nombre. */
-export function sugerirProductos<T extends ProductoCatalogo>(texto: string, catalogo: T[], max = 5): T[] {
+export interface EntradaIndice<T> { p: T; n: string }
+
+/** Normaliza los nombres una sola vez (se recalcula solo cuando cambia el inventario). */
+export function indexarCatalogo<T extends ProductoCatalogo>(catalogo: T[]): EntradaIndice<T>[] {
+  return catalogo.filter(p => !p.precio_pendiente).map(p => ({ p, n: normalizarTexto(p.nombre) }));
+}
+
+/** Sugerencias mientras se escribe: todas las palabras escritas deben estar en el nombre. */
+export function sugerirProductos<T extends ProductoCatalogo>(
+  texto: string, catalogo: T[] | EntradaIndice<T>[], max = 5,
+): T[] {
   const q = normalizarTexto(texto);
   if (q.length < 2) return [];
+  const indice: EntradaIndice<T>[] = (catalogo.length && 'n' in (catalogo[0] as object) && 'p' in (catalogo[0] as object))
+    ? catalogo as EntradaIndice<T>[]
+    : indexarCatalogo(catalogo as T[]);       // sin precio de venta no se puede fiar: indexar los quita
   const palabras = q.split(' ');
-  const encontrados = catalogo.filter(p => {
-    if (p.precio_pendiente) return false;     // sin precio de venta no se puede fiar
-    const n = normalizarTexto(p.nombre);
-    return palabras.every(w => n.includes(w));
-  });
+  const encontrados: EntradaIndice<T>[] = [];
+  for (const e of indice) {
+    if (palabras.every(w => e.n.includes(w))) encontrados.push(e);
+  }
   return encontrados
-    .sort((a, b) => {
-      const pa = normalizarTexto(a.nombre).startsWith(q) ? 0 : 1;
-      const pb = normalizarTexto(b.nombre).startsWith(q) ? 0 : 1;
-      return pa - pb || a.nombre.localeCompare(b.nombre);
-    })
-    .slice(0, max);
+    .sort((a, b) => (a.n.startsWith(q) ? 0 : 1) - (b.n.startsWith(q) ? 0 : 1) || a.p.nombre.localeCompare(b.p.nombre))
+    .slice(0, max)
+    .map(e => e.p);
 }
 
 /** Revisa precios distintos al de inventario, cantidades inusuales y productos sin stock. */

@@ -14,6 +14,7 @@ import { es } from 'date-fns/locale';
 import Toast from 'react-native-toast-message';
 
 import { clientesApi } from '../../services/api';
+import { refrescarCatalogo } from '../../services/catalogoCache';
 import { errorLogger } from '../../services/errorLogger';
 import { useAuthStore } from '../../store/authStore';
 import { useRealtimeStore } from '../../store/realtimeStore';
@@ -39,6 +40,8 @@ export default function ClientePerfilScreen() {
   const [guardando, setGuardando] = useState(false);
 
   useEffect(() => { cargar(); }, [id]);
+  // [v2.2] Precarga el inventario para que el fiado tenga sugerencias al instante
+  useEffect(() => { refrescarCatalogo(); }, []);
 
   // Tiempo real: si desde otro dispositivo se registra un movimiento de
   // ESTE cliente (fiado/pago por voz u otro medio), el saldo y la lista de

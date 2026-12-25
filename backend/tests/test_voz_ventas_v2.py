@@ -78,6 +78,19 @@ def test_emparejamiento_por_palabras_medidas_y_parecidos():
     assert _e("gaseosa", cat)[0] is None
 
 
+def test_presentacion_dicha_despues_del_nombre_y_cantidad_al_inicio():
+    cat = _cat(["Arroz Costeño 1kg", "Arroz Costeño 5kg", "Inca Kola 500ml"], pop={"Arroz Costeño 1kg": 40})
+    frase = "arroz costeño de 1kg, arroz costeño 5 kilos y arroz costeños 5 kg"
+    assert [(_e(i.nombre_buscado, cat)[0], i.cantidad) for i in interpretar_reglas(frase)] == [
+        ("Arroz Costeño 1kg", 1), ("Arroz Costeño 5kg", 1), ("Arroz Costeño 5kg", 1)]
+    sin_comas = interpretar_reglas("dos arroz costeño de cinco kilos tres inca kola")
+    assert [(_e(i.nombre_buscado, cat)[0], i.cantidad) for i in sin_comas] == [
+        ("Arroz Costeño 5kg", 2), ("Inca Kola 500ml", 3)]
+    assert _e("arroz costeno un kilo", cat)[0] == "Arroz Costeño 1kg"
+    assert _e("arroz costeno 2 kilos", cat)[0] is None          # no hay presentación de 2 kg: no adivina
+    assert _r("medio kilo de arroz") == [("arroz", 0.5, "kg")]
+
+
 def test_alias_aprendido_y_productos_bloqueados():
     cat = _cat(["Inca Kola 500ml", "Arroz nuevo"], alias={"gaseosa": "Inca Kola 500ml"}, pendiente={"Arroz nuevo"})
     assert _e("gaseosas", cat)[:2] == ("Inca Kola 500ml", 100)

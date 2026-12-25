@@ -108,6 +108,19 @@ class ItemVoz:
     candidatos: list[dict] = field(default_factory=list)
 
 
+_MEDIDA_PALABRA = re.compile(
+    r"\b(" + "|".join(sorted((k for k in _NUMEROS if k not in ("cuarto", "medio", "media")), key=len, reverse=True)) + r")\s+"
+    r"(kilos?|kg|k|gramos?|gr|g|litros?|lt|l|ml|mililitros?)\b")
+
+
+def _cifras_en_medidas(t: str) -> str:
+    """"arroz costeno cinco kilos" → "arroz costeno 5 kilos"; "un kilo" → "1 kilo"."""
+    def cambio(m):
+        n = _NUMEROS[m.group(1)]
+        return f"{int(n) if float(n).is_integer() else n} {m.group(2)}"
+    return _MEDIDA_PALABRA.sub(cambio, t)
+
+
 def _cantidad(tok: str) -> float | None:
     if tok in _NUMEROS:
         return float(_NUMEROS[tok])
@@ -118,9 +131,11 @@ def _cantidad(tok: str) -> float | None:
 
 def interpretar_reglas(texto: str) -> list[ItemVoz] | None:
     """Devuelve los ítems si el pedido es simple; None si conviene que lo vea la IA."""
-    t = _norm(texto)
+    # Las comas separan productos: se respetan antes de normalizar (la normalización las quita)
+    t = " y ".join(x for x in (_norm(parte) for parte in re.split(r"[,;\n]+", texto or "")) if x)
     if not t or _RARO.search(t):
         return None
+    t = _cifras_en_medidas(t)
     t = re.sub(r"\bun par de\b", "2", t)
     t = re.sub(r"\bmedia docena\b", "6", t)
     t = re.sub(r"\buna docena\b|\bla docena\b", "12", t)
@@ -131,6 +146,7 @@ def interpretar_reglas(texto: str) -> list[ItemVoz] | None:
         actual: list[str] = []
         cant: float | None = None
         unidad: str | None = None
+        tras_medida = False          # "arroz costeño de 1 kg inca kola": la medida cierra el producto
 
         def cerrar():
             nombre = [w for w in actual if w not in _RELLENO]
@@ -146,11 +162,17 @@ def interpretar_reglas(texto: str) -> list[ItemVoz] | None:
             siguiente_unidad = i + 1 < len(toks) and toks[i + 1] in _UNIDADES
             # "500 ml", "1 kg" dentro del nombre ("aceite 1 litro") se queda en el nombre
             es_medida = n is not None and siguiente_unidad and actual and any(w not in _RELLENO for w in actual)
-            if n is not None and not es_medida:
+            if es_medida:
+                actual += [tok, toks[i + 1]]
+                tras_medida = True
+                i += 2
+                continue
+            if n is not None:
                 if any(w not in _RELLENO for w in actual):      # empieza otro producto: "dos panes tres huevos"
                     cerrar()
                     actual, unidad = [], None
                 cant = n if cant is None or not actual else n
+                tras_medida = False
                 if siguiente_unidad:
                     unidad = _UNIDADES[toks[i + 1]]
                     if unidad == "doc":
@@ -161,6 +183,10 @@ def interpretar_reglas(texto: str) -> list[ItemVoz] | None:
                         cant, unidad = cant / 1000, "lt"
                     i += 1
             else:
+                if tras_medida and tok not in _RELLENO:      # empieza otro producto sin número
+                    cerrar()
+                    actual, cant, unidad = [], None, None
+                tras_medida = False
                 actual.append(tok)
             i += 1
         cerrar()
@@ -187,6 +213,7 @@ def _tokens(n: str) -> list[str]:
 
 def _palabras_ordenadas(n: str) -> list[str]:
     from app.services.compras_service import _UNIDAD, _VACIAS
+    n = _cifras_en_medidas(n)
     t = re.sub(r"(\d+(?:[.,]\d+)?)\s*(gr|grs|gramos|g|kg|kilo|kilos|lts?|litros?|l|ml|cc|oz)\b",
                lambda m: m.group(1).replace(",", ".") + _UNIDAD.get(m.group(2), m.group(2)), n)
     vistos, out = set(), []
@@ -217,6 +244,21 @@ def _palabras_producto(nombre: str) -> set[str]:
         out |= _variantes(w)
     for a, b in zip(ws, ws[1:]):
         out.add(a + b)
+    return out
+
+
+_MEDIDA_TOKEN = re.compile(r"^(\d+(?:\.\d+)?)(kg|g|l|ml|oz)$")
+_A_BASE = {"kg": ("g", 1000), "g": ("g", 1), "l": ("ml", 1000), "ml": ("ml", 1), "oz": ("oz", 1)}
+
+
+def _medidas(palabras) -> set[tuple[str, float]]:
+    """{"5kg", "500ml"} → {("g", 5000), ("ml", 500)}: 1kg = 1000g, 1l = 1000ml."""
+    out = set()
+    for w in palabras:
+        m = _MEDIDA_TOKEN.match(w)
+        if m:
+            base, f = _A_BASE[m.group(2)]
+            out.add((base, round(float(m.group(1)) * f, 3)))
     return out
 
 
@@ -269,6 +311,7 @@ def emparejar(nombre: str, cat: _Catalogo) -> tuple[Producto | None, int, list[P
     q = _tokens(n)
     if not q:
         return None, 0, []
+    medidas_q = _medidas(q)
     puntajes: list[tuple[float, Producto]] = []
     for p in vendibles:
         pw = cat.palabras.get(p.id, set())
@@ -287,6 +330,10 @@ def emparejar(nombre: str, cat: _Catalogo) -> tuple[Producto | None, int, list[P
         cubre = min(iguales / len(q), 1)          # cuánto de lo dicho está en el producto
         precision = min(iguales / base_producto, 1)   # cuánto del producto se dijo
         puntaje = 60 * cubre + 25 * precision + min(cat.populares.get(p.id, 0), 50) / 10
+        if medidas_q:
+            medidas_p = _medidas(pw)
+            if medidas_p and not (medidas_q & medidas_p):
+                puntaje -= 40      # dijo 5 kg y este es de 1 kg: otra presentación
         puntajes.append((puntaje, p))
     if not puntajes:
         return None, 0, []
@@ -297,9 +344,32 @@ def emparejar(nombre: str, cat: _Catalogo) -> tuple[Producto | None, int, list[P
     return None, int(mejor), [x[1] for x in puntajes[:3]]
 
 
+_UNIDAD_GRANEL = {"KG": ("g", 1000), "G": ("g", 1), "LT": ("ml", 1000), "ML": ("ml", 1)}
+
+
+def emparejar_con_granel(nombre: str, cantidad: float, cat: _Catalogo):
+    """Si la medida dicha no es una presentación y el producto se vende por peso o volumen,
+    la medida pasa a ser la cantidad: "arroz a granel 2 kilos" → 2 kg del arroz por kilo."""
+    p, puntaje, cand = emparejar(nombre, cat)
+    if p:
+        return p, puntaje, cand, cantidad
+    medidas = _medidas(_tokens(_norm(nombre)))
+    if len(medidas) != 1 or cantidad != 1:
+        return p, puntaje, cand, cantidad
+    sin_medida = " ".join(w for w in _tokens(_norm(nombre)) if not _MEDIDA_TOKEN.match(w))
+    p2, puntaje2, cand2 = emparejar(sin_medida, cat)
+    unidad = getattr(getattr(p2, "unidad_venta", None), "value", getattr(p2, "unidad_venta", None))
+    if p2 and str(unidad) in _UNIDAD_GRANEL:
+        base, factor = _UNIDAD_GRANEL[str(unidad)]
+        (b, valor), = medidas
+        if b == base:
+            return p2, puntaje2, cand2, round(valor / factor, 3)
+    return p, puntaje, cand, cantidad
+
+
 def resolver(items: list[ItemVoz], cat: _Catalogo) -> list[ItemVoz]:
     for it in items:
-        p, puntaje, cand = emparejar(it.nombre_buscado, cat)
+        p, puntaje, cand, it.cantidad = emparejar_con_granel(it.nombre_buscado, it.cantidad, cat)
         if p:
             it.producto_id, it.producto_nombre, it.precio_venta = p.id, p.nombre, float(p.precio_venta or 0)
         it.confianza = "alta" if puntaje >= 85 else "media" if puntaje >= 60 else "baja"
@@ -336,7 +406,9 @@ def instrucciones_ia(nombres_productos: list[str]) -> str:
     lista = "; ".join(nombres_productos[:80])
     return f"""Eres el asistente de caja de una bodega. Del dictado de una venta extrae los productos y cantidades.
 Responde SOLO JSON: {{"items": [{{"nombre_buscado": str, "cantidad": number, "unidad": "und"|"kg"|"g"|"lt"|null}}]}}
-Reglas: sin cantidad = 1; "media"/"medio" = 0.5; "docena" = 12; "un par" = 2. Si el vendedor se corrige
+Reglas: la cantidad se dice ANTES del producto; una medida después del nombre ("arroz costeño de 5 kilos",
+"aceite de 1 litro") es la presentación y va en nombre_buscado ("arroz costeño 5kg"). Sin cantidad = 1;
+"media"/"medio" = 0.5; "docena" = 12; "un par" = 2. Si el vendedor se corrige
 ("no, mejor tres"), usa lo último que dijo. Si quita un producto, no lo incluyas. Ignora precios y montos de dinero.
 Si el producto dicho se parece a uno de esta lista, usa el nombre exacto de la lista en nombre_buscado: {lista}
 Si no hay productos, devuelve {{"items": []}}."""
@@ -421,8 +493,11 @@ _NO_PRODUCTO = {"pago", "abono", "adelanto", "pago a cuenta", "deuda", "prestamo
 
 INSTRUCCIONES_FIADO = """
 ADEMÁS, en cada item agrega:
-- "producto": el nombre simple del producto, sin cantidad ni precio (ej. "arroz", "inca kola"). Vacío si es un pago.
-- "cantidad": número ("un kilo" = 1, "medio" = 0.5, "docena" = 12, sin cantidad = 1).
+- "producto": el nombre del producto CON su presentación si se dice, sin la cantidad ni el precio
+  (ej. "arroz costeño 5kg", "inca kola 500ml", "pan"). Vacío si es un pago.
+- "cantidad": el número que se dice ANTES del producto ("dos arroz costeño de 5 kilos" = 2; sin número = 1;
+  "medio" = 0.5; "docena" = 12). Una medida DESPUÉS del nombre ("de 5 kilos", "de 1 litro") es la
+  presentación y va en "producto", no en "cantidad".
 Si NO se dice el precio, pon monto: 0 (el sistema usa el precio de venta del inventario). NUNCA inventes un precio.
 Si el producto se parece a uno de esta lista, usa ese nombre exacto en "producto": {lista}"""
 
@@ -433,9 +508,10 @@ def _item_fiado(nombre: str, cantidad: float, monto: float, confianza: str, cat:
             "producto_id": None, "producto_nombre": None, "cantidad": cantidad or 1, "precio_unitario": None}
     if not nombre or _norm(nombre) in _NO_PRODUCTO:
         return item
-    p, puntaje, _ = emparejar(nombre, cat)
+    p, puntaje, _, cantidad = emparejar_con_granel(nombre, item["cantidad"], cat)
     if not p:
         return item
+    item["cantidad"] = cantidad
     precio = float(p.precio_venta or 0)
     item.update(producto_id=str(p.id), producto_nombre=p.nombre, precio_unitario=precio, descripcion=p.nombre)
     if item["monto"] <= 0 and precio > 0:            # no dijo el precio: el del inventario

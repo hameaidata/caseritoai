@@ -2,7 +2,7 @@
  * Pantalla de registro de movimiento (Fiado / Pago / Compra).
  * Flujo: Hablar → IA extrae TODOS los items → Lista editable → Confirmar todos → Guardar
  */
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity,
   TextInput, ActivityIndicator, Alert, Image, Modal,
@@ -18,7 +18,8 @@ import { BotonVoz } from '../../components/common/BotonVoz';
 import { Button } from '../../components/common/Button';
 import { Card } from '../../components/common/Card';
 import { emparejarProducto, ProductoBase } from '../../utils/matchProducto';
-import { sugerirProductos, revisarFiado, ProductoCatalogo } from '../../utils/validarFiado';
+import { sugerirProductos, revisarFiado, indexarCatalogo, ProductoCatalogo } from '../../utils/validarFiado';
+import { catalogoEnMemoria, refrescarCatalogo } from '../../services/catalogoCache';
 import { Colors, Typography, Spacing, Radius, moderateScale } from '../../theme';
 
 type Tipo = 'FIADO' | 'PAGO' | 'COMPRA';
@@ -68,8 +69,11 @@ export default function MovimientoScreen() {
 
   // Catálogo de inventario para vincular productos a los fiados (opcional,
   // nunca bloquea el registro si no hay match o no está en inventario).
-  const [catalogo, setCatalogo] = useState<ProductoBase[]>([]);
-  const catalogoRef = useRef<ProductoBase[]>([]);
+  // [v2.2] Arranca con la copia en memoria (instantáneo) y se refresca en segundo plano
+  const [catalogo, setCatalogo] = useState<ProductoBase[]>(() => catalogoEnMemoria());
+  const catalogoRef = useRef<ProductoBase[]>(catalogoEnMemoria());
+  // Nombres normalizados una sola vez: el autocompletado no recalcula nada por tecla
+  const indiceCatalogo = useMemo(() => indexarCatalogo(catalogo as ProductoCatalogo[]), [catalogo]);
   const [buscandoIdx, setBuscandoIdx] = useState<number | null>(null);
   const [busquedaProducto, setBusquedaProducto] = useState('');
   // [v2.2] Autocompletado: ítem cuya descripción se está escribiendo
@@ -77,10 +81,10 @@ export default function MovimientoScreen() {
 
   useEffect(() => {
     if (!esFiadoCliente) return;
-    inventarioApi.listarProductos().then(r => {
-      catalogoRef.current = r.data;
-      setCatalogo(r.data);
-    }).catch(() => {});
+    refrescarCatalogo(true).then(lista => {
+      catalogoRef.current = lista;
+      setCatalogo(lista);
+    });
   }, [esFiadoCliente]);
 
   // QR de cobro (Yape/Plin) — para mostrar al cliente cuando viene a pagar
@@ -544,7 +548,10 @@ export default function MovimientoScreen() {
                   />
                   {/* [v2.2] Autocompletado desde el inventario (fiado a cliente, ítem sin producto) */}
                   {esFiadoCliente && sugerirIdx === index && !item.productoId && (() => {
-                    const sugerencias = sugerirProductos(item.descripcion, catalogo as ProductoCatalogo[]);
+                    const sugerencias = sugerirProductos(item.descripcion, indiceCatalogo);
+                    if (item.descripcion.trim().length >= 2 && catalogo.length === 0) {
+                      return <Text style={styles.vinculoResultSub}>Cargando tu inventario…</Text>;
+                    }
                     return sugerencias.length > 0 ? (
                       <View style={styles.vinculoResultados}>
                         {sugerencias.map(p => (
