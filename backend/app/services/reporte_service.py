@@ -4,9 +4,10 @@ PDF: reportlab | Excel: openpyxl
 """
 import io
 from datetime import date, timedelta, datetime
+from zoneinfo import ZoneInfo
 from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func, and_, desc, exists
+from sqlalchemy import select, func, and_, desc, exists, literal_column
 
 from app.models.cliente import Cliente, MovimientoCliente, EstadoCliente, TipoMovimiento
 from app.models.proveedor import Proveedor, MovimientoProveedor, TipoMovimientoProveedor
@@ -86,7 +87,7 @@ async def generar_pdf_cliente(cliente_id: UUID, negocio_id: UUID, db: AsyncSessi
     elements = []
 
     # ── Encabezado ─────────────────────────────────────────────────────────────
-    hoy = date.today()
+    hoy = _hoy()
     header_data = [[
         Paragraph(negocio.nombre.upper(), st_empresa),
         Paragraph(f"Generado: {hoy.strftime('%d/%m/%Y')}<br/>Sistema: CaseritoAI", st_subtitulo),
@@ -180,7 +181,7 @@ async def generar_pdf_cliente(cliente_id: UUID, negocio_id: UUID, db: AsyncSessi
     elements.append(HRFlowable(width="100%", thickness=0.5, color=colors.HexColor(GRIS_BORDE)))
     elements.append(Spacer(1, 4))
     elements.append(Paragraph(
-        f"Documento generado por CaseritoAI el {datetime.now().strftime('%d/%m/%Y %H:%M')}. "
+        f"Documento generado por CaseritoAI el {datetime.now(TZ_LIMA).strftime('%d/%m/%Y %H:%M')}. "
         "Este reporte es de uso interno del negocio.",
         st_subtitulo
     ))
@@ -199,7 +200,7 @@ async def generar_reporte_general(
     db: AsyncSession,
     formato: str = "pdf",
 ) -> bytes:
-    hoy = date.today()
+    hoy = _hoy()
     if periodo == "hoy":
         desde = hoy
         periodo_label = f"Hoy — {hoy.strftime('%d/%m/%Y')}"
@@ -236,7 +237,7 @@ async def generar_reporte_general(
             MovimientoCliente.negocio_id == negocio_id,
             MovimientoCliente.tipo == TipoMovimiento.FIADO,
             MovimientoCliente.eliminado == False,
-            func.date(MovimientoCliente.created_at) >= desde,
+            func.date(_local(MovimientoCliente.created_at)) >= desde,
         )
     )
     fiados_periodo = float(r3.scalar() or 0)
@@ -247,7 +248,7 @@ async def generar_reporte_general(
             MovimientoCliente.negocio_id == negocio_id,
             MovimientoCliente.tipo == TipoMovimiento.PAGO,
             MovimientoCliente.eliminado == False,
-            func.date(MovimientoCliente.created_at) >= desde,
+            func.date(_local(MovimientoCliente.created_at)) >= desde,
         )
     )
     cobros_periodo = float(r4.scalar() or 0)
@@ -257,7 +258,7 @@ async def generar_reporte_general(
         .where(
             MovimientoCliente.negocio_id == negocio_id,
             MovimientoCliente.eliminado == False,
-            func.date(MovimientoCliente.created_at) >= desde,
+            func.date(_local(MovimientoCliente.created_at)) >= desde,
         )
     )
     total_operaciones = r5.scalar()
@@ -293,7 +294,7 @@ async def generar_reporte_general(
         .where(
             MovimientoProveedor.negocio_id == negocio_id,
             MovimientoProveedor.tipo == TipoMovimientoProveedor.COMPRA,
-            func.date(MovimientoProveedor.created_at) >= desde,
+            func.date(_local(MovimientoProveedor.created_at)) >= desde,
         )
     )
     compras_periodo = float(r9.scalar() or 0)
@@ -319,6 +320,21 @@ async def generar_reporte_general(
     if formato == "excel":
         return _excel_ejecutivo(stats)
     return _pdf_ejecutivo(stats)
+
+
+
+# [v2.2] Los reportes van en hora de Perú: Lambda corre en UTC y, de 7 p. m. a medianoche,
+# "hoy" (y la venta de esas horas) caía en el día siguiente.
+TZ_LIMA = ZoneInfo("America/Lima")
+
+
+def _hoy() -> date:
+    return datetime.now(TZ_LIMA).date()
+
+
+def _local(col):
+    """Columna timestamptz pasada a hora de Lima (para agrupar por día o mes)."""
+    return func.timezone(literal_column("'America/Lima'"), col)
 
 
 def _pdf_ejecutivo(s: dict) -> bytes:
@@ -603,7 +619,7 @@ def _pdf_ejecutivo(s: dict) -> bytes:
     el.append(Spacer(1, 4))
     el.append(Paragraph(
         f"CaseritoAI — Sistema de gestión para bodegas y tiendas | "
-        f"Reporte generado el {datetime.now().strftime('%d/%m/%Y a las %H:%M')}",
+        f"Reporte generado el {datetime.now(TZ_LIMA).strftime('%d/%m/%Y a las %H:%M')}",
         st(fontName="Helvetica", fontSize=7, textColor=C(GRIS_TEXTO))
     ))
 
@@ -675,7 +691,7 @@ def _excel_ejecutivo(s: dict) -> bytes:
     ws["A2"].fill = fill("#F8FAFC")
 
     ws.merge_cells("A3:F3")
-    ws["A3"] = f"Generado: {datetime.now().strftime('%d/%m/%Y %H:%M')}"
+    ws["A3"] = f"Generado: {datetime.now(TZ_LIMA).strftime('%d/%m/%Y %H:%M')}"
     ws["A3"].font = Font(size=9, color="94A3B8", name="Calibri")
     ws["A3"].fill = fill("#F8FAFC")
     for col in range(1, 7):
@@ -782,7 +798,7 @@ def _excel_ejecutivo(s: dict) -> bytes:
     ws2["A2"].fill = fill("#F8FAFC")
 
     ws2.merge_cells("A3:C3")
-    ws2["A3"] = f"Generado: {datetime.now().strftime('%d/%m/%Y %H:%M')}"
+    ws2["A3"] = f"Generado: {datetime.now(TZ_LIMA).strftime('%d/%m/%Y %H:%M')}"
     ws2["A3"].font = Font(size=9, color="94A3B8", name="Calibri")
     ws2["A3"].fill = fill("#F8FAFC")
     for col in range(1, 4):
@@ -888,7 +904,7 @@ def _excel_ejecutivo(s: dict) -> bytes:
     ws3["A2"].fill = fill("#F8FAFC")
 
     ws3.merge_cells("A3:D3")
-    ws3["A3"] = f"Generado: {datetime.now().strftime('%d/%m/%Y %H:%M')}"
+    ws3["A3"] = f"Generado: {datetime.now(TZ_LIMA).strftime('%d/%m/%Y %H:%M')}"
     ws3["A3"].font = Font(size=9, color="94A3B8", name="Calibri")
     ws3["A3"].fill = fill("#F8FAFC")
     for col in range(1, 5):
@@ -1018,28 +1034,28 @@ def _rango_periodo(periodo: str) -> tuple[datetime, datetime, datetime, datetime
     "Mes" contra la misma cantidad de días transcurridos del mes anterior
     (comparación justa cuando el mes en curso no ha terminado).
     """
-    hoy = date.today()
+    hoy = _hoy()
     if periodo == "hoy":
-        desde = datetime.combine(hoy, datetime.min.time())
+        desde = datetime.combine(hoy, datetime.min.time(), tzinfo=TZ_LIMA)
         hasta = desde + timedelta(days=1)
         desde_ant = desde - timedelta(days=1)
         hasta_ant = desde
         label = f"Hoy — {hoy.strftime('%d/%m/%Y')}"
     elif periodo == "semana":
         desde_d = hoy - timedelta(days=6)
-        desde = datetime.combine(desde_d, datetime.min.time())
-        hasta = datetime.combine(hoy, datetime.min.time()) + timedelta(days=1)
+        desde = datetime.combine(desde_d, datetime.min.time(), tzinfo=TZ_LIMA)
+        hasta = datetime.combine(hoy, datetime.min.time(), tzinfo=TZ_LIMA) + timedelta(days=1)
         desde_ant = desde - timedelta(days=7)
         hasta_ant = desde
         label = f"Últimos 7 días ({desde_d.strftime('%d/%m/%Y')} — {hoy.strftime('%d/%m/%Y')})"
     else:  # mes
         primer_dia = hoy.replace(day=1)
-        desde = datetime.combine(primer_dia, datetime.min.time())
-        hasta = datetime.combine(hoy, datetime.min.time()) + timedelta(days=1)
+        desde = datetime.combine(primer_dia, datetime.min.time(), tzinfo=TZ_LIMA)
+        hasta = datetime.combine(hoy, datetime.min.time(), tzinfo=TZ_LIMA) + timedelta(days=1)
         dias_transcurridos = (hoy - primer_dia).days + 1
         mes_ant_fin = primer_dia - timedelta(days=1)
         mes_ant_inicio = mes_ant_fin.replace(day=1)
-        desde_ant = datetime.combine(mes_ant_inicio, datetime.min.time())
+        desde_ant = datetime.combine(mes_ant_inicio, datetime.min.time(), tzinfo=TZ_LIMA)
         hasta_ant = desde_ant + timedelta(days=dias_transcurridos)
         # Nombre del mes en español a mano — ver nota sobre locale en
         # datos_resultados() más abajo (MESES_ABREV).
@@ -1168,25 +1184,25 @@ async def datos_resumen(negocio_id: UUID, periodo: str, db: AsyncSession) -> dic
         if v > 0 or k != "Fiado (crédito)" or monto_fd > 0
     ]
 
-    hoy = date.today()
+    hoy = _hoy()
     hace_7 = hoy - timedelta(days=6)
-    desde_7 = datetime.combine(hace_7, datetime.min.time())
-    hasta_7 = datetime.combine(hoy, datetime.min.time()) + timedelta(days=1)
+    desde_7 = datetime.combine(hace_7, datetime.min.time(), tzinfo=TZ_LIMA)
+    hasta_7 = datetime.combine(hoy, datetime.min.time(), tzinfo=TZ_LIMA) + timedelta(days=1)
     r_serie = await db.execute(
-        select(func.date(Venta.created_at), func.sum(Venta.total))
+        select(func.date(_local(Venta.created_at)), func.sum(Venta.total))
         .where(Venta.negocio_id == negocio_id, Venta.estado == EstadoVenta.ACTIVA,
-               func.date(Venta.created_at) >= hace_7)
-        .group_by(func.date(Venta.created_at))
+               func.date(_local(Venta.created_at)) >= hace_7)
+        .group_by(func.date(_local(Venta.created_at)))
     )
     mapa_serie = {d: float(v or 0) for d, v in r_serie.all()}
 
     r_serie_fd = await db.execute(
-        select(func.date(MovimientoCliente.created_at), func.sum(MovimientoCliente.monto))
+        select(func.date(_local(MovimientoCliente.created_at)), func.sum(MovimientoCliente.monto))
         .where(MovimientoCliente.negocio_id == negocio_id, MovimientoCliente.tipo == TipoMovimiento.FIADO,
                MovimientoCliente.eliminado == False,
                MovimientoCliente.created_at >= desde_7, MovimientoCliente.created_at < hasta_7,
                _fiado_directo_filtro())
-        .group_by(func.date(MovimientoCliente.created_at))
+        .group_by(func.date(_local(MovimientoCliente.created_at)))
     )
     mapa_serie_fd = {d: float(v or 0) for d, v in r_serie_fd.all()}
 
@@ -1276,7 +1292,7 @@ async def datos_fiados(negocio_id: UUID, periodo: str, db: AsyncSession) -> dict
         )
         ultimos_fiados = {cid: fecha for cid, fecha in r4.all()}
 
-    hoy = date.today()
+    hoy = _hoy()
     clientes_lista = []
     en_riesgo = 0
     for d in deudores:
@@ -1423,7 +1439,7 @@ async def datos_resultados(negocio_id: UUID, periodo: str, db: AsyncSession) -> 
 
     # Tendencia de los últimos 6 meses (incluye el mes en curso) — siempre se
     # muestra completa, sin importar el período elegido en los filtros.
-    hoy = date.today()
+    hoy = _hoy()
     year, month = hoy.year, hoy.month - 5
     while month <= 0:
         month += 12
@@ -1436,22 +1452,22 @@ async def datos_resultados(negocio_id: UUID, periodo: str, db: AsyncSession) -> 
     # eso la pestaña mostraba "no se pudo cargar" siempre. `func.date()` en
     # datos_resumen()/datos_inventario() no tenía este problema porque ahí se
     # compara contra la columna ya truncada a DATE, no contra la columna cruda.
-    primer_mes_dt = datetime.combine(primer_mes, datetime.min.time())
+    primer_mes_dt = datetime.combine(primer_mes, datetime.min.time(), tzinfo=TZ_LIMA)
 
     r_ing = await db.execute(
-        select(func.date_trunc('month', Venta.created_at), func.sum(Venta.total - Venta.monto_fiado))
+        select(func.date_trunc(literal_column("'month'"), _local(Venta.created_at)), func.sum(Venta.total - Venta.monto_fiado))
         .where(Venta.negocio_id == negocio_id, Venta.estado == EstadoVenta.ACTIVA,
                Venta.tipo_pago == TipoPago.CONTADO, Venta.created_at >= primer_mes_dt)
-        .group_by(func.date_trunc('month', Venta.created_at))
+        .group_by(func.date_trunc(literal_column("'month'"), _local(Venta.created_at)))
     )
     ingresos_mes = {m.date(): float(v or 0) for m, v in r_ing.all()}
 
     r_costo = await db.execute(
-        select(func.date_trunc('month', Venta.created_at), func.sum(DetalleVenta.cantidad * DetalleVenta.costo_unitario))
+        select(func.date_trunc(literal_column("'month'"), _local(Venta.created_at)), func.sum(DetalleVenta.cantidad * DetalleVenta.costo_unitario))
         .join(Venta, Venta.id == DetalleVenta.venta_id)
         .where(DetalleVenta.negocio_id == negocio_id, Venta.estado == EstadoVenta.ACTIVA,
                Venta.tipo_pago == TipoPago.CONTADO, Venta.created_at >= primer_mes_dt)
-        .group_by(func.date_trunc('month', Venta.created_at))
+        .group_by(func.date_trunc(literal_column("'month'"), _local(Venta.created_at)))
     )
     costo_mes = {m.date(): float(v or 0) for m, v in r_costo.all()}
 
@@ -1517,7 +1533,7 @@ def _pdf_dashboard(nombre_negocio: str, titulo: str, periodo_label: str,
 
     hdr = Table([[
         Paragraph(nombre_negocio.upper(), st_empresa),
-        Paragraph(f"{titulo}<br/>{periodo_label}<br/>Emitido: {date.today().strftime('%d/%m/%Y')}", st_sub),
+        Paragraph(f"{titulo}<br/>{periodo_label}<br/>Emitido: {_hoy().strftime('%d/%m/%Y')}", st_sub),
     ]], colWidths=[11 * cm, 5.2 * cm])
     hdr.setStyle(TableStyle([
         ("VALIGN", (0, 0), (-1, -1), "TOP"),
@@ -1589,7 +1605,7 @@ def _pdf_dashboard(nombre_negocio: str, titulo: str, periodo_label: str,
     el.append(HRFlowable(width="100%", thickness=0.5, color=C(AZUL_CORP)))
     el.append(Spacer(1, 4))
     el.append(Paragraph(
-        f"CaseritoAI — Sistema de gestión para bodegas y tiendas | Reporte generado el {datetime.now().strftime('%d/%m/%Y a las %H:%M')}",
+        f"CaseritoAI — Sistema de gestión para bodegas y tiendas | Reporte generado el {datetime.now(TZ_LIMA).strftime('%d/%m/%Y a las %H:%M')}",
         st(fontName="Helvetica", fontSize=7, textColor=C(GRIS_TEXTO))
     ))
 
@@ -1637,7 +1653,7 @@ def _excel_dashboard(nombre_negocio: str, titulo: str, periodo_label: str,
     ws.cell(2, 1).fill = fill("#F8FAFC")
 
     ws.merge_cells(start_row=3, start_column=1, end_row=3, end_column=n_cols)
-    ws.cell(3, 1, f"Generado: {datetime.now().strftime('%d/%m/%Y %H:%M')}").font = Font(size=9, color="94A3B8", name="Calibri")
+    ws.cell(3, 1, f"Generado: {datetime.now(TZ_LIMA).strftime('%d/%m/%Y %H:%M')}").font = Font(size=9, color="94A3B8", name="Calibri")
     ws.cell(3, 1).fill = fill("#F8FAFC")
     for col in range(1, n_cols + 1):
         ws.cell(3, col).border = Border(bottom=Side(style="medium", color="1E3A5F"))

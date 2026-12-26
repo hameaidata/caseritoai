@@ -467,6 +467,16 @@ Solo en fiados a clientes (`MovimientoScreen.tsx`, lógica en `src/utils/validar
 - Hay ayuda propia en las secciones que más la necesitan: «Pago» de la venta y «Productos» de la compra.
 - **Responsive:** el título y el ícono comparten la fila. El título se achica o pasa a 2 líneas y nunca empuja el ícono fuera de la pantalla. La ventana de ayuda tiene ancho máximo y se desplaza si el texto es largo.
 - **Se nota que existe:** mientras no se haya abierto en esa pantalla, se ve como una pastilla «Ayuda» que late suavemente. Al abrirla una vez queda solo el ícono (se guarda en AsyncStorage `ayuda_vistas_v1`). En Inicio sale una vez el aviso «¿Dudas? En cada pantalla… toca Ayuda».
+
+## 1.24 Reportes: «No se pudo cargar» en Resultados y días en hora de Lima — v2.2
+
+- **Causa:** la tendencia de 6 meses agrupaba con `date_trunc('month', …)`. Con asyncpg, el `'month'` iba como parámetro distinto en el SELECT y en el GROUP BY, y Postgres respondía `GroupingError` (500). Por eso la pestaña Resultados mostraba siempre «No se pudo cargar» y su PDF/Excel tampoco salía.
+- **Corrección:** se usa `literal_column("'month'")`.
+- **Hora de Perú:** Lambda corre en UTC. De 7 p. m. a medianoche, «Hoy» y las ventas de esas horas caían en el día siguiente.
+  - Ahora los períodos usan la fecha y la hora de Lima (`_hoy()`, fechas con `tzinfo=America/Lima`).
+  - Se agrupa por día y por mes en hora de Lima (`_local()`).
+  - «Generado el…» de los PDF también va en hora de Lima.
+- Prueba: `tests/test_reportes_dashboard_v2.py` (los 4 dashboards × 3 períodos, PDF/Excel y una venta de las 9 p. m. que debe contar hoy).
 ## 2. Pipeline backend (`.github/workflows/deploy-caseritoai.yml`)
 
 | # | Cambio | Por qué |
