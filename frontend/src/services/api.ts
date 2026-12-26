@@ -291,7 +291,11 @@ export const comprasApi = {
     api.post('/compras/importar-excel', archivoForm('archivo', archivo, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'),
       { headers: { 'Content-Type': 'multipart/form-data' }, timeout: 120000 }),
   confirmarLote: (data: { compras: any[]; pagos: any[] }) => api.post('/compras/lote', data, { timeout: 120000 }),
-  interpretarVoz: (data: { audio_base64?: string; texto?: string }) => api.post('/compras/voz/interpretar', data, { timeout: 90000 }),
+  interpretarVoz: (data: { audio_base64?: string; texto?: string; proveedor_id?: string | null }) =>
+    api.post('/compras/voz/interpretar', data, { timeout: 90000 }),
+  /** [v2.2] Datos del producto y de su última compra (para llenar la línea sola). */
+  ultimaCompra: (productoId: string, proveedorId?: string | null) =>
+    api.get(`/compras/productos/${productoId}/ultima-compra`, { params: proveedorId ? { proveedor_id: proveedorId } : {} }),
   servicioDocumentos: () => api.get('/compras/documentos/servicio'),
   solicitarDocumentos: (mensaje?: string) => api.post('/compras/documentos/solicitar', { mensaje }),
   leerDocumento: (archivo: { uri: string; name: string; mimeType?: string }, proveedorId?: string) =>

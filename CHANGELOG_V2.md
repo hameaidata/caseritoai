@@ -434,6 +434,14 @@ Solo en fiados a clientes (`MovimientoScreen.tsx`, lógica en `src/utils/validar
 
 ---
 
+## 1.21 Registro manual de compras más simple — v2.2
+
+- **Producto que ya existe:** en cada línea se escribe el nombre y aparecen los productos del inventario al instante. Al elegir uno se llena solo con su **última compra** (de ese proveedor si la hay): presentación, unidades por caja, costo, código del proveedor. Se ve el stock, el precio de venta y el costo actual. Nuevo endpoint `GET /compras/productos/{id}/ultima-compra?proveedor_id=` (`compras_service.ultima_compra_producto`).
+- **Producto nuevo:** "Es nuevo: crear «…»" abre un formulario por pasos con ayuda en cada campo (nombre → ¿cómo llegó? → unidades por caja → cuántas llegaron → precio por cada una). El código, la descripción de la boleta y el tipo de línea quedan en "Más detalles".
+- **Precio de venta al guardar (siempre):** antes de guardar, `RevisionPrecios` muestra cada producto con el costo nuevo, el anterior, el precio actual y la ganancia. Opciones: **Conservar** o **Cambiar** (con un precio sugerido que mantiene el margen y botones ±0.10). El precio elegido viaja en `precio_venta` de la línea y `aplicar_precio` lo pone en el producto con su historial, así que se usa desde ya en ventas y fiados.
+- **Voz:** "Dictar productos" **agrega** líneas a lo ya escrito, sin borrar nada. Envía el `proveedor_id` y el prompt pone primero los productos que más se le compran a ese proveedor. Hay reglas de dictado (cajas ×24, precio por caja o total, kilos), y si falta el precio no se inventa. Lo que no se dijo (unidades por caja, código, precio) se completa con la última compra y se avisa. Si no se reconoce el producto, se usa el mismo emparejamiento de la voz de ventas.
+- Pruebas: `tests/test_compras_registro_v2.py`.
+
 ## 2. Pipeline backend (`.github/workflows/deploy-caseritoai.yml`)
 
 | # | Cambio | Por qué |

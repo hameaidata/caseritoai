@@ -20,6 +20,7 @@ from app.db.base import get_db
 from app.middleware.suscripcion import registrar_operacion, verificar_limite_operacion
 from app.models.proveedor import MovimientoProveedor, ProductoProveedor, Proveedor, TipoMovimientoProveedor
 from app.models.usuario import Usuario
+from app.models.inventario import Producto
 from app.schemas.compras import (AgregarLineas, AsociarLinea, BorradorCompra, CompraCreate, CompraResponse,
                                  ConfigCompras, CostoProveedor, CuentasPorPagar, EstadoCuenta,
                                  EstadoInventarioRequest, LoteCompras, PagoCreate, PagoResponse, Pendientes,
@@ -214,12 +215,20 @@ async def importar_excel(archivo: UploadFile = File(...), u: Usuario = Depends(g
 
 # ── Voz y documentos ─────────────────────────────────────────────────────────
 
+class VozCompraRequest(VozRequest):
+    proveedor_id: Optional[UUID] = None      # [v2.2] proveedor ya elegido: mejora el reconocimiento
+
+
 @router.post("/voz/interpretar", response_model=BorradorCompra, dependencies=ADMIN)
-async def voz(data: VozRequest, u: Usuario = Depends(get_current_usuario), db: AsyncSession = Depends(get_db)):
+async def voz(data: VozCompraRequest, u: Usuario = Depends(get_current_usuario), db: AsyncSession = Depends(get_db)):
     if not (data.audio_base64 or data.texto):
         raise HTTPException(422, "Envía el audio o el texto")
+    proveedor_id = None
+    if data.proveedor_id:
+        proveedor_id = (await db.execute(select(Proveedor.id).where(
+            Proveedor.id == data.proveedor_id, Proveedor.negocio_id == u.negocio_id))).scalar_one_or_none()
     try:
-        return await compras_ia.interpretar_voz(db, u, data.audio_base64, data.texto)
+        return await compras_ia.interpretar_voz(db, u, data.audio_base64, data.texto, proveedor_id)
     except HTTPException:
         raise
     except Exception as e:
@@ -263,6 +272,23 @@ async def revisar_borrador(data: BorradorCompra, u: Usuario = Depends(get_curren
     """Vuelve a reconocer proveedor y productos (p. ej. tras cambiar el proveedor en el formulario)."""
     data.avisos = []
     return await svc.completar_borrador(db, u, data)
+
+
+@router.get("/productos/{producto_id}/ultima-compra", dependencies=ADMIN)
+async def ultima_compra(producto_id: UUID, proveedor_id: Optional[UUID] = None,
+                        u: Usuario = Depends(get_current_usuario), db: AsyncSession = Depends(get_db)):
+    """[v2.2] Para llenar solo la línea de compra: datos del producto y de su última compra."""
+    p = (await db.execute(select(Producto).where(Producto.id == producto_id,
+                                                 Producto.negocio_id == u.negocio_id))).scalar_one_or_none()
+    if not p:
+        raise HTTPException(404, "Producto no encontrado")
+    return {
+        "producto": {"id": str(p.id), "nombre": p.nombre, "codigo": p.codigo, "unidad_venta": p.unidad_venta.value,
+                     "unidad_compra": p.unidad_compra.value, "factor_conversion": float(p.factor_conversion or 1),
+                     "precio_venta": float(p.precio_venta or 0), "precio_pendiente": bool(p.precio_pendiente),
+                     "costo_promedio": float(p.costo_promedio or 0), "stock_actual": float(p.stock_actual or 0)},
+        "ultima": await svc.ultima_compra_producto(db, u.negocio_id, p.id, proveedor_id),
+    }
 
 
 @router.get("/productos/{producto_id}/proveedores", response_model=list[CostoProveedor], dependencies=ADMIN)

@@ -863,6 +863,37 @@ async def estado_cuenta(db, negocio_id, proveedor_id, desde: date | None, hasta:
 
 # ── Borradores (Excel, voz, XML, foto/PDF) ──────────────────────────────────
 
+async def ultima_compra_producto(db, negocio_id, producto_id, proveedor_id=None) -> dict | None:
+    """[v2.2] Lo que se sabe de la última compra de un producto (de este proveedor si la hay;
+    si no, de cualquiera): presentación, unidades por presentación, costo, código del proveedor."""
+    base = (select(DetalleCompra, MovimientoProveedor.fecha_emision, Proveedor.nombre)
+            .join(MovimientoProveedor, MovimientoProveedor.id == DetalleCompra.movimiento_id)
+            .join(Proveedor, Proveedor.id == MovimientoProveedor.proveedor_id)
+            .where(DetalleCompra.negocio_id == negocio_id, DetalleCompra.producto_id == producto_id,
+                   MovimientoProveedor.eliminado == False)  # noqa: E712
+            .order_by(MovimientoProveedor.fecha_emision.desc(), MovimientoProveedor.created_at.desc()).limit(1))
+    fila = None
+    if proveedor_id:
+        fila = (await db.execute(base.where(MovimientoProveedor.proveedor_id == proveedor_id))).first()
+    mismo_proveedor = fila is not None
+    if not fila:
+        fila = (await db.execute(base)).first()
+    codigo = None
+    if proveedor_id:
+        codigo = (await db.execute(select(ProductoProveedor.codigo_proveedor).where(
+            ProductoProveedor.proveedor_id == proveedor_id, ProductoProveedor.producto_id == producto_id))).scalar_one_or_none()
+    if not fila:
+        return {"codigo_proveedor": codigo} if codigo else None
+    det, fecha, prov_nombre = fila
+    return {
+        "fecha": fecha.isoformat() if fecha else None, "proveedor": prov_nombre, "mismo_proveedor": mismo_proveedor,
+        "presentacion": det.presentacion, "unidad_compra": det.unidad_compra,
+        "cantidad": float(det.cantidad_compra or 0), "factor": float(det.factor_conversion or 1),
+        "costo_presentacion": float(det.costo_unitario_compra or 0), "costo_unidad": float(det.costo_unitario_stock or 0),
+        "codigo_proveedor": codigo or det.codigo_proveedor, "descripcion": det.descripcion,
+    }
+
+
 async def completar_borrador(db, usuario, b: BorradorCompra) -> BorradorCompra:
     """Reconoce el proveedor y los productos y avisa si el comprobante ya existe."""
     pais = await pais_negocio(db, usuario.negocio_id)
@@ -902,13 +933,39 @@ async def completar_borrador(db, usuario, b: BorradorCompra) -> BorradorCompra:
     por_id = {p.id: p for p in productos}
     cfg = await config_compras(db, usuario.negocio_id)
     nuevos = pendientes = perdida = 0
+    catalogo_voz = None
     for l in b.lineas:
         if l.producto_id and l.producto_id not in por_id:
             l.producto_id = None
         if not l.producto_id and l.destino not in ("NO_INVENTARIO", "NUEVO"):
             l.producto_id = await sugerir_producto(db, usuario.negocio_id, b.proveedor_id, l.codigo_proveedor,
                                                    l.descripcion, productos)
+            if not l.producto_id and b.origen == "VOZ":
+                # [v2.2] el mismo emparejamiento de la voz de ventas (apodos, presentaciones 1 kg / 5 kg)
+                from app.services.voz_ventas import catalogo as _catalogo, emparejar as _emparejar
+                if catalogo_voz is None:
+                    catalogo_voz = await _catalogo(db, usuario.negocio_id)
+                prod_voz, puntaje, _ = _emparejar(l.descripcion, catalogo_voz)
+                if prod_voz and puntaje >= 60:
+                    l.producto_id = prod_voz.id
         p = por_id.get(l.producto_id) if l.producto_id else None
+        if p and b.origen == "VOZ" and (l.factor is None or not l.costo_unitario or not l.codigo_proveedor):
+            # [v2.2] lo que no se dictó se toma de la última compra de ese producto
+            ultima = await ultima_compra_producto(db, usuario.negocio_id, p.id, b.proveedor_id)
+            if l.factor is None:
+                l.factor = (ultima or {}).get("factor") or float(p.factor_conversion or 1)
+            if not l.presentacion and ultima and ultima.get("presentacion"):
+                l.presentacion = ultima["presentacion"]
+            if not l.codigo_proveedor and ultima and ultima.get("codigo_proveedor"):
+                l.codigo_proveedor = ultima["codigo_proveedor"]
+            if not l.costo_unitario and ultima and ultima.get("costo_presentacion"):
+                l.costo_unitario = round(ultima["costo_presentacion"], 4)
+                b.avisos.append(f"{p.nombre}: no se dijo el precio; se usó el de la última compra "
+                                f"({ultima['costo_presentacion']:.2f}). Revísalo.")
+        if l.factor is None and b.origen == "VOZ":
+            l.factor = 1
+        if not l.costo_unitario and b.origen == "VOZ":
+            b.avisos.append(f"Falta el precio de «{l.descripcion}»: escríbelo antes de guardar.")
         if p:
             l.destino = l.destino if l.destino in ("INVENTARIO", "YA_INGRESADO") else "INVENTARIO"
             l.producto_nombre, l.unidad_venta = p.nombre, p.unidad_venta.value

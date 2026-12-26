@@ -23,7 +23,10 @@ import { useCompraBorrador } from '../../store/compraBorradorStore';
 import { BotonVoz } from '../../components/common/BotonVoz';
 import { Chips } from '../../components/compras/Chips';
 import { useCatalogos } from '../../components/compras/useCatalogos';
-import { SelectorProducto } from '../../components/compras/SelectorProducto';
+import { SelectorProducto, ProductoElegido } from '../../components/compras/SelectorProducto';
+import { BuscadorProductoLinea } from '../../components/compras/BuscadorProductoLinea';
+import { RevisionPrecios, ItemPrecio, DecisionesPrecio } from '../../components/compras/RevisionPrecios';
+import { PRESENTACIONES, pluralDe, presentacionDe } from '../../utils/preciosCompra';
 import { SelectorProveedor, ProveedorElegido } from '../../components/compras/SelectorProveedor';
 import { Colors, Typography, Spacing, Radius, moderateScale, Shadow } from '../../theme';
 import { mensajeErrorApi } from '../../utils/mensajeErrorApi';
@@ -47,12 +50,19 @@ interface LineaForm {
   cantidad: string;
   factor: string;
   costo: string;
+  // [v2.2] registro simple
+  stock: number | null;
+  ultima: string | null;          // "Última compra: 2 cajas ×24 a S/36 · 12/12"
+  buscar: string;                 // texto del buscador de la línea
+  detalles: boolean;              // "Más detalles" abierto
+  pregunta_factor: boolean;       // producto nuevo en caja/paquete: preguntar cuántas trae
 }
 
 const nuevaLinea = (destino: Destino = 'NUEVO'): LineaForm => ({
   key: Math.random().toString(36).slice(2), destino, precio: '', precio_actual: null, costo_actual: null,
   nombre_producto: '', producto_id: null, producto_nombre: null, codigo_proveedor: '',
   descripcion: '', presentacion: '', cantidad: '1', factor: '1', costo: '',
+  stock: null, ultima: null, buscar: '', detalles: false, pregunta_factor: false,
 });
 
 const txt = (n: number | null | undefined) => (n === null || n === undefined ? '' : String(n));
@@ -69,7 +79,6 @@ export default function NuevaCompraScreen() {
   const tomarBorrador = useCompraBorrador((s) => s.tomar);
   const [cfg, setCfg] = useState<ConfigCompras>({ alerta_perdida: true, productos_nuevos: 'BLOQUEADOS', pedir_precio: true });
   useEffect(() => { comprasApi.configuracion().then((r) => setCfg(r.data)).catch(() => {}); }, []);
-  const destinoNuevo: Destino = cfg.productos_nuevos === 'PREGUNTAR' ? 'PENDIENTE' : 'NUEVO';
 
   const [proveedor, setProveedor] = useState<ProveedorElegido | null>(
     params.proveedorId ? { id: params.proveedorId, nombre: params.proveedorNombre || 'Proveedor', dias_credito: Number(params.diasCredito || 0) } : null);
@@ -102,6 +111,16 @@ export default function NuevaCompraScreen() {
   const extranjera = monedaActual !== monedaLocal;
 
   // Borrador que llega de la voz, el XML/foto o el Excel
+  const lineasDeBorrador = (b: BorradorCompra): LineaForm[] => (b.lineas || []).map((l) => ({
+    ...nuevaLinea(), destino: (l.destino || (l.producto_id ? 'INVENTARIO' : 'PENDIENTE')) as Destino,
+    producto_id: l.producto_id || null, producto_nombre: l.producto_nombre || (l.producto_id ? '(reconocido)' : null),
+    precio_actual: l.precio_venta_actual ?? null, costo_actual: l.costo_actual ?? null, precio: txt(l.precio_venta),
+    nombre_producto: l.nombre_producto || '',
+    codigo_proveedor: l.codigo_proveedor || '', descripcion: l.descripcion, presentacion: l.presentacion || '',
+    cantidad: txt(l.cantidad), factor: txt(l.factor ?? 1), costo: l.costo_unitario ? txt(l.costo_unitario) : '',
+    buscar: l.producto_id ? '' : l.descripcion,
+  }));
+
   const aplicarBorrador = (b: BorradorCompra) => {
     if (b.proveedor_id) setProveedor({ id: b.proveedor_id, nombre: b.proveedor?.nombre || proveedor?.nombre || 'Proveedor', ruc: b.proveedor?.ruc });
     else if (b.proveedor) setProveedor({ nombre: b.proveedor.nombre, ruc: b.proveedor.ruc });
@@ -121,14 +140,7 @@ export default function NuevaCompraScreen() {
     setTranscripcion(b.transcripcion_voz || null);
     setAvisos(b.avisos || []);
     setYaRegistrada(b.ya_registrada_id || null);
-    setLineas((b.lineas || []).map((l) => ({
-      ...nuevaLinea(), destino: (l.destino || (l.producto_id ? 'INVENTARIO' : 'PENDIENTE')) as Destino,
-      producto_id: l.producto_id || null, producto_nombre: l.producto_nombre || (l.producto_id ? '(reconocido)' : null),
-      precio_actual: l.precio_venta_actual ?? null, costo_actual: l.costo_actual ?? null, precio: txt(l.precio_venta),
-      nombre_producto: l.nombre_producto || '',
-      codigo_proveedor: l.codigo_proveedor || '', descripcion: l.descripcion, presentacion: l.presentacion || '',
-      cantidad: txt(l.cantidad), factor: txt(l.factor ?? 1), costo: txt(l.costo_unitario),
-    })));
+    setLineas(lineasDeBorrador(b));
   };
 
   useEffect(() => {
@@ -157,6 +169,51 @@ export default function NuevaCompraScreen() {
   const cambiarLinea = (key: string, cambios: Partial<LineaForm>) =>
     setLineas((ls) => ls.map((l) => (l.key === key ? { ...l, ...cambios } : l)));
 
+  // [v2.2] Producto del inventario elegido: se llena todo con su última compra
+  const elegirProducto = async (key: string, p: ProductoElegido) => {
+    const previa = lineas.find((x) => x.key === key);
+    const yaTraiaDatos = !!previa?.costo;                      // vino del documento o del dictado: no se pisa
+    const base: Partial<LineaForm> = {
+      producto_id: p.id, producto_nombre: p.nombre, buscar: '',
+      destino: previa?.destino === 'YA_INGRESADO' ? 'YA_INGRESADO' : 'INVENTARIO',
+      precio_actual: p.precio_pendiente ? null : Number(p.precio_venta || 0) || null,
+      costo_actual: Number(p.costo_promedio || 0) || null, stock: Number(p.stock_actual || 0),
+      descripcion: previa?.descripcion || p.nombre,
+      factor: previa && previa.factor !== '1' ? previa.factor : String(p.factor_conversion || 1),
+    };
+    cambiarLinea(key, base);
+    try {
+      const { data } = await comprasApi.ultimaCompra(p.id, proveedor?.id);
+      const u = data?.ultima;
+      const prod = data?.producto;
+      const cambios: Partial<LineaForm> = {};
+      if (prod) {
+        cambios.stock = prod.stock_actual;
+        cambios.precio_actual = prod.precio_pendiente ? null : prod.precio_venta || null;
+        cambios.costo_actual = prod.costo_promedio || null;
+      }
+      if (u?.fecha) {
+        const fecha = isoAFecha(u.fecha).slice(0, 5);
+        const pres = u.factor > 1 ? `${pluralDe(u.presentacion || u.unidad_compra)} ×${u.factor}` : pluralDe(u.presentacion);
+        cambios.ultima = `Última compra${u.mismo_proveedor ? '' : ` (a ${u.proveedor})`}: ${u.cantidad} ${pres} a ${dinero(u.costo_presentacion, cat)} c/u · ${fecha}`;
+        if (!yaTraiaDatos) {
+          cambios.factor = String(u.factor || 1);
+          cambios.presentacion = u.presentacion || (u.factor > 1 ? u.unidad_compra : '');
+          cambios.costo = u.costo_presentacion ? String(Math.round(u.costo_presentacion * 100) / 100) : '';
+          if (u.mismo_proveedor && u.descripcion) cambios.descripcion = u.descripcion;
+        }
+      }
+      if (u?.codigo_proveedor && !previa?.codigo_proveedor) cambios.codigo_proveedor = u.codigo_proveedor;
+      cambiarLinea(key, cambios);
+    } catch { /* sin conexión: queda con los datos del inventario */ }
+  };
+
+  const crearNuevo = (key: string, nombre: string) =>
+    cambiarLinea(key, { destino: 'NUEVO', nombre_producto: nombre, descripcion: nombre, buscar: '', producto_id: null,
+                        producto_nombre: null, precio_actual: null, costo_actual: null, stock: null, ultima: null });
+
+  const agregarLinea = () => setLineas((ls) => [...ls, nuevaLinea('INVENTARIO')]);
+
   // ── Plantilla Excel ────────────────────────────────────────────────────
   const descargarPlantilla = async () => {
     try {
@@ -172,9 +229,27 @@ export default function NuevaCompraScreen() {
   const procesarVoz = async (audio: string) => {
     setProcesando('Entendiendo el dictado…');
     try {
-      const r = await comprasApi.interpretarVoz({ audio_base64: audio });
-      aplicarBorrador({ ...r.data, proveedor_id: r.data.proveedor_id || proveedor?.id });
-      Toast.show({ type: 'success', text1: 'Revisa los datos', text2: 'Corrige lo necesario y guarda' });
+      const r = await comprasApi.interpretarVoz({ audio_base64: audio, proveedor_id: proveedor?.id || null });
+      const b: BorradorCompra = { ...r.data, proveedor_id: r.data.proveedor_id || proveedor?.id };
+      const yaHayDatos = lineas.length > 0 || !!proveedor;
+      if (!yaHayDatos || agregarA) {
+        if (agregarA) setLineas((ls) => [...ls, ...lineasDeBorrador(b)]);
+        else aplicarBorrador(b);
+      } else {
+        // [v2.2] lo dictado se SUMA a lo que ya se escribió (no borra nada)
+        if (!proveedor && (b.proveedor_id || b.proveedor)) setProveedor(b.proveedor_id
+          ? { id: b.proveedor_id, nombre: b.proveedor?.nombre || 'Proveedor' } : { nombre: b.proveedor!.nombre, ruc: b.proveedor!.ruc });
+        if (!serie && b.serie) setSerie(b.serie);
+        if (!numero && b.numero) setNumero(b.numero);
+        if (b.condicion === 'CREDITO') setCondicion('CREDITO');
+        setLineas((ls) => [...ls.filter((l) => l.producto_id || l.descripcion || l.buscar || l.costo), ...lineasDeBorrador(b)]);
+        setAvisos(b.avisos || []);
+        setTranscripcion(b.transcripcion_voz || null);
+        if (origen === 'MANUAL') setOrigen('VOZ');
+      }
+      const n = (b.lineas || []).length;
+      Toast.show({ type: n ? 'success' : 'info', text1: n ? `${n} producto(s) dictado(s)` : 'No se entendieron productos',
+        text2: n ? 'Revisa cantidades y precios' : 'Di cantidad, producto y precio. Ej: 2 cajas de Inca Kola a 36 soles' });
     } catch (e: any) {
       if (e?.response?.status !== 402) Toast.show({ type: 'error', text1: mensajeErrorApi(e, 'No se pudo interpretar el dictado') });
     } finally { setProcesando(null); }
@@ -251,12 +326,13 @@ export default function NuevaCompraScreen() {
   const guardar = async () => {
     for (const l of lineas) {
       if ((l.destino === 'INVENTARIO' || l.destino === 'YA_INGRESADO') && !l.producto_id)
-        return Alert.alert('Productos', `Elige a qué producto de tu inventario corresponde "${l.descripcion || 'la línea'}".`);
+        return Alert.alert('Productos', `Elige el producto de tu inventario o tócalo como nuevo: "${l.buscar || l.descripcion || 'línea sin producto'}".`);
       if (l.destino === 'NUEVO' && !(l.nombre_producto || l.descripcion).trim())
         return Alert.alert('Productos', 'Escribe el nombre del producto nuevo.');
       if (l.precio.trim() && !(aNumero(l.precio)! > 0)) return Alert.alert('Precio de venta', `Revisa el precio de "${l.descripcion}".`);
     }
-    if (agregarA) return enviarLineas();
+    if (agregarA && !lineas.length) return Alert.alert('Productos', 'Agrega al menos un producto.');
+    if (agregarA) return revisarPrecios(() => (d) => enviarLineas(d));
     if (!proveedor) return Alert.alert('Falta el proveedor', 'Elige o escribe el proveedor de esta compra.');
     const fEmision = fechaAISO(emision);
     if (!fEmision) return Alert.alert('Fecha de emisión', 'Escríbela como día/mes/año, por ejemplo 29/11/2026.');
@@ -270,14 +346,27 @@ export default function NuevaCompraScreen() {
     if (!totalNum || totalNum <= 0) return Alert.alert('Total', 'Escribe el total del comprobante o agrega los productos.');
     if (extranjera && !(aNumero(tc)! > 0)) return Alert.alert('Tipo de cambio', `Indica el tipo de cambio de ${monedaActual} a ${monedaLocal}.`);
 
-    const confirmar = () => enviar(fEmision, fVence);
+    const confirmar = () => revisarPrecios(() => (d) => enviar(fEmision, fVence, d));
     if (porAsociar > 0) {
       Alert.alert('Productos sin decidir', `${porAsociar} producto(s) no tienen destino: se guardan pero no suben el stock. Puedes decidirlo después en el detalle de la compra.`,
         [{ text: 'Revisar', style: 'cancel' }, { text: 'Guardar igual', onPress: confirmar }]);
     } else confirmar();
   };
 
-  const enviar = async (fEmision: string, fVence: string | null) => {
+  // [v2.2] Siempre se pregunta el precio de venta antes de guardar
+  const [revision, setRevision] = useState<{ items: ItemPrecio[]; seguir: (d: DecisionesPrecio) => void } | null>(null);
+  const revisarPrecios = (hacer: () => (d: DecisionesPrecio) => void) => {
+    const items: ItemPrecio[] = lineas.filter((l) => l.destino === 'INVENTARIO' || l.destino === 'NUEVO').map((l) => ({
+      key: l.key, nombre: l.destino === 'NUEVO' ? (l.nombre_producto || l.descripcion) : (l.producto_nombre && l.producto_nombre !== '(reconocido)' ? l.producto_nombre : l.descripcion),
+      nuevo: l.destino === 'NUEVO', costoUnidad: Math.round(costoUnidad(l) * 10000) / 10000,
+      costoAnterior: l.costo_actual, precioActual: l.precio_actual, precioEscrito: aNumero(l.precio),
+    }));
+    const seguir = hacer();
+    if (!items.length) return seguir({});
+    setRevision({ items, seguir });
+  };
+
+  const enviar = async (fEmision: string, fVence: string | null, precios: DecisionesPrecio) => {
     setGuardando(true);
     try {
       const body = {
@@ -287,7 +376,7 @@ export default function NuevaCompraScreen() {
         fecha_vencimiento: fVence, total: totalNum, impuesto: impuesto ?? undefined,
         medio_pago: condicion === 'CONTADO' ? medio : null, numero_operacion: operacion.trim() || null,
         descripcion: descripcion.trim() || null, origen, transcripcion_voz: transcripcion,
-        lineas: lineasBody(),
+        lineas: lineasBody(precios),
       };
       const r = await comprasApi.registrar(body);
       Toast.show({ type: 'success', text1: 'Compra registrada', text2: `${r.data.comprobante} · ${dinero(r.data.total, cat)}` });
@@ -297,12 +386,12 @@ export default function NuevaCompraScreen() {
     } finally { setGuardando(false); }
   };
 
-  const lineasBody = () => lineas.map((l) => ({
+  const lineasBody = (precios: DecisionesPrecio) => lineas.map((l) => ({
     destino: l.destino, producto_id: l.destino === 'INVENTARIO' || l.destino === 'YA_INGRESADO' ? l.producto_id : null,
     codigo_proveedor: l.codigo_proveedor.trim() || null,
     descripcion: (l.descripcion || l.nombre_producto || l.producto_nombre || '-').trim(), presentacion: l.presentacion.trim() || null,
     cantidad: aNumero(l.cantidad), factor: aNumero(l.factor) || 1, costo_unitario: aNumero(l.costo),
-    precio_venta: l.destino !== 'NO_INVENTARIO' && aNumero(l.precio) ? aNumero(l.precio) : null,
+    precio_venta: l.key in precios ? precios[l.key] : null,
     nombre_producto: l.destino === 'NUEVO' ? (l.nombre_producto || l.descripcion).trim() : null,
   }));
 
@@ -317,11 +406,10 @@ export default function NuevaCompraScreen() {
     } else irDetalle();
   };
 
-  const enviarLineas = async () => {
-    if (!lineas.length) return Alert.alert('Productos', 'Agrega al menos un producto.');
+  const enviarLineas = async (precios: DecisionesPrecio) => {
     setGuardando(true);
     try {
-      const r = await comprasApi.agregarLineas(agregarA!, lineasBody());
+      const r = await comprasApi.agregarLineas(agregarA!, lineasBody(precios));
       Toast.show({ type: 'success', text1: 'Productos agregados', text2: 'El inventario ya se actualizó' });
       despuesDeGuardar(r.data);
     } catch (e: any) {
@@ -362,13 +450,16 @@ export default function NuevaCompraScreen() {
           <View style={styles.rapido}>
             <View style={styles.rapidoItem}>
               <BotonVoz onAudioReady={procesarVoz} disabled={!!procesando} onError={(m) => Toast.show({ type: 'error', text1: m })} />
-              <Text style={styles.rapidoTexto}>Dictar compra</Text>
+              <Text style={styles.rapidoTexto}>Dictar productos</Text>
             </View>
             <TouchableOpacity style={styles.rapidoItem} onPress={leerDocumento} disabled={!!procesando}>
               <View style={styles.rapidoIcono}><Ionicons name="document-attach-outline" size={26} color={Colors.primary} /></View>
               <Text style={styles.rapidoTexto}>Leer comprobante</Text>
             </TouchableOpacity>
           </View>
+          <Text style={[styles.ayuda, { textAlign: 'center' }]}>
+            🎤 Mantén presionado y di cantidad, producto y precio. Ej: «2 cajas de Inca Kola de 500 a 36 soles la caja y 5 kilos de azúcar a 4.20». Se agregan a la lista para que los revises.
+          </Text>
           {procesando && <View style={styles.procesando}><ActivityIndicator color={Colors.primary} /><Text style={styles.ayuda}>{procesando}</Text></View>}
 
           {(avisos.length > 0 || yaRegistrada) && (
@@ -425,70 +516,135 @@ export default function NuevaCompraScreen() {
 
           <View style={styles.encabezadoLineas}>
             <Text style={styles.seccion}>Productos ({lineas.length})</Text>
-            <TouchableOpacity onPress={() => setLineas((ls) => [...ls, nuevaLinea(destinoNuevo)])}><Text style={styles.link}>+ Agregar producto</Text></TouchableOpacity>
+            <TouchableOpacity onPress={agregarLinea}><Text style={styles.link}>+ Agregar producto</Text></TouchableOpacity>
           </View>
           {lineas.length === 0 && <Text style={styles.ayuda}>{agregarA ? 'Toca "+ Agregar producto".' : 'Opcional: agrega lo que llegó para que suba el stock y quede en el kárdex con este proveedor. Sin productos, la compra queda en "Compras sin productos" para completarla después.'}</Text>}
           {lineas.map((l, i) => {
             const cu = costoUnidad(l);
-            const precioRef = aNumero(l.precio) || l.precio_actual || 0;
-            const perdida = cfg.alerta_perdida && (l.destino === 'INVENTARIO' || l.destino === 'NUEVO') && precioRef > 0 && cu >= precioRef;
-            const conProducto = l.destino === 'INVENTARIO' || l.destino === 'YA_INGRESADO';
+            const conProducto = (l.destino === 'INVENTARIO' || l.destino === 'YA_INGRESADO') && !!l.producto_id;
+            const buscando = !l.producto_id && (l.destino === 'INVENTARIO' || l.destino === 'YA_INGRESADO' || l.destino === 'PENDIENTE');
+            const pres = presentacionDe(l.presentacion);
+            const singular = pres ? (pres.valor === '' ? 'unidad' : pres.valor === 'KG' ? 'kilo' : pres.texto.toLowerCase())
+              : (l.presentacion || 'unidad').toLowerCase();
+            const factorN = aNumero(l.factor) || 1;
+            const entran = (aNumero(l.cantidad) || 0) * factorN;
+            const perdida = cfg.alerta_perdida && l.destino === 'INVENTARIO' && !!l.precio_actual && cu > 0 && cu >= l.precio_actual;
+            const preguntarFactor = l.destino === 'NUEVO' && (l.pregunta_factor || (pres ? pres.factor === null : !!l.presentacion));
+            const titulo = buscando ? 'Buscar producto' : l.destino === 'NUEVO' ? 'Producto nuevo'
+              : l.destino === 'NO_INVENTARIO' ? 'No es mercadería' : (l.producto_nombre && l.producto_nombre !== '(reconocido)' ? l.producto_nombre : l.descripcion);
+            let paso = 1;
             return (
-            <View key={l.key} style={[styles.linea, l.destino === 'PENDIENTE' && styles.lineaPendiente, perdida && { borderColor: Colors.danger }]}>
+            <View key={l.key} style={[styles.linea, buscando && styles.lineaPendiente, perdida && { borderColor: Colors.danger }]}>
               <View style={styles.lineaCabecera}>
                 <Text style={styles.lineaNumero}>{i + 1}</Text>
-                <Text style={[styles.lineaProducto, { flex: 1 }]} numberOfLines={2}>{l.descripcion || 'Producto'}</Text>
+                <Text style={[styles.lineaProducto, { flex: 1 }]} numberOfLines={2}>{titulo}</Text>
                 <TouchableOpacity onPress={() => setLineas((ls) => ls.filter((x) => x.key !== l.key))}>
                   <Ionicons name="trash-outline" size={18} color={Colors.danger} />
                 </TouchableOpacity>
               </View>
-              <Chips scroll opciones={DESTINOS.map((d) => ({ valor: d.valor, texto: d.texto }))} valor={l.destino === 'PENDIENTE' ? null : l.destino}
-                onCambiar={(d) => cambiarLinea(l.key, { destino: d })} />
-              {l.destino === 'PENDIENTE' && <Text style={[styles.ayuda, { color: Colors.warning }]}>Elige qué hacer con este producto.</Text>}
+
+              {buscando && (
+                <>
+                  <BuscadorProductoLinea texto={l.buscar} onTexto={(t) => cambiarLinea(l.key, { buscar: t })}
+                    onElegir={(p) => elegirProducto(l.key, p)} onNuevo={(n) => crearNuevo(l.key, n)} onVerLista={() => setLineaProducto(l.key)}
+                    aviso={l.destino === 'PENDIENTE' && l.descripcion ? `No encontramos «${l.descripcion}» en tu inventario: búscalo con otro nombre o créalo como nuevo.` : null} />
+                  <TouchableOpacity onPress={() => cambiarLinea(l.key, { destino: 'NO_INVENTARIO', descripcion: l.buscar || l.descripcion, cantidad: '1', factor: '1' })}>
+                    <Text style={[styles.ayuda, { marginTop: Spacing.sm }]}>¿Es flete, bolsas u otro gasto? <Text style={styles.link}>No es mercadería</Text></Text>
+                  </TouchableOpacity>
+                </>
+              )}
+
               {conProducto && (
-                <TouchableOpacity style={styles.selectorProducto} onPress={() => setLineaProducto(l.key)}>
-                  <Ionicons name="cube-outline" size={18} color={l.producto_id ? Colors.primary : Colors.warning} />
-                  <Text style={[styles.lineaProducto, { flex: 1, color: l.producto_id ? Colors.textPrimary : Colors.warning }]}>
-                    {l.producto_id ? (l.producto_nombre && l.producto_nombre !== '(reconocido)' ? l.producto_nombre : `✓ ${l.descripcion}`) : 'Elegir producto de mi inventario'}
+                <View style={styles.productoCaja}>
+                  <Text style={styles.ayudaFuerte}>
+                    {l.stock !== null ? `Stock ${l.stock.toLocaleString('es-PE')} · ` : ''}
+                    {l.precio_actual ? `vende a ${dinero(l.precio_actual, cat)}` : 'sin precio de venta'}
+                    {l.costo_actual ? ` · costo ${dinero(l.costo_actual, cat)}` : ''}
                   </Text>
-                  <Ionicons name="chevron-forward" size={16} color={Colors.gray400} />
+                  {l.ultima ? <Text style={styles.ayudaChica}>🕘 {l.ultima}</Text> : <Text style={styles.ayudaChica}>Primera compra de este producto.</Text>}
+                  <TouchableOpacity onPress={() => cambiarLinea(l.key, { producto_id: null, producto_nombre: null, ultima: null, stock: null,
+                    destino: 'INVENTARIO', buscar: l.producto_nombre && l.producto_nombre !== '(reconocido)' ? l.producto_nombre : l.descripcion })}>
+                    <Text style={styles.link}>Cambiar producto</Text>
+                  </TouchableOpacity>
+                </View>
+              )}
+
+              {l.destino === 'NUEVO' && (
+                <>
+                  <Campo etiqueta={`${paso++}. Nombre del producto`} valor={l.nombre_producto}
+                    onCambiar={(v) => cambiarLinea(l.key, { nombre_producto: v, descripcion: l.descripcion && l.descripcion !== l.nombre_producto ? l.descripcion : v })}
+                    ayuda="Como lo vas a vender y buscar, con su tamaño. Ej: Inca Kola 500 ml" />
+                  <Text style={styles.label}>{paso++}. ¿Cómo llegó?</Text>
+                  <Chips scroll opciones={PRESENTACIONES.map((x) => ({ valor: x.valor || 'UND', texto: x.texto }))}
+                    valor={pres ? (pres.valor || 'UND') : null}
+                    onCambiar={(v) => {
+                      const x = PRESENTACIONES.find((pp) => (pp.valor || 'UND') === v)!;
+                      cambiarLinea(l.key, { presentacion: x.valor, pregunta_factor: x.factor === null,
+                        factor: x.factor !== null ? String(x.factor) : (l.factor === '1' ? '' : l.factor) });
+                    }} />
+                  <Text style={styles.ayudaChica}>Si llegó en caja o paquete, el stock sube en unidades sueltas.</Text>
+                  {preguntarFactor && (
+                    <Campo etiqueta={`${paso++}. ¿Cuántas unidades trae cada ${singular}?`} valor={l.factor} teclado="decimal-pad"
+                      onCambiar={(v) => cambiarLinea(l.key, { factor: v })} placeholder="24"
+                      ayuda={`Las que vendes sueltas. Ej: una ${singular} de Inca Kola 500 ml trae 24 botellas.`} />
+                  )}
+                </>
+              )}
+
+              {(conProducto || l.destino === 'NUEVO') && (
+                <>
+                  <View style={styles.fila}>
+                    <Campo etiqueta={`${l.destino === 'NUEVO' ? `${paso++}. ` : ''}¿Cuántas ${pluralDe(l.presentacion)} llegaron?`} valor={l.cantidad}
+                      onCambiar={(v) => cambiarLinea(l.key, { cantidad: v })} teclado="decimal-pad" ancho={0.5} />
+                    <Campo etiqueta={`${l.destino === 'NUEVO' ? `${paso++}. ` : ''}Precio por ${singular}`} valor={l.costo}
+                      onCambiar={(v) => cambiarLinea(l.key, { costo: v })} teclado="decimal-pad" ancho={0.5} placeholder="0.00" />
+                  </View>
+                  <Text style={styles.ayudaChica}>
+                    {conProducto && l.ultima ? 'Se llenó con la última compra: cámbialo si subió o bajó. ' : 'Lo que pagaste al proveedor por cada una. '}
+                    El precio de venta lo decides al guardar.
+                  </Text>
+                  <View style={[styles.resumen, perdida && { backgroundColor: Colors.dangerLight }]}>
+                    <Text style={styles.resumenTexto}>
+                      {l.destino === 'YA_INGRESADO' ? 'No mueve el stock' : `Entran ${entran.toLocaleString('es-PE')} unid.`}
+                      {cu > 0 ? ` · ${dinero(cu, cat)} c/u` : ''} · Subtotal {dinero((aNumero(l.cantidad) || 0) * (aNumero(l.costo) || 0), cat, monedaActual)}
+                    </Text>
+                    {perdida && <Text style={[styles.resumenTexto, { color: Colors.danger, fontWeight: '700' }]}>⚠ Cuesta más de lo que lo vendes ({dinero(l.precio_actual!, cat)}).</Text>}
+                  </View>
+                </>
+              )}
+
+              {l.destino === 'NO_INVENTARIO' && (
+                <View style={styles.fila}>
+                  <Campo etiqueta="¿Qué es?" valor={l.descripcion} onCambiar={(v) => cambiarLinea(l.key, { descripcion: v })} ancho={0.6} placeholder="Flete, bolsas…" />
+                  <Campo etiqueta="Monto" valor={l.costo} onCambiar={(v) => cambiarLinea(l.key, { costo: v, cantidad: '1' })} teclado="decimal-pad" ancho={0.4} placeholder="0.00" />
+                </View>
+              )}
+
+              {!buscando && (
+                <TouchableOpacity onPress={() => cambiarLinea(l.key, { detalles: !l.detalles })}>
+                  <Text style={[styles.link, { marginTop: 4 }]}>{l.detalles ? '▲ Menos detalles' : '▼ Más detalles (código, presentación, tipo)'}</Text>
                 </TouchableOpacity>
               )}
-              {l.destino === 'NUEVO' && (
-                <Campo etiqueta="Nombre del producto nuevo" valor={l.nombre_producto || l.descripcion} onCambiar={(v) => cambiarLinea(l.key, { nombre_producto: v })} />
-              )}
-              <Campo etiqueta="Descripción en la boleta" valor={l.descripcion} onCambiar={(v) => cambiarLinea(l.key, { descripcion: v })} />
-              <View style={styles.fila}>
-                <Campo etiqueta="Código prov." valor={l.codigo_proveedor} onCambiar={(v) => cambiarLinea(l.key, { codigo_proveedor: v })} ancho={0.5} />
-                <Campo etiqueta="Presentación" valor={l.presentacion} onCambiar={(v) => cambiarLinea(l.key, { presentacion: v })} placeholder="1 CAJA" ancho={0.5} />
-              </View>
-              <View style={styles.fila}>
-                <Campo etiqueta="Cantidad" valor={l.cantidad} onCambiar={(v) => cambiarLinea(l.key, { cantidad: v })} teclado="decimal-pad" ancho={0.33} />
-                <Campo etiqueta="Unid. c/u" valor={l.factor} onCambiar={(v) => cambiarLinea(l.key, { factor: v })} teclado="decimal-pad" ancho={0.27} />
-                <Campo etiqueta="Precio unit." valor={l.costo} onCambiar={(v) => cambiarLinea(l.key, { costo: v })} teclado="decimal-pad" ancho={0.4} />
-              </View>
-              <Text style={styles.lineaSubtotal}>
-                {l.destino === 'NO_INVENTARIO' || l.destino === 'YA_INGRESADO' ? 'No mueve el stock' : `Entran ${((aNumero(l.cantidad) || 0) * (aNumero(l.factor) || 1)).toLocaleString('es-PE')} unid.`} · Subtotal {dinero((aNumero(l.cantidad) || 0) * (aNumero(l.costo) || 0), cat, monedaActual)}
-              </Text>
-              {l.destino !== 'NO_INVENTARIO' && l.destino !== 'PENDIENTE' && (
-                <View style={styles.precioCaja}>
-                  <Text style={styles.ayuda}>
-                    Costo por unidad: {dinero(cu, cat)}{l.costo_actual ? ` (antes ${dinero(l.costo_actual, cat)})` : ''}
-                    {l.precio_actual ? ` · tu precio: ${dinero(l.precio_actual, cat)}` : ''}
-                  </Text>
-                  {cfg.pedir_precio && l.destino !== 'YA_INGRESADO' && (
-                    <Campo etiqueta={l.precio_actual ? 'Nuevo precio de venta por unidad (opcional)' : 'Precio de venta por unidad'}
-                      valor={l.precio} onCambiar={(v) => cambiarLinea(l.key, { precio: v })} teclado="decimal-pad"
-                      placeholder={l.precio_actual ? String(l.precio_actual) : (l.destino === 'NUEVO' ? 'Vacío = bloqueado hasta ponerlo' : '')} />
+              {!buscando && l.detalles && (
+                <View style={styles.detalles}>
+                  <Text style={styles.label}>¿Qué hacer con esta línea?</Text>
+                  <Chips scroll opciones={DESTINOS.map((d) => ({ valor: d.valor, texto: d.texto }))} valor={l.destino === 'PENDIENTE' ? null : l.destino}
+                    onCambiar={(d) => cambiarLinea(l.key, { destino: d, ...(d === 'NUEVO' && !l.nombre_producto ? { nombre_producto: l.descripcion } : {}) })} />
+                  <Campo etiqueta="Descripción en la boleta" valor={l.descripcion} onCambiar={(v) => cambiarLinea(l.key, { descripcion: v })}
+                    ayuda="Como aparece en el comprobante; ayuda a reconocerlo la próxima vez." />
+                  <View style={styles.fila}>
+                    <Campo etiqueta="Código del proveedor" valor={l.codigo_proveedor} onCambiar={(v) => cambiarLinea(l.key, { codigo_proveedor: v })} ancho={0.5} />
+                    <Campo etiqueta="Presentación" valor={l.presentacion} onCambiar={(v) => cambiarLinea(l.key, { presentacion: v })} placeholder="CAJA" ancho={0.5} />
+                  </View>
+                  {l.destino !== 'NO_INVENTARIO' && (
+                    <Campo etiqueta={`Unidades por ${singular}`} valor={l.factor} onCambiar={(v) => cambiarLinea(l.key, { factor: v })} teclado="decimal-pad"
+                      ayuda="Cuántas unidades sueltas entran al stock por cada una que llegó (1 si llegan sueltas)." />
                   )}
-                  {l.destino === 'NUEVO' && !aNumero(l.precio) && <Text style={[styles.ayuda, { color: Colors.warning }]}>🔒 Se crea bloqueado para la venta hasta que tenga precio.</Text>}
-                  {perdida && <Text style={[styles.ayuda, { color: Colors.danger, fontWeight: '700' }]}>⚠ Con este costo vendes a pérdida: revisa el precio.</Text>}
                 </View>
               )}
             </View>
             );
           })}
-
           {!agregarA && <>
           <Text style={styles.seccion}>Total</Text>
           <Campo etiqueta={lineas.length ? `Total del comprobante (suma: ${dinero(sumaLineas, cat, monedaActual)})` : 'Total del comprobante'}
@@ -517,23 +673,18 @@ export default function NuevaCompraScreen() {
           }
         }} />
       <SelectorProducto visible={!!lineaProducto} onCerrar={() => setLineaProducto(null)}
-        busquedaInicial={lineas.find((l) => l.key === lineaProducto)?.descripcion}
-        onElegir={(p) => {
-          const l = lineas.find((x) => x.key === lineaProducto);
-          cambiarLinea(lineaProducto!, {
-            producto_id: p.id, producto_nombre: p.nombre, descripcion: l?.descripcion || p.nombre,
-            factor: l && l.factor !== '1' ? l.factor : String(p.factor_conversion || 1),
-            destino: l?.destino === 'YA_INGRESADO' ? 'YA_INGRESADO' : 'INVENTARIO',
-            precio_actual: p.precio_pendiente ? null : Number(p.precio_venta || 0) || null, costo_actual: Number(p.costo_promedio || 0) || null,
-          });
-        }} />
+        busquedaInicial={(() => { const l = lineas.find((x) => x.key === lineaProducto); return l?.buscar || l?.descripcion; })()}
+        onElegir={(p) => elegirProducto(lineaProducto!, p)} />
+      <RevisionPrecios visible={!!revision} items={revision?.items || []} dinero={(n) => dinero(n, cat)}
+        onCancelar={() => setRevision(null)}
+        onConfirmar={(d) => { const seguir = revision!.seguir; setRevision(null); seguir(d); }} />
     </SafeAreaView>
   );
 }
 
-function Campo({ etiqueta, valor, onCambiar, placeholder, ancho, teclado, mayus }: {
+function Campo({ etiqueta, valor, onCambiar, placeholder, ancho, teclado, mayus, ayuda }: {
   etiqueta: string; valor: string; onCambiar: (v: string) => void; placeholder?: string; ancho?: number;
-  teclado?: 'default' | 'number-pad' | 'decimal-pad'; mayus?: boolean;
+  teclado?: 'default' | 'number-pad' | 'decimal-pad'; mayus?: boolean; ayuda?: string;
 }) {
   return (
     <View style={[{ marginBottom: Spacing.sm }, ancho ? { flex: ancho } : null]}>
@@ -541,6 +692,7 @@ function Campo({ etiqueta, valor, onCambiar, placeholder, ancho, teclado, mayus 
       <TextInput style={styles.input} value={valor} placeholder={placeholder}
         onChangeText={(v) => onCambiar(teclado === 'decimal-pad' ? soloDecimal(v) : teclado === 'number-pad' ? soloEntero(v) : v)}
         placeholderTextColor={Colors.gray400} keyboardType={teclado || 'default'} autoCapitalize={mayus ? 'characters' : 'sentences'} />
+      {ayuda ? <Text style={styles.ayudaChica}>{ayuda}</Text> : null}
     </View>
   );
 }
@@ -581,6 +733,12 @@ const styles = StyleSheet.create({
   lineaNumero: { width: 22, height: 22, borderRadius: 11, backgroundColor: Colors.gray100, textAlign: 'center', lineHeight: 22, fontSize: Typography.sm, color: Colors.textSecondary },
   lineaProducto: { fontSize: Typography.base, fontWeight: '600', color: Colors.textPrimary },
   lineaSubtotal: { fontSize: Typography.sm, color: Colors.textSecondary, textAlign: 'right' },
+  productoCaja: { backgroundColor: Colors.gray100, borderRadius: Radius.md, padding: Spacing.sm, marginBottom: Spacing.sm, gap: 2 },
+  ayudaFuerte: { fontSize: Typography.sm, color: Colors.textPrimary, fontWeight: '600' },
+  ayudaChica: { fontSize: Typography.xs ?? 12, color: Colors.textSecondary, marginTop: 2, marginBottom: 4 },
+  resumen: { backgroundColor: Colors.secondaryLight, borderRadius: Radius.sm, padding: Spacing.sm, marginTop: 4 },
+  resumenTexto: { fontSize: Typography.sm, color: Colors.textPrimary },
+  detalles: { marginTop: Spacing.sm, paddingTop: Spacing.sm, borderTopWidth: 1, borderTopColor: Colors.gray100 },
   guardar: { backgroundColor: Colors.primary, borderRadius: Radius.md, paddingVertical: Spacing.md, alignItems: 'center', marginTop: Spacing.lg },
   guardarTexto: { color: Colors.white, fontWeight: '700', fontSize: Typography.base },
 });

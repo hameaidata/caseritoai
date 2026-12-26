@@ -77,12 +77,17 @@ def borrador_desde_json(d: dict, origen: str) -> BorradorCompra:
             continue
         if pu is None and sub is not None:
             pu = sub / cant
-        if pu is None or pu < 0:
+        if pu is not None and pu < 0:
             continue
+        if pu is None:
+            if origen != "VOZ":
+                continue
+            pu = 0.0          # [v2.2] dictado sin precio: se completa con la última compra o se pide
         lineas.append(LineaCompra(codigo_proveedor=(str(l["codigo"])[:50] if l.get("codigo") else None),
                                   descripcion=(str(l.get("descripcion") or "-")[:300] or "-"),
                                   presentacion=(str(l["presentacion"])[:50] if l.get("presentacion") else None),
-                                  cantidad=cant, factor=_f(l.get("unidades_por_presentacion")) or 1,
+                                  # [v2.2] por voz, sin "unidades por caja" se completa con la última compra
+                                  cantidad=cant, factor=_f(l.get("unidades_por_presentacion")) or (None if origen == "VOZ" else 1),
                                   costo_unitario=round(pu, 4), subtotal=sub))
     emision = _fecha(d.get("fecha_emision")) or hoy()
     if emision > hoy() + timedelta(days=1):
@@ -106,21 +111,50 @@ def borrador_desde_json(d: dict, origen: str) -> BorradorCompra:
 
 # ── Voz ──────────────────────────────────────────────────────────────────────
 
-async def interpretar_voz(db, usuario, audio_base64: str | None, texto: str | None) -> BorradorCompra:
+_REGLAS_DICTADO = """
+El usuario DICTA la compra en voz alta, como habla en la bodega. Reglas del dictado:
+- "dos cajas de Inca Kola de 24 a 30 soles la caja" → cantidad=2, presentacion="CAJA", unidades_por_presentacion=24,
+  precio_unitario=30. La cantidad es el número de cajas/paquetes/sacos que llegaron; el precio es por cada una.
+- "tres paquetes de fideos por 15 soles" (precio total de la línea) → cantidad=3, subtotal=15, precio_unitario=5.
+- "cinco kilos de azúcar a 4.20" → cantidad=5, presentacion="KG", unidades_por_presentacion=1, precio_unitario=4.20.
+- Si no dice cuántas unidades trae cada caja/paquete, unidades_por_presentacion=null (el sistema usa la última compra).
+- Si no dice el precio de un producto, precio_unitario=null: NUNCA inventes un precio.
+- "de Distribuidora Lima", "a Gloria", "del proveedor X" es el proveedor. "al crédito"/"lo debo" = CREDITO.
+- La presentación del producto ("de 1 litro", "de 500 ml", "de 5 kilos") va en descripcion, no en cantidad.
+Si el producto se parece a uno de esta lista, usa ese nombre EXACTO en descripcion (los primeros son los que más
+se le compran a este proveedor): """
+
+
+async def interpretar_voz(db, usuario, audio_base64: str | None, texto: str | None,
+                          proveedor_id=None) -> BorradorCompra:
     from app.services.voz_service import completar_json, sesion_ia, transcribir_audio
+    from app.services.voz_ventas import contexto
+    from app.models.proveedor import DetalleCompra, MovimientoProveedor
+    from sqlalchemy import func as _func
     pais = await pais_negocio(db, usuario.negocio_id)
-    nombres = (await db.execute(select(Producto.nombre).where(Producto.negocio_id == usuario.negocio_id,
-                                                              Producto.activo == True)  # noqa: E712
-                                .order_by(Producto.nombre).limit(250))).scalars().all()
+    # Productos que más se le compran a este proveedor primero; luego el resto del inventario
+    frecuentes: list[str] = []
+    if proveedor_id:
+        frecuentes = list((await db.execute(
+            select(Producto.nombre).join(DetalleCompra, DetalleCompra.producto_id == Producto.id)
+            .join(MovimientoProveedor, MovimientoProveedor.id == DetalleCompra.movimiento_id)
+            .where(MovimientoProveedor.proveedor_id == proveedor_id, Producto.activo == True)  # noqa: E712
+            .group_by(Producto.nombre).order_by(_func.max(MovimientoProveedor.created_at).desc()).limit(80)
+        )).scalars().all())
+    resto = (await db.execute(select(Producto.nombre).where(Producto.negocio_id == usuario.negocio_id,
+                                                            Producto.activo == True)  # noqa: E712
+                              .order_by(Producto.nombre).limit(300))).scalars().all()
+    nombres = list(dict.fromkeys([*frecuentes, *resto]))[:300]
+    prompt_audio, _ = await contexto(db, usuario.negocio_id)
     async with sesion_ia(db, usuario, "voz_compra") as ctx:
         transcripcion = texto or ""
         if audio_base64 and not texto:
-            transcripcion = await transcribir_audio(ctx.client, audio_base64, ctx.modelo_transcripcion, ctx)
+            transcripcion = await transcribir_audio(ctx.client, audio_base64, ctx.modelo_transcripcion, ctx,
+                                                    prompt=prompt_audio.replace("Venta en una bodega", "Compra de una bodega a su proveedor"))
         if not transcripcion.strip():
             raise HTTPException(422, "No se entendió el audio. Intenta de nuevo, más cerca del micrófono.")
         contenido = await completar_json(ctx, [
-            {"role": "system", "content": _instrucciones(pais) + "\nEl usuario DICTA la compra en voz alta. "
-             "Si menciona un producto de esta lista, usa ese nombre exacto en descripcion: " + "; ".join(nombres)},
+            {"role": "system", "content": _instrucciones(pais) + _REGLAS_DICTADO + "; ".join(nombres)},
             {"role": "user", "content": f"Fecha de hoy: {hoy().isoformat()}.\nDictado: {transcripcion}"},
         ], max_tokens=1200)
     try:
@@ -128,6 +162,8 @@ async def interpretar_voz(db, usuario, audio_base64: str | None, texto: str | No
     except (json.JSONDecodeError, TypeError, ValueError):
         raise HTTPException(422, "No se pudo interpretar el dictado. Intenta de nuevo o llena el formulario.") from None
     b.transcripcion_voz = transcripcion
+    if proveedor_id and not b.proveedor_id and not b.proveedor:
+        b.proveedor_id = proveedor_id          # el proveedor ya elegido en la pantalla
     return await completar_borrador(db, usuario, b)
 
 
