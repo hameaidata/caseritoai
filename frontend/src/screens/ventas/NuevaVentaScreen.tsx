@@ -105,6 +105,10 @@ export default function NuevaVentaScreen() {
   const [qrVisible, setQrVisible] = useState(false);
   const [qrBase64, setQrBase64] = useState<string | null>(null);
   const [qrMetodo, setQrMetodo] = useState('');
+  // [v2.2] Monto a cobrar por QR = solo la parte de ese método (no el total si se dividió el pago)
+  const [qrMonto, setQrMonto] = useState(0);
+  const [qrPendientes, setQrPendientes] = useState<{ metodo: string; monto: number; qr: string }[]>([]);
+  const [qrOtros, setQrOtros] = useState<{ metodo: string; monto: number }[]>([]);
   const [ventaGuardada, setVentaGuardada] = useState(false);
 
   // ── Catálogo (precarga para emparejar voz rápido) ────────────────────────────
@@ -396,15 +400,21 @@ export default function NuevaVentaScreen() {
       });
       setVentaGuardada(true);
 
-      // Mostrar QR si se cobra (todo o una parte) con Yape o Plin y está configurado
-      const conQr = partes.find(p => p.metodo === 'YAPE' || p.metodo === 'PLIN')?.metodo;
-      if (conQr === 'YAPE' && personalizacion.yape_qr_base64) {
-        setQrBase64(personalizacion.yape_qr_base64);
-        setQrMetodo('Yape');
-        setQrVisible(true);
-      } else if (conQr === 'PLIN' && personalizacion.plin_qr_base64) {
-        setQrBase64(personalizacion.plin_qr_base64);
-        setQrMetodo('Plin');
+      // Mostrar QR por cada parte pagada con Yape o Plin (con su monto, no el total)
+      const sumaDe = (m: string) => Math.round(partes.filter(p => p.metodo === m).reduce((a, p) => a + p.monto, 0) * 100) / 100;
+      const colaQr = [
+        { metodo: 'Yape', monto: sumaDe('YAPE'), qr: personalizacion.yape_qr_base64 },
+        { metodo: 'Plin', monto: sumaDe('PLIN'), qr: personalizacion.plin_qr_base64 },
+      ].filter(q => q.monto > 0 && !!q.qr) as { metodo: string; monto: number; qr: string }[];
+      const nombres: Record<string, string> = { EFECTIVO: 'Efectivo', YAPE: 'Yape', PLIN: 'Plin', IZIPAY: 'Izipay', TARJETA: 'Tarjeta', FIADO: 'Fiado' };
+      setQrOtros(partes.filter(p => !colaQr.some(q => q.metodo.toUpperCase() === p.metodo))
+        .map(p => ({ metodo: nombres[p.metodo] || p.metodo, monto: p.monto })));
+      if (colaQr.length > 0) {
+        const [primero, ...resto] = colaQr;
+        setQrBase64(primero.qr);
+        setQrMetodo(primero.metodo);
+        setQrMonto(primero.monto);
+        setQrPendientes(resto);
         setQrVisible(true);
       } else {
         Toast.show({ type: 'success', text1: 'Venta registrada ✓', text2: `S/${subtotal.toFixed(2)} · ${partes.map(p => p.metodo).join(' + ')}` });
@@ -418,6 +428,15 @@ export default function NuevaVentaScreen() {
   };
 
   const cerrarQR = () => {
+    // Si también se pagó con el otro QR (Yape + Plin), se muestra a continuación
+    if (qrPendientes.length > 0) {
+      const [siguiente, ...resto] = qrPendientes;
+      setQrBase64(siguiente.qr);
+      setQrMetodo(siguiente.metodo);
+      setQrMonto(siguiente.monto);
+      setQrPendientes(resto);
+      return;
+    }
     setQrVisible(false);
     router.back();
   };
@@ -432,7 +451,14 @@ export default function NuevaVentaScreen() {
         <View style={styles.qrOverlay}>
           <View style={styles.qrCard}>
             <Text style={styles.qrTitle}>Cobrar por {qrMetodo}</Text>
-            <Text style={styles.qrMonto}>S/{subtotal.toFixed(2)}</Text>
+            <Text style={styles.qrMonto}>S/{qrMonto.toFixed(2)}</Text>
+            {(qrOtros.length > 0 || qrPendientes.length > 0) && (
+              <Text style={styles.qrHint}>
+                Total de la venta S/{subtotal.toFixed(2)}
+                {qrOtros.map(o => ` · ${o.metodo} S/${o.monto.toFixed(2)}`).join('')}
+                {qrPendientes.map(o => ` · ${o.metodo} S/${o.monto.toFixed(2)} (siguiente QR)`).join('')}
+              </Text>
+            )}
             {qrBase64 && (
               <Image
                 source={{ uri: `data:image/png;base64,${qrBase64}` }}
@@ -442,7 +468,9 @@ export default function NuevaVentaScreen() {
             )}
             <Text style={styles.qrHint}>Muestra este QR al cliente para que escanee</Text>
             <TouchableOpacity style={styles.qrCerrarBtn} onPress={cerrarQR}>
-              <Text style={styles.qrCerrarText}>Venta registrada ✓ — Cerrar</Text>
+              <Text style={styles.qrCerrarText}>
+                {qrPendientes.length > 0 ? `Siguiente: QR de ${qrPendientes[0].metodo}` : 'Venta registrada ✓ — Cerrar'}
+              </Text>
             </TouchableOpacity>
           </View>
         </View>
