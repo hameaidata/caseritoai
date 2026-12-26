@@ -90,7 +90,8 @@ def _norm(t: str | None) -> str:
 
 
 async def pais_negocio(db: AsyncSession, negocio_id: UUID) -> str:
-    return (await db.execute(select(Negocio.pais).where(Negocio.id == negocio_id))).scalar_one() or "PE"
+    """[v2.2] Solo Perú por ahora: cualquier otro valor guardado se trata como Perú."""
+    return paises.config(None).codigo
 
 
 # ── Proveedor ────────────────────────────────────────────────────────────────
@@ -970,7 +971,7 @@ async def completar_borrador(db, usuario, b: BorradorCompra) -> BorradorCompra:
     pais = await pais_negocio(db, usuario.negocio_id)
     cfg = paises.config(pais)
     if b.tipo_comprobante not in cfg.comprobantes:
-        b.avisos.append(f"Tipo de comprobante \"{b.tipo_comprobante}\" no existe en {paises._ID[pais].nombre}: se usó Otro")
+        b.avisos.append(f"Tipo de comprobante \"{b.tipo_comprobante}\" no existe en {paises._ID[cfg.codigo].nombre}: se usó Otro")
         b.tipo_comprobante = "OTRO"
     prov = None
     if b.proveedor_id:

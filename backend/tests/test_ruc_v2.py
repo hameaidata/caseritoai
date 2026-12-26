@@ -38,26 +38,12 @@ def test_ruc_invalido(ruc, msg):
         validar_id_fiscal(ruc)
 
 
-@pytest.mark.parametrize("numero,pais,normal,tipo", [
-    ("60.803.000-K", "CL", "60803000-K", "Persona jurídica"),   # RUT del SII
-    ("11.111.111-1", "cl", "11111111-1", "Persona natural"),
-    ("800.197.268-4", "CO", "800197268-4", "Persona jurídica"), # NIT de la DIAN
-    ("1020703023", "BO", "1020703023", "Persona jurídica"),
-    ("1119380018", "BO", "1119380018", "Persona natural"),
+@pytest.mark.parametrize("numero,pais", [
+    ("60.803.000-K", "CL"), ("800.197.268-4", "CO"), ("1020703023", "BO"), ("123", "AR"),
 ])
-def test_otros_paises_validos(numero, pais, normal, tipo):
-    assert validar_id_fiscal(numero, pais) == (normal, tipo)
-
-
-@pytest.mark.parametrize("numero,pais,msg", [
-    ("60.803.000-1", "CL", "dígito verificador"),
-    ("800.197.268-5", "CO", "dígito de verificación"),
-    ("800197268", "CO", "dígito de verificación"),
-    ("1020703993", "BO", "bien escrito"),
-    ("123", "AR", "Perú, Chile, Bolivia y Colombia"),
-])
-def test_otros_paises_invalidos(numero, pais, msg):
-    with pytest.raises(ValueError, match=msg):
+def test_solo_peru(numero, pais):
+    # [v2.2] Por ahora CaseritoAI es solo para Perú
+    with pytest.raises(ValueError, match="solo está disponible en Perú"):
         validar_id_fiscal(numero, pais)
 
 
@@ -71,29 +57,18 @@ async def _post_registro(c, ruc, email=None, pais=None):
     return await c.post(f"{V}/auth/register", json=body)
 
 
-def _rut_cl():
-    import random
-    cuerpo = str(random.randint(50_000_000, 99_999_999))
-    r = 11 - sum(int(d) * (2 + i % 6) for i, d in enumerate(reversed(cuerpo))) % 11
-    return f"{cuerpo}-" + {11: "0", 10: "K"}.get(r, str(r))
-
-
 @requiere_bd
-def test_registro_en_cada_pais_y_unico_dentro_del_pais():
+def test_registro_de_otro_pais_se_rechaza_y_ruc_unico():
     async def go():
-        rut = _rut_cl()
+        ruc = _ruc()
         async with await _cliente() as c:
-            cl = await _post_registro(c, rut, pais="CL")
-            cl_rep = await _post_registro(c, rut.replace("-", ""), pais="CL")
-            co_malo = await _post_registro(c, "800.197.268-5", pais="CO")
-            ar = await _post_registro(c, "123", pais="AR")
-            fila = (await _sql("select pais, ruc from negocios where id=$1", uuid.UUID(cl.json()["negocio_id"]),
-                               fetch=True))[0]
-            return cl, cl_rep, co_malo, ar, dict(fila), rut
-    cl, cl_rep, co_malo, ar, fila, rut = asyncio.run(go())
-    assert cl.status_code == 201 and fila == {"pais": "CL", "ruc": rut}
-    assert cl_rep.status_code == 409 and "ese RUT" in cl_rep.json()["detail"]
-    assert co_malo.status_code == 422 and ar.status_code == 422
+            cl = await _post_registro(c, "60.803.000-K", pais="CL")
+            pe = await _post_registro(c, ruc, pais="PE")
+            rep = await _post_registro(c, ruc, pais="pe")
+            return cl, pe, rep
+    cl, pe, rep = asyncio.run(go())
+    assert cl.status_code == 422 and "solo está disponible en Perú" in cl.text
+    assert pe.status_code == 201 and rep.status_code == 409 and "ese RUC" in rep.json()["detail"]
 
 
 @requiere_bd
@@ -173,7 +148,7 @@ def test_datos_pendientes():
     assert datos_pendientes(None) == ["ruc"]
     assert datos_pendientes("12345", "PE") == ["ruc"]          # RUC antiguo mal escrito
     assert datos_pendientes("20131312955", "PE") == []
-    assert datos_pendientes("60803000-K", "CL") == []
+    assert datos_pendientes("60803000-K", "CL") == ["ruc"]     # [v2.2] solo Perú: debe poner su RUC
 
 
 @requiere_bd
@@ -183,23 +158,26 @@ def test_negocio_antiguo_completa_ruc_aunque_el_plan_este_vencido():
             r = (await _post_registro(c, _ruc())).json()
             nid = uuid.UUID(r["negocio_id"])
             # Así quedaron los negocios registrados antes de v2.1: sin RUC y con plan vencido
-            await _sql("update negocios set ruc=null where id=$1", nid)
+            # ([v2.2] o de otro país: ahora deben poner su RUC peruano)
+            await _sql("update negocios set ruc='60803000-K', pais='CL' where id=$1", nid)
             await _sql("update suscripciones set estado='VENCIDA' where negocio_id=$1", nid)
             h = {"Authorization": f"Bearer {r['access_token']}"}
             me = (await c.get(f"{V}/auth/me", headers=h)).json()
             malo = await c.patch(f"{V}/auth/completar-datos", headers=h, json={"pais": "PE", "ruc": "20131312954"})
-            rut = _rut_cl()
-            ok = await c.patch(f"{V}/auth/completar-datos", headers=h, json={"pais": "CL", "ruc": rut})
+            ruc = _ruc()
+            chile = await c.patch(f"{V}/auth/completar-datos", headers=h, json={"pais": "CL", "ruc": "60803000-K"})
+            ok = await c.patch(f"{V}/auth/completar-datos", headers=h, json={"pais": "PE", "ruc": ruc})
             otra_vez = await c.patch(f"{V}/auth/completar-datos", headers=h, json={"pais": "PE", "ruc": _ruc()})
             me2 = (await c.get(f"{V}/auth/me", headers=h)).json()
             fila = dict((await _sql("select pais, ruc from negocios where id=$1", nid, fetch=True))[0])
-            return me, malo, ok, otra_vez, me2, fila, rut
-    me, malo, ok, otra_vez, me2, fila, rut = asyncio.run(go())
+            return me, malo, chile, ok, otra_vez, me2, fila, ruc
+    me, malo, chile, ok, otra_vez, me2, fila, ruc = asyncio.run(go())
     assert me["datos_pendientes"] == ["ruc"]
     assert malo.status_code == 422
-    assert ok.status_code == 200 and ok.json()["etiqueta_id"] == "RUT" and ok.json()["datos_pendientes"] == []
+    assert chile.status_code == 422 and "solo está disponible en Perú" in chile.text
+    assert ok.status_code == 200 and ok.json()["etiqueta_id"] == "RUC" and ok.json()["datos_pendientes"] == []
     assert otra_vez.status_code == 409                          # ya completo: se cambia en Datos fiscales
-    assert me2["datos_pendientes"] == [] and fila == {"pais": "CL", "ruc": rut}
+    assert me2["datos_pendientes"] == [] and fila == {"pais": "PE", "ruc": ruc}
 
 
 @requiere_bd

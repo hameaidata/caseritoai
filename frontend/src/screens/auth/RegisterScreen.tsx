@@ -20,8 +20,8 @@ import { Colors, Typography, Spacing, Radius, moderateScale } from '../../theme'
 
 const schema = z.object({
   nombre_negocio: z.string().min(2, 'Nombre del negocio requerido'),
-  // [v2.1] País (Perú por defecto) y número fiscal obligatorio y único dentro del país
-  pais: z.enum(['PE', 'CL', 'BO', 'CO']),
+  // [v2.1] RUC obligatorio y único. [v2.2] Solo Perú por ahora.
+  pais: z.enum(['PE']),
   ruc: z.string(),
   celular_negocio: z.string().min(8, 'Celular inválido'),
   nombre_usuario: z.string().min(2, 'Tu nombre es requerido'),
@@ -125,20 +125,6 @@ export default function RegisterScreen() {
                 )}
               />
 
-              {/* [v2.1] País del negocio (Perú por defecto) */}
-              <Text style={styles.label}>País</Text>
-              <View style={styles.paises}>
-                {PAISES.map((p) => (
-                  <TouchableOpacity
-                    key={p.codigo}
-                    style={[styles.pais, pais === p.codigo && styles.paisActivo]}
-                    onPress={() => setValue('pais', p.codigo, { shouldValidate: false })}
-                  >
-                    <Text style={[styles.paisTexto, pais === p.codigo && styles.paisTextoActivo]}>{p.nombre}</Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
-
               <Controller
                 control={control}
                 name="ruc"
@@ -147,9 +133,8 @@ export default function RegisterScreen() {
                     label={tipoRuc(value || '', pais) ? `${etiqueta} · ${tipoRuc(value || '', pais)}` : `${etiqueta} del negocio`}
                     placeholder={PAISES.find((p) => p.codigo === pais)?.ejemplo}
                     leftIcon="document-text-outline"
-                    keyboardType={pais === 'CL' ? 'default' : 'number-pad'}
-                    autoCapitalize="characters"
-                    maxLength={20}
+                    keyboardType="number-pad"
+                    maxLength={11}
                     onChangeText={onChange}
                     value={value}
                     error={errors.ruc?.message}

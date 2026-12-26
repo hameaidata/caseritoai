@@ -477,6 +477,20 @@ Solo en fiados a clientes (`MovimientoScreen.tsx`, lógica en `src/utils/validar
   - Se agrupa por día y por mes en hora de Lima (`_local()`).
   - «Generado el…» de los PDF también va en hora de Lima.
 - Prueba: `tests/test_reportes_dashboard_v2.py` (los 4 dashboards × 3 períodos, PDF/Excel y una venta de las 9 p. m. que debe contar hoy).
+
+## 1.25 Solo para Perú — v2.2
+
+- **Registro y RUC:**
+  - Se quitó el selector de país (registro, «Completar datos» y el panel de negocios del superadmin).
+  - Solo se acepta RUC de SUNAT: 11 dígitos y teclado numérico.
+  - Otro país responde 422 «Por ahora CaseritoAI solo está disponible en Perú».
+- **Backend:**
+  - `identidad_fiscal` y `paises` solo tienen Perú: IGV 18 %, PEN (y USD con tipo de cambio para compras), comprobantes de SUNAT, Yape/Plin.
+  - Se quitaron los validadores RUT/NIT y la lectura de XML de Chile (DTE), Bolivia (SIAT) y Colombia (DIAN). Solo se lee UBL 2.1 de SUNAT.
+  - `pais_negocio` siempre es PE.
+- **Negocios antiguos de otro país (si hubiera):** quedan con «datos pendientes». La app les pide su RUC y, al guardarlo, pasan a PE.
+- Se movió `SelectorPais.tsx` a `_to_delete/`.
+- Pruebas: `test_solo_peru`, `test_registro_de_otro_pais_se_rechaza_y_ruc_unico` y `test_solo_peru_soles_dolares_igv_y_comprobantes_sunat`.
 ## 2. Pipeline backend (`.github/workflows/deploy-caseritoai.yml`)
 
 | # | Cambio | Por qué |

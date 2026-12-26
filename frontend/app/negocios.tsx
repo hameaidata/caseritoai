@@ -27,7 +27,6 @@ import { adminNegociosApi } from '../src/services/api';
 import { useAuthStore } from '../src/store/authStore';
 import { Colors, Typography, Spacing, Radius, moderateScale, Shadow } from '../src/theme';
 import { mensajeErrorApi } from '../src/utils/mensajeErrorApi';
-import { SelectorPais } from '../src/components/common/SelectorPais';
 import { CodigoPais, PAISES, PAIS_POR_DEFECTO, errorRuc, etiquetaId, tipoRuc } from '../src/utils/ruc';
 import { soloDecimal, soloEntero } from '../src/utils/numeros';
 
@@ -507,10 +506,8 @@ export default function NegociosDesarrolladorScreen() {
           <ScrollView contentContainerStyle={styles.modalBody} keyboardShouldPersistTaps="handled">
             <Text style={styles.modalNegocio}>{idTarget?.nombre}</Text>
             <Text style={styles.ayuda}>
-              Se valida igual que en el registro y no puede repetirse con otro negocio del mismo país.
+              Se valida igual que en el registro y no puede repetirse con otro negocio.
             </Text>
-            <Text style={styles.inputLabel}>País</Text>
-            <SelectorPais valor={idPais} onCambiar={(p) => { setIdPais(p); setIdError(undefined); }} />
             <Text style={styles.inputLabel}>
               {etiquetaId(idPais)}{tipoRuc(idValor, idPais) ? ` · ${tipoRuc(idValor, idPais)}` : ''}
             </Text>

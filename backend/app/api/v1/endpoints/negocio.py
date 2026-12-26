@@ -209,7 +209,7 @@ class DatosFiscales(BaseModel):
     regimen_tributario: Optional[str] = None
     # Solo lectura (los da el servidor):
     tipo_contribuyente: Optional[str] = None  # "Persona jurídica" / "Persona natural"…
-    pais: Optional[str] = None                # PE, CL, BO o CO (se elige al registrarse)
+    pais: Optional[str] = None                # PE (solo Perú por ahora)
     etiqueta_id: Optional[str] = None         # RUC, RUT o NIT
 
     @field_validator("ruc")

@@ -13,7 +13,6 @@ import Toast from 'react-native-toast-message';
 
 import { Input } from '../src/components/common/Input';
 import { Button } from '../src/components/common/Button';
-import { SelectorPais } from '../src/components/common/SelectorPais';
 import { authApi } from '../src/services/api';
 import { useAuthStore } from '../src/store/authStore';
 import { mensajeErrorApi } from '../src/utils/mensajeErrorApi';
@@ -53,21 +52,17 @@ export default function CompletarDatosScreen() {
           </View>
           <Text style={styles.titulo}>Actualiza los datos de tu negocio</Text>
           <Text style={styles.texto}>
-            Ahora el número de identificación tributaria es obligatorio para todos los negocios de CaseritoAI.
+            Ahora el RUC es obligatorio para todos los negocios de CaseritoAI.
             {usuario?.nombre_negocio ? ` Ingresa el de "${usuario.nombre_negocio}" para continuar.` : ' Ingrésalo para continuar.'}
             {' '}Solo se pide una vez.
           </Text>
-
-          <Text style={styles.label}>País</Text>
-          <SelectorPais valor={pais} onCambiar={(p) => { setPais(p); setError(undefined); }} />
 
           <Input
             label={tipo ? `${etiqueta} · ${tipo}` : `${etiqueta} del negocio`}
             placeholder={PAISES.find((p) => p.codigo === pais)?.ejemplo}
             leftIcon="document-text-outline"
-            keyboardType={pais === 'CL' ? 'default' : 'number-pad'}
-            autoCapitalize="characters"
-            maxLength={20}
+            keyboardType="number-pad"
+            maxLength={11}
             value={ruc}
             onChangeText={(v) => { setRuc(v); setError(undefined); }}
             error={error}

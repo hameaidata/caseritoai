@@ -2,7 +2,7 @@
 
 - Voz: usa los minutos de voz del plan (como clientes y ventas).
 - XML de comprobante electrónico: se lee sin IA, gratis para todos los planes
-  (Perú y Colombia UBL 2.1, Chile DTE del SII, Bolivia SIAT).
+  (UBL 2.1 de SUNAT: factura, boleta, notas).
 - Foto o PDF: servicio adicional fuera del plan. El negocio lo pide por correo
   (solicitar_servicio), el superadmin lo activa con un cupo de documentos al mes
   y cada lectura queda en consumo_ia (funcion = "documento_compra").
@@ -186,11 +186,7 @@ def _uno(e, *ruta):
 
 
 def _ubl(raiz) -> dict:
-    """Perú (SUNAT) y Colombia (DIAN): Invoice / CreditNote UBL 2.1."""
-    if _local(raiz.tag) == "AttachedDocument":       # Colombia envuelve la factura en CDATA
-        for d in raiz.iter():
-            if _local(d.tag) == "Description" and d.text and "<" in d.text and "Invoice" in d.text:
-                return _ubl(DET.fromstring(d.text.strip().encode()))
+    """SUNAT: Invoice / CreditNote / DebitNote UBL 2.1."""
     sup = (_hijos(raiz, "AccountingSupplierParty", "Party") or [raiz])[0]
     ruc = _uno(sup, "PartyIdentification", "ID") or _uno(sup, "PartyTaxScheme", "CompanyID")
     nombre = (_uno(sup, "PartyLegalEntity", "RegistrationName") or _uno(sup, "PartyName", "Name")
@@ -220,50 +216,15 @@ def _ubl(raiz) -> dict:
             "impuesto": _f(_uno(raiz, "TaxTotal", "TaxAmount")), "lineas": lineas}
 
 
-def _dte(raiz) -> dict:
-    """Chile: DTE del SII (Documento / Encabezado / Detalle)."""
-    doc = next((e for e in raiz.iter() if _local(e.tag) == "Documento"), raiz)
-    tipo = {"33": "FACTURA", "34": "FACTURA", "39": "BOLETA", "41": "BOLETA", "52": "GUIA",
-            "56": "NOTA_DEBITO", "61": "NOTA_CREDITO"}.get(_uno(doc, "Encabezado", "IdDoc", "TipoDTE") or "", "FACTURA")
-    lineas = [{"codigo": _uno(d, "CdgItem", "VlrCodigo"), "descripcion": _uno(d, "NmbItem") or "-",
-               "presentacion": _uno(d, "UnmdItem"), "cantidad": _f(_uno(d, "QtyItem")) or 1,
-               "precio_unitario": _f(_uno(d, "PrcItem")), "subtotal": _f(_uno(d, "MontoItem"))}
-              for d in _hijos(doc, "Detalle")]
-    return {"proveedor": {"ruc": _uno(doc, "Encabezado", "Emisor", "RUTEmisor"),
-                          "nombre": _uno(doc, "Encabezado", "Emisor", "RznSoc")},
-            "tipo_comprobante": tipo, "serie": None, "numero": _uno(doc, "Encabezado", "IdDoc", "Folio"),
-            "fecha_emision": _uno(doc, "Encabezado", "IdDoc", "FchEmis"), "moneda": "CLP",
-            "condicion": "CREDITO" if _uno(doc, "Encabezado", "IdDoc", "FmaPago") == "2" else "CONTADO",
-            "fecha_vencimiento": _uno(doc, "Encabezado", "IdDoc", "FchVenc"),
-            "total": _f(_uno(doc, "Encabezado", "Totales", "MntTotal")),
-            "impuesto": _f(_uno(doc, "Encabezado", "Totales", "IVA")), "lineas": lineas}
-
-
-def _siat(raiz) -> dict:
-    """Bolivia: factura electrónica del SIAT (cabecera / detalle)."""
-    cab = (_hijos(raiz, "cabecera") or [raiz])[0]
-    lineas = [{"codigo": _uno(d, "codigoProducto"), "descripcion": _uno(d, "descripcion") or "-",
-               "cantidad": _f(_uno(d, "cantidad")) or 1, "precio_unitario": _f(_uno(d, "precioUnitario")),
-               "subtotal": _f(_uno(d, "subTotal"))} for d in _hijos(raiz, "detalle")]
-    return {"proveedor": {"ruc": _uno(cab, "nitEmisor"), "nombre": _uno(cab, "razonSocialEmisor")},
-            "tipo_comprobante": "FACTURA", "serie": None, "numero": _uno(cab, "numeroFactura"),
-            "fecha_emision": (_uno(cab, "fechaEmision") or "")[:10] or None, "moneda": "BOB", "condicion": "CONTADO",
-            "total": _f(_uno(cab, "montoTotal")), "impuesto": None, "lineas": lineas}
-
-
 def leer_xml(contenido: bytes) -> dict:
     try:
         raiz = DET.fromstring(contenido)
     except Exception:
         raise HTTPException(422, "El archivo XML no se pudo leer") from None
     nombre = _local(raiz.tag)
-    if nombre in ("Invoice", "CreditNote", "DebitNote", "AttachedDocument"):
+    if nombre in ("Invoice", "CreditNote", "DebitNote"):
         return _ubl(raiz)
-    if nombre in ("DTE", "EnvioDTE", "Documento") or any(_local(e.tag) == "RUTEmisor" for e in raiz.iter()):
-        return _dte(raiz)
-    if any(_local(e.tag) == "nitEmisor" for e in raiz.iter()):
-        return _siat(raiz)
-    raise HTTPException(422, "El XML no es un comprobante electrónico reconocido (SUNAT, SII, SIAT o DIAN)")
+    raise HTTPException(422, "El XML no es un comprobante electrónico de SUNAT (factura, boleta o nota)")
 
 
 # ── Servicio adicional: foto o PDF con IA ────────────────────────────────────

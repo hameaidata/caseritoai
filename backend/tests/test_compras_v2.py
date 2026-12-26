@@ -197,35 +197,33 @@ def test_linea_por_asociar_entra_al_stock_al_asociarla():
     assert despues["stock_actual"] == 24 and despues["costo_promedio"] == 2
 
 
-def test_chile_rut_moneda_y_comprobantes_del_pais():
+def test_solo_peru_soles_dolares_igv_y_comprobantes_sunat():
+    # [v2.2] CaseritoAI es solo para Perú: RUC, IGV 18 %, soles (y dólares con tipo de cambio)
     async def go():
         async with await _cliente() as c:
-            h, _ = await _negocio(c, "CL")
+            h, _ = await _negocio(c)
             cat = (await c.get(f"{V}/compras/catalogos", headers=h)).json()
-            rut = _rut()
-            ok = await c.post(f"{V}/compras", headers=h, json={
-                "proveedor": {"ruc": rut, "nombre": "Distribuidora SpA"}, "tipo_comprobante": "GUIA",
-                "numero": "4521", "condicion": "CREDITO", "total": 59500})
+            prov = {"ruc": "20115190165", "nombre": "Distribuidora SAC"}
+            guia = await c.post(f"{V}/compras", headers=h, json={
+                "proveedor": prov, "tipo_comprobante": "GUIA", "numero": "4521", "condicion": "CREDITO", "total": 50})
             usd_sin_tc = await c.post(f"{V}/compras", headers=h, json={
-                "proveedor": {"ruc": rut, "nombre": "Distribuidora SpA"}, "tipo_comprobante": "FACTURA",
-                "numero": "88", "moneda": "USD", "total": 100})
+                "proveedor": prov, "tipo_comprobante": "FACTURA", "serie": "F001", "numero": "88", "moneda": "USD", "total": 100})
             usd = await c.post(f"{V}/compras", headers=h, json={
-                "proveedor": {"ruc": rut, "nombre": "Distribuidora SpA"}, "tipo_comprobante": "FACTURA",
-                "numero": "88", "moneda": "USD", "tipo_cambio": 950, "total": 100, "condicion": "CREDITO"})
-            boleta_pe = await c.post(f"{V}/compras", headers=h, json={
-                "proveedor": {"ruc": "20115190165", "nombre": "X"}, "tipo_comprobante": "BOLETA", "total": 10})
-            mal_rut = await c.post(f"{V}/proveedores", headers=h, json={"nombre": "Y", "ruc": "11.111.111-2"})
-            return cat, ok, usd_sin_tc, usd, boleta_pe, mal_rut
-    cat, ok, usd_sin_tc, usd, boleta_pe, mal_rut = asyncio.run(go())
-    assert cat["moneda"] == "CLP" and cat["impuesto"] == "IVA" and cat["tasa_impuesto"] == 0.19 and cat["etiqueta_id"] == "RUT"
-    assert "GUIA" in [t["codigo"] for t in cat["comprobantes"]]
-    assert ok.status_code == 201, ok.text
+                "proveedor": prov, "tipo_comprobante": "FACTURA", "serie": "F001", "numero": "88", "moneda": "USD",
+                "tipo_cambio": 3.75, "total": 100, "condicion": "CREDITO"})
+            rut = await c.post(f"{V}/proveedores", headers=h, json={"nombre": "Y", "ruc": "76.123.456-K"})
+            return cat, guia, usd_sin_tc, usd, rut
+    cat, guia, usd_sin_tc, usd, rut = asyncio.run(go())
+    assert cat["pais"] == "PE" and cat["moneda"] == "PEN" and cat["impuesto"] == "IGV" and cat["tasa_impuesto"] == 0.18
+    assert cat["etiqueta_id"] == "RUC" and cat["monedas"] == ["PEN", "USD"] and {"YAPE", "PLIN"} <= set(cat["medios_pago"])
+    assert [t["codigo"] for t in cat["comprobantes"]][:2] == ["FACTURA", "BOLETA"]
+    assert guia.status_code == 422                                                 # la guía no es de SUNAT aquí
     assert usd_sin_tc.status_code == 422 and "tipo de cambio" in usd_sin_tc.json()["detail"]
     u = usd.json()
-    assert usd.status_code == 201 and u["total"] == 95000 and u["monto_moneda"] == 100 and u["moneda"] == "USD"
-    assert u["impuesto"] == 15171.5                                                # IVA del comprobante (15.97 USD) × 950
-    assert boleta_pe.status_code == 422                                            # RUC peruano no es un RUT
-    assert mal_rut.status_code == 422
+    assert usd.status_code == 201, usd.text
+    assert u["total"] == 375 and u["monto_moneda"] == 100 and u["moneda"] == "USD"
+    assert abs(u["impuesto"] - 57.2) < 0.1                                         # IGV incluido (15.25 USD) × 3.75
+    assert rut.status_code == 422                                                  # un RUT chileno no es RUC
 
 
 def test_excel_plantilla_vista_previa_y_lote_sin_duplicar():

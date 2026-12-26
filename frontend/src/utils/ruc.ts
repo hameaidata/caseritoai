@@ -1,17 +1,12 @@
 /**
- * [v2.1] Número fiscal del negocio por país (igual que el backend,
- * app/services/identidad_fiscal.py). Perú por defecto.
- *   PE RUC 11 dígitos + control módulo 11 · CL RUT + dígito verificador (0-9 o K)
- *   CO NIT + dígito de verificación (pesos primos) · BO NIT 7-13 dígitos con código de tipo
- * El backend vuelve a validar y además exige que sea único dentro del país.
+ * [v2.1] RUC del negocio (igual que el backend, app/services/identidad_fiscal.py).
+ * [v2.2] Por ahora CaseritoAI es solo para Perú: RUC de 11 dígitos + control módulo 11.
+ * El backend vuelve a validar y además exige que sea único.
  */
-export type CodigoPais = 'PE' | 'CL' | 'BO' | 'CO';
+export type CodigoPais = 'PE';
 
 export const PAISES: { codigo: CodigoPais; nombre: string; etiqueta: string; ejemplo: string }[] = [
   { codigo: 'PE', nombre: 'Perú', etiqueta: 'RUC', ejemplo: '20xxxxxxxxx o 10xxxxxxxxx' },
-  { codigo: 'CL', nombre: 'Chile', etiqueta: 'RUT', ejemplo: '76.123.456-K' },
-  { codigo: 'BO', nombre: 'Bolivia', etiqueta: 'NIT', ejemplo: '1020703023' },
-  { codigo: 'CO', nombre: 'Colombia', etiqueta: 'NIT', ejemplo: '900.123.456-7' },
 ];
 export const PAIS_POR_DEFECTO: CodigoPais = 'PE';
 export const etiquetaId = (pais: string = PAIS_POR_DEFECTO) =>
@@ -32,39 +27,7 @@ function pe(v: string): Resultado {
   return { numero: ruc, tipo: tipos[ruc.slice(0, 2)] };
 }
 
-function cl(v: string): Resultado {
-  const m = v.toUpperCase().replace(/[\s.]/g, '').match(/^(\d{7,8})-?([\dK])$/);
-  if (!m) return { error: 'El RUT debe tener 7 u 8 dígitos y su dígito verificador (ej. 76.123.456-K)' };
-  const [, cuerpo, dv] = m;
-  const suma = cuerpo.split('').reverse().reduce((a, d, i) => a + Number(d) * (2 + (i % 6)), 0);
-  const r = 11 - (suma % 11);
-  const esperado = r === 11 ? '0' : r === 10 ? 'K' : String(r);
-  if (dv !== esperado) return { error: 'El RUT no es válido: revisa el dígito verificador' };
-  return { numero: `${Number(cuerpo)}-${dv}`, tipo: Number(cuerpo) >= 50_000_000 ? 'Persona jurídica' : 'Persona natural' };
-}
-
-function co(v: string): Resultado {
-  const m = v.replace(/[\s.]/g, '').match(/^(\d{6,15})-?(\d)$/);
-  if (!m) return { error: 'El NIT debe incluir su dígito de verificación (ej. 900.123.456-7)' };
-  const [, cuerpo, dv] = m;
-  const pesos = [3, 7, 13, 17, 19, 23, 29, 37, 41, 43, 47, 53, 59, 67, 71];
-  const s = cuerpo.split('').reverse().reduce((a, d, i) => a + Number(d) * pesos[i], 0) % 11;
-  const esperado = s === 0 || s === 1 ? s : 11 - s;
-  if (Number(dv) !== esperado) return { error: 'El NIT no es válido: revisa el dígito de verificación' };
-  const c = String(Number(cuerpo));
-  return { numero: `${c}-${dv}`, tipo: c.length === 9 && '89'.includes(c[0]) ? 'Persona jurídica' : 'Persona natural' };
-}
-
-function bo(v: string): Resultado {
-  const nit = v.replace(/[\s.-]/g, '');
-  const tipos: Record<string, string> = { '01': 'Persona natural', '02': 'Persona jurídica', '03': 'Empresa unipersonal', '04': 'Persona natural extranjera' };
-  if (!/^\d{7,13}$/.test(nit)) return { error: 'El NIT de Bolivia debe tener entre 7 y 13 dígitos' };
-  const tipo = tipos[nit.slice(-3, -1)];
-  if (!tipo) return { error: 'El NIT no es válido: revisa que esté bien escrito' };
-  return { numero: nit, tipo };
-}
-
-const VALIDADORES: Record<CodigoPais, (v: string) => Resultado> = { PE: pe, CL: cl, BO: bo, CO: co };
+const VALIDADORES: Record<CodigoPais, (v: string) => Resultado> = { PE: pe };
 
 export function validarIdFiscal(v: string, pais: CodigoPais = PAIS_POR_DEFECTO): Resultado {
   return VALIDADORES[pais]((v || '').trim());

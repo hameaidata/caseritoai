@@ -1,7 +1,7 @@
-"""[v2.2] Datos de cada país para compras: impuesto, moneda, comprobantes y medios de pago.
+"""[v2.2] Datos del país para compras: impuesto, moneda, comprobantes y medios de pago.
 
-Perú por defecto. Los códigos de comprobante son los mismos para todos los
-países (FACTURA, BOLETA, NOTA_CREDITO…); cambia el nombre que ve el usuario.
+Por ahora CaseritoAI es solo para Perú: IGV 18 %, soles (y dólares para compras en
+USD), comprobantes de SUNAT y Yape/Plin entre los medios de pago.
 """
 from dataclasses import dataclass, field
 
@@ -20,26 +20,11 @@ class ConfigPais:
     medios_pago: tuple = field(default_factory=tuple)
 
 
-_COMUNES = ("EFECTIVO", "TRANSFERENCIA", "TARJETA", "CHEQUE", "OTRO")
-
 PAISES: dict[str, ConfigPais] = {
     "PE": ConfigPais("PE", "IGV", 0.18, "PEN", "S/", 2, {
         "FACTURA": "Factura", "BOLETA": "Boleta de venta", "NOTA_CREDITO": "Nota de crédito",
         "NOTA_DEBITO": "Nota de débito", "TICKET": "Ticket", "OTRO": "Otro / sin comprobante"},
         ("EFECTIVO", "YAPE", "PLIN", "TRANSFERENCIA", "TARJETA", "CHEQUE", "OTRO")),
-    "CL": ConfigPais("CL", "IVA", 0.19, "CLP", "$", 0, {
-        "FACTURA": "Factura electrónica", "BOLETA": "Boleta electrónica", "NOTA_CREDITO": "Nota de crédito",
-        "NOTA_DEBITO": "Nota de débito", "GUIA": "Guía de despacho", "OTRO": "Otro / sin documento"},
-        _COMUNES),
-    "BO": ConfigPais("BO", "IVA", 0.13, "BOB", "Bs", 2, {
-        "FACTURA": "Factura", "NOTA_CREDITO": "Nota de crédito-débito", "RECIBO": "Recibo",
-        "OTRO": "Otro / sin factura"},
-        ("EFECTIVO", "QR", "TRANSFERENCIA", "TARJETA", "CHEQUE", "OTRO")),
-    "CO": ConfigPais("CO", "IVA", 0.19, "COP", "$", 0, {
-        "FACTURA": "Factura electrónica", "DOC_EQUIVALENTE": "Documento equivalente (POS)",
-        "NOTA_CREDITO": "Nota crédito", "NOTA_DEBITO": "Nota débito", "CUENTA_COBRO": "Cuenta de cobro",
-        "OTRO": "Otro / sin documento"},
-        ("EFECTIVO", "NEQUI", "DAVIPLATA", "TRANSFERENCIA", "TARJETA", "CHEQUE", "OTRO")),
 }
 
 # Comprobantes que dan crédito fiscal (el impuesto se puede descontar)

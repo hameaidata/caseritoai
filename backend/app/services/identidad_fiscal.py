@@ -1,25 +1,12 @@
 """
-[v2.1] Identificación fiscal del negocio, por país. Países admitidos: Perú (por
-defecto), Chile, Bolivia y Colombia.
-
-[APRENDE] Cada país tiene su número y su forma de comprobarlo:
+[v2.1] Identificación fiscal del negocio. [v2.2] Por ahora solo Perú.
 
   PE  RUC (SUNAT)   11 dígitos. Prefijo = tipo: 20 jurídica; 10, 15, 17 natural;
                     16 otros. Dígito de control módulo 11, pesos 5-4-3-2-7-6-5-4-3-2.
                     Se guarda: 20131312955
-  CL  RUT (SII)     7-8 dígitos + dígito verificador (0-9 o K), módulo 11 con la
-                    serie 2..7 de derecha a izquierda. Empresas: por lo general
-                    50.000.000 en adelante. Se guarda: 76123456-K
-  CO  NIT (DIAN)    número (cédula o NIT de empresa, 6 a 15 dígitos) + dígito de
-                    verificación, módulo 11 con los pesos primos 3, 7, 13, 17, 19,
-                    23, 29, 37, 41, 43, 47, 53, 59, 67, 71 de derecha a izquierda.
-                    Empresas: 9 dígitos que empiezan en 8 o 9. Se guarda: 900123456-7
-  BO  NIT (SIN)     7 a 13 dígitos. No tiene dígito verificador público: termina en
-                    un código de 3 dígitos cuyos dos primeros dicen el tipo
-                    (01 persona natural, 02 persona jurídica, 03 empresa
-                    unipersonal, 04 persona natural extranjera). Se guarda: 1020703023
 
-Un número válido no prueba que exista: eso solo lo dice el ente tributario.
+Un negocio de otro país registrado antes (si lo hubiera) queda con "datos pendientes"
+y la app le pide su RUC; al guardarlo pasa a Perú.
 """
 from __future__ import annotations
 
@@ -35,11 +22,9 @@ class Pais:
     ejemplo: str
 
 
+# [v2.2] Por ahora CaseritoAI es solo para Perú (RUC de SUNAT).
 PAISES: dict[str, Pais] = {
     "PE": Pais("PE", "Perú", "RUC", "20131312955"),
-    "CL": Pais("CL", "Chile", "RUT", "76.123.456-K"),
-    "BO": Pais("BO", "Bolivia", "NIT", "1020703023"),
-    "CO": Pais("CO", "Colombia", "NIT", "900.123.456-7"),
 }
 PAIS_POR_DEFECTO = "PE"
 
@@ -62,63 +47,13 @@ def _pe(valor: str) -> tuple[str, str]:
     return ruc, _TIPOS_PE[ruc[:2]]
 
 
-# ── Chile ────────────────────────────────────────────────────────────────────
-def _cl(valor: str) -> tuple[str, str]:
-    v = re.sub(r"[\s.]", "", (valor or "").upper())
-    m = re.fullmatch(r"(\d{7,8})-?([\dK])", v)
-    if not m:
-        raise ValueError("El RUT debe tener 7 u 8 dígitos y su dígito verificador (ej. 76.123.456-K)")
-    cuerpo, dv = m.groups()
-    suma = sum(int(d) * (2 + i % 6) for i, d in enumerate(reversed(cuerpo)))
-    r = 11 - suma % 11
-    esperado = {11: "0", 10: "K"}.get(r, str(r))
-    if dv != esperado:
-        raise ValueError("El RUT no es válido: revisa el dígito verificador")
-    tipo = "Persona jurídica" if int(cuerpo) >= 50_000_000 else "Persona natural"
-    return f"{int(cuerpo)}-{dv}", tipo
-
-
-# ── Colombia ─────────────────────────────────────────────────────────────────
-_PESOS_CO = (3, 7, 13, 17, 19, 23, 29, 37, 41, 43, 47, 53, 59, 67, 71)
-
-
-def _co(valor: str) -> tuple[str, str]:
-    v = re.sub(r"[\s.]", "", valor or "")
-    m = re.fullmatch(r"(\d{6,15})-?(\d)", v)
-    if not m:
-        raise ValueError("El NIT debe incluir su dígito de verificación (ej. 900.123.456-7)")
-    cuerpo, dv = m.groups()
-    s = sum(int(d) * p for d, p in zip(reversed(cuerpo), _PESOS_CO)) % 11
-    esperado = s if s in (0, 1) else 11 - s
-    if int(dv) != esperado:
-        raise ValueError("El NIT no es válido: revisa el dígito de verificación")
-    cuerpo = str(int(cuerpo))
-    tipo = "Persona jurídica" if len(cuerpo) == 9 and cuerpo[0] in "89" else "Persona natural"
-    return f"{cuerpo}-{dv}", tipo
-
-
-# ── Bolivia ──────────────────────────────────────────────────────────────────
-_TIPOS_BO = {"01": "Persona natural", "02": "Persona jurídica", "03": "Empresa unipersonal",
-             "04": "Persona natural extranjera"}
-
-
-def _bo(valor: str) -> tuple[str, str]:
-    nit = re.sub(r"[\s.-]", "", valor or "")
-    if not re.fullmatch(r"\d{7,13}", nit):
-        raise ValueError("El NIT de Bolivia debe tener entre 7 y 13 dígitos")
-    tipo = _TIPOS_BO.get(nit[-3:-1])
-    if tipo is None:
-        raise ValueError("El NIT no es válido: revisa que esté bien escrito")
-    return nit, tipo
-
-
-VALIDADORES = {"PE": _pe, "CL": _cl, "CO": _co, "BO": _bo}
+VALIDADORES = {"PE": _pe}
 
 
 def normalizar_pais(pais: str | None) -> str:
     p = (pais or PAIS_POR_DEFECTO).strip().upper()
     if p not in PAISES:
-        raise ValueError("CaseritoAI está disponible en Perú, Chile, Bolivia y Colombia")
+        raise ValueError("Por ahora CaseritoAI solo está disponible en Perú (RUC de SUNAT)")
     return p
 
 
