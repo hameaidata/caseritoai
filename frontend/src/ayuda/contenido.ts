@@ -255,7 +255,8 @@ export const AYUDA: Record<string, TemaAyuda> = {
   suscripcion: {
     titulo: 'Suscripción',
     puntos: [
-      'Tu plan, los días que te quedan y los minutos de voz del mes.',
+      'Tu plan, los días que te quedan y los minutos de voz.',
+      'En la prueba gratuita (7 días): si cargas tu inventario y registras ventas, ganas 7 días más gratis. El avance se ve aquí y en Inicio.',
       'Para renovar o cambiar de plan, elige uno y paga con tarjeta.',
     ],
   },

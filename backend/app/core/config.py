@@ -82,7 +82,7 @@ class Settings(BaseSettings):
     CULQI_SECRET_KEY: str = ""
 
     # Suscripciones - Trial
-    TRIAL_DAYS: int = 14
+    TRIAL_DAYS: int = 7
     TRIAL_OPERATIONS_PER_DAY: int = 10
 
     # Suscripciones - Plan Pago

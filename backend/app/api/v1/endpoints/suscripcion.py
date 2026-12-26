@@ -219,9 +219,19 @@ async def estado_suscripcion(
         raise HTTPException(status_code=404, detail="Sin suscripción")
 
     dias_trial_restantes = 0
+    premio = voz_prueba = trial_fin = None
     if suscripcion.estado == EstadoSuscripcion.TRIAL:
+        # [v2.2] si ya cumplió la meta de uso, aquí recibe los días extra
+        if await planes_service.revisar_prueba(db, suscripcion):
+            suscripcion.estado = EstadoSuscripcion.VENCIDA
+        await db.commit()
         dias_pasados = (date.today() - suscripcion.trial_inicio).days
         dias_trial_restantes = max(0, suscripcion.trial_dias - dias_pasados)
+        trial_fin = suscripcion.trial_inicio + timedelta(days=suscripcion.trial_dias)
+        premio = await planes_service.progreso_premio(db, suscripcion)
+        c = await planes_service.cupo_voz(db, current_user.negocio_id)
+        voz_prueba = {"incluidos": c.minutos_incluidos, "usados": round(c.minutos_usados, 1),
+                      "ilimitada": c.ilimitado, "agotado": c.agotado}
 
     return SuscripcionResponse(
         id=suscripcion.id,
@@ -233,6 +243,7 @@ async def estado_suscripcion(
         plan_nombre=suscripcion.plan_nombre,
         fecha_vencimiento=suscripcion.fecha_vencimiento,
         renovacion_automatica=suscripcion.renovacion_automatica,
+        trial_fin=trial_fin, premio=premio, voz_prueba=voz_prueba,
     )
 
 
@@ -267,7 +278,9 @@ async def verificar_limite(
             mensaje="Suscripción vencida o cancelada"
         )
 
-    # Trial activo
+    # Trial activo ([v2.2] con el premio de días extra si ya lo ganó)
+    await planes_service.revisar_prueba(db, suscripcion, hoy)
+    await db.commit()
     dias_pasados = (hoy - suscripcion.trial_inicio).days
     dias_restantes = max(0, suscripcion.trial_dias - dias_pasados)
 

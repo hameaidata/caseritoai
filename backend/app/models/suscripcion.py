@@ -25,7 +25,9 @@ class Suscripcion(Base):
 
     # Trial
     trial_inicio: Mapped[date] = mapped_column(Date, default=date.today)
-    trial_dias: Mapped[int] = mapped_column(Integer, default=14)
+    trial_dias: Mapped[int] = mapped_column(Integer, default=7)
+    # [v2.2] +N días de premio ya dados por usar la app en la prueba (una sola vez)
+    trial_bonus_aplicado: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
     trial_ops_por_dia: Mapped[int] = mapped_column(Integer, default=10)
 
     # Plan pago

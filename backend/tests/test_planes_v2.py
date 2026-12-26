@@ -252,24 +252,28 @@ def test_clave_propia_del_negocio_no_tiene_limite_ni_cuenta_como_consumo_de_la_p
     assert len(filas) == 3 and all(f["clave_propia"] for f in filas)
 
 
-def test_prueba_gratuita_voz_ilimitada_un_celular_y_al_terminar_se_bloquea_todo(openai_falso):
-    """3 días de prueba: voz ilimitada (aunque el plan de prueba tenga pocos minutos),
+def test_prueba_gratuita_voz_con_tope_un_celular_y_al_terminar_se_bloquea_todo(openai_falso):
+    """[v2.2] 7 días de prueba: voz con tope de minutos (configuracion_sistema.trial_minutos_voz),
     1 celular, sin tope de operaciones. Al terminar: toda la app bloqueada (voz y
     reportes incluidos) aunque la sesión siga abierta, hasta suscribirse."""
     async def go():
         sa = await _base()
         async with await _cliente() as c:
             plan = await _plan(c, sa, minutos_voz_mes=1, dispositivos=1)
-            await c.patch(f"{V}/sistema/ia", headers=_h(sa), json={"trial_plan_id": plan["id"]})
+            await c.patch(f"{V}/sistema/ia", headers=_h(sa), json={"trial_plan_id": plan["id"], "trial_minutos_voz": 2,
+                                                                     "trial_dias": 7})
             e = _email()
             r = await _registrar(c, e)
             neg = uuid.UUID(r["negocio_id"])
+            dias_registro = (await _sql("select trial_dias from suscripciones where negocio_id=$1", neg, fetch=True))[0]["trial_dias"]
             await _sql("update suscripciones set estado='TRIAL', trial_inicio=current_date - 1, trial_dias=3, "
                        "trial_ops_por_dia=1 where negocio_id=$1", neg)
             await _sql("update configuracion_negocio set max_dispositivos=null where negocio_id=$1", neg)
             t = r["access_token"]
-            voces = [(await _voz(c, t)).status_code for _ in range(3)]          # 3 min con un plan de 1 min
+            voces_r = [await _voz(c, t) for _ in range(3)]                      # tope de 2 min en la prueba
+            voces = [v.status_code for v in voces_r]
             cupo = (await c.get(f"{V}/suscripcion/consumo-voz", headers=_h(t))).json()
+            await c.patch(f"{V}/sistema/ia", headers=_h(sa), json={"trial_minutos_voz": 60})
             limite = (await c.get(f"{V}/suscripcion/limite", headers=_h(t))).json()
             uno = await c.post(f"{V}/auth/login", json={"email": e, "password": "secreta123"},
                                headers={"X-Device-Id": "dev-primer-celular-01"})
@@ -282,10 +286,12 @@ def test_prueba_gratuita_voz_ilimitada_un_celular_y_al_terminar_se_bloquea_todo(
             voz_fin = await _voz(c, t)
             rep_fin = await c.get(f"{V}/reportes/contables/resultados?anio=2026&mes=11", headers=_h(t))
             estado = (await _sql("select estado::text e from suscripciones where negocio_id=$1", neg, fetch=True))[0]["e"]
-            return voces, cupo, limite, otro_cel, voz_fin, rep_fin, estado
-    voces, cupo, limite, otro_cel, voz_fin, rep_fin, estado = asyncio.run(go())
-    assert voces == [200, 200, 200], "voz ilimitada en la prueba"
-    assert cupo["es_trial"] and cupo["sin_limite"] and cupo["ilimitado_prueba"] and cupo["minutos_usados"] == 3.0
+            return voces, voces_r[2].json(), cupo, limite, otro_cel, voz_fin, rep_fin, estado, dias_registro
+    voces, agotada, cupo, limite, otro_cel, voz_fin, rep_fin, estado, dias_registro = asyncio.run(go())
+    assert dias_registro == 7, "la prueba es de 7 días"
+    assert voces == [200, 200, 402], "voz con tope de minutos en la prueba"
+    assert agotada["codigo"] == "VOZ_AGOTADA" and "minutos de voz de la prueba" in agotada["detail"]
+    assert cupo["es_trial"] and not cupo["sin_limite"] and cupo["minutos_incluidos"] == 2 and cupo["agotado"]
     assert limite["limite_diario"] == 999999
     assert otro_cel.status_code == 409, "la prueba permite 1 celular"
     assert voz_fin.status_code == 402 and rep_fin.status_code == 402, "al terminar se bloquea todo"
@@ -371,3 +377,64 @@ def test_precio_automatico_sube_con_minutos_dispositivos_y_costos(openai_falso):
     assert planes[manual["id"]]["precio_cents"] == 3990, "el precio manual no se toca"
     assert imposible.status_code == 400 and "margen" in imposible.json()["detail"]
     assert all(p["precio_cents"] % 100 == 90 for p in (auto, mas_min, mas_disp))
+
+
+def test_premio_de_7_dias_por_usar_la_app_una_sola_vez():
+    """[v2.2] Si en la prueba carga su inventario y registra ventas, gana 7 días más
+    (una sola vez), aunque lo cumpla justo el último día."""
+    async def go():
+        sa = await _base()
+        async with await _cliente() as c:
+            await c.patch(f"{V}/sistema/ia", headers=_h(sa), json={"trial_bonus_ventas": 2, "trial_bonus_productos": 1})
+            r = await _registrar(c, _email())
+            neg, t = uuid.UUID(r["negocio_id"]), r["access_token"]
+            await _sql("update suscripciones set estado='TRIAL', trial_inicio=current_date - 6, trial_dias=7, "
+                       "trial_bonus_aplicado=false where negocio_id=$1", neg)
+            antes = (await c.get(f"{V}/suscripcion/estado", headers=_h(t))).json()
+            pid = (await c.post(f"{V}/inventario/productos", headers=_h(t), json={
+                "nombre": "Arroz", "precio_venta": 5, "stock_actual": 50})).json()["id"]
+            for _ in range(2):
+                v = await c.post(f"{V}/ventas", headers=_h(t), json={"tipo_pago": "CONTADO", "metodo_pago": "EFECTIVO",
+                                 "detalles": [{"producto_id": pid, "descripcion": "Arroz", "cantidad": 1, "precio_unitario": 5}]})
+                assert v.status_code == 201, v.text
+            # el último día pasa sin que abra Suscripción: igual no se bloquea, gana el premio
+            await _sql("update suscripciones set trial_inicio=current_date - 7 where negocio_id=$1", neg)
+            sigue = await c.get(f"{V}/reportes/dashboard/resumen", headers=_h(t), params={"periodo": "hoy", "formato": "json"})
+            despues = (await c.get(f"{V}/suscripcion/estado", headers=_h(t))).json()
+            otra_vez = (await c.get(f"{V}/suscripcion/estado", headers=_h(t))).json()
+            await c.patch(f"{V}/sistema/ia", headers=_h(sa), json={"trial_bonus_ventas": 20, "trial_bonus_productos": 10})
+            return antes, sigue, despues, otra_vez
+    antes, sigue, despues, otra_vez = asyncio.run(go())
+    assert antes["dias_trial_restantes"] == 1 and antes["premio"]["cumple"] is False and antes["premio"]["dias"] == 7
+    assert antes["voz_prueba"]["incluidos"] == 60
+    assert sigue.status_code == 200, "cumplió la meta: no se bloquea"
+    assert despues["estado"] == "TRIAL" and despues["trial_dias"] == 14 and despues["dias_trial_restantes"] == 7
+    assert despues["premio"]["aplicado"] is True
+    assert otra_vez["trial_dias"] == 14, "el premio se da una sola vez"
+
+
+def test_sin_usar_la_app_la_prueba_termina_y_avisos_por_correo(monkeypatch):
+    from app.services import scheduler_service
+    enviados = []
+
+    async def falso(**kw):
+        enviados.append(kw)
+    monkeypatch.setattr(scheduler_service, "enviar_recordatorio_prueba", falso)
+
+    async def go():
+        await _base()
+        async with await _cliente() as c:
+            e2, e1, ev = _email(), _email(), _email()
+            r2, r1, rv = await _registrar(c, e2), await _registrar(c, e1), await _registrar(c, ev)
+            for r, ini in ((r2, 5), (r1, 6), (rv, 7)):
+                await _sql("update suscripciones set estado='TRIAL', trial_inicio=current_date - $2::int, trial_dias=7, "
+                           "recordatorio_2d_enviado=false, recordatorio_1d_enviado=false where negocio_id=$1",
+                           uuid.UUID(r["negocio_id"]), ini)
+            await scheduler_service.revisar_suscripciones()
+            await scheduler_service.revisar_suscripciones()          # corre 2 veces el mismo día: no repite
+            vencida = await c.get(f"{V}/clientes", headers=_h(rv["access_token"]))
+            return [x for x in enviados if x["to_email"] in (e2, e1, ev)], e2, e1, vencida
+    mios, e2, e1, vencida = asyncio.run(go())
+    assert sorted((x["to_email"], x["dias_restantes"]) for x in mios) == sorted([(e2, 2), (e1, 1)])
+    assert all(x["premio"]["dias"] == 7 and not x["premio"]["aplicado"] for x in mios)
+    assert vencida.status_code == 402, "7 días sin usar la app: se bloquea"

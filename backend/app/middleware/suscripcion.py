@@ -44,9 +44,9 @@ async def verificar_limite_operacion(
         )
 
     if suscripcion.estado == EstadoSuscripcion.TRIAL:
-        # Verificar días de trial
-        dias_transcurridos = (hoy - suscripcion.trial_inicio).days
-        if dias_transcurridos >= suscripcion.trial_dias:
+        # Verificar días de trial ([v2.2] antes, el premio de días extra si ya lo ganó)
+        from app.services import planes_service as _ps
+        if await _ps.revisar_prueba(db, suscripcion, hoy):
             suscripcion.estado = EstadoSuscripcion.VENCIDA
             await db.commit()
             raise HTTPException(
@@ -133,8 +133,10 @@ async def bloquear_si_suscripcion_vencida(
     # y la voz seguían respondiendo tras terminar la prueba.
     hoy = date.today()
     if suscripcion is not None:
-        vencio_prueba = (estado == EstadoSuscripcion.TRIAL
-                         and (hoy - suscripcion.trial_inicio).days >= suscripcion.trial_dias)
+        from app.services import planes_service as _ps
+        vencio_prueba = (estado == EstadoSuscripcion.TRIAL and await _ps.revisar_prueba(db, suscripcion, hoy))
+        if estado == EstadoSuscripcion.TRIAL and not vencio_prueba and db.is_modified(suscripcion):
+            await db.commit()                                   # se acaba de ganar el premio
         vencio_plan = (estado == EstadoSuscripcion.ACTIVA and suscripcion.fecha_vencimiento is not None
                        and hoy > suscripcion.fecha_vencimiento)
         if vencio_prueba or vencio_plan:

@@ -18,6 +18,7 @@ import { CulqiCheckout, Autenticacion3DS, ResultadoPago } from '../../components
 import { Colors, Typography, Spacing, Radius, moderateScale } from '../../theme';
 import { mensajeErrorApi } from '../../utils/mensajeErrorApi';
 import { Ayuda } from '../../components/common/Ayuda';
+import { PremioPrueba } from '../../components/common/PremioPrueba';
 
 const BENEFICIOS = [
   'Clientes y fiados ilimitados',
@@ -279,16 +280,24 @@ export default function SuscripcionScreen() {
                 <Text style={styles.trialNum}>{estado.dias_trial_restantes}</Text>
                 <Text style={styles.trialLabel}>Días restantes</Text>
               </View>
-              <View style={styles.trialDivider} />
-              <View style={styles.trialStat}>
-                <Text style={styles.trialNum}>{limite?.operaciones_restantes_hoy ?? 0}</Text>
-                <Text style={styles.trialLabel}>Ops. hoy</Text>
-              </View>
-              <View style={styles.trialDivider} />
-              <View style={styles.trialStat}>
-                <Text style={styles.trialNum}>{estado.trial_ops_por_dia}</Text>
-                <Text style={styles.trialLabel}>Límite diario</Text>
-              </View>
+              {estado.voz_prueba && !estado.voz_prueba.ilimitada && (
+                <>
+                  <View style={styles.trialDivider} />
+                  <View style={styles.trialStat}>
+                    <Text style={styles.trialNum}>{Math.max(0, Math.round((estado.voz_prueba.incluidos - estado.voz_prueba.usados) * 10) / 10)}</Text>
+                    <Text style={styles.trialLabel}>Min. de voz</Text>
+                  </View>
+                </>
+              )}
+              {estado.trial_fin && (
+                <>
+                  <View style={styles.trialDivider} />
+                  <View style={styles.trialStat}>
+                    <Text style={styles.trialNum}>{estado.trial_fin.slice(8, 10)}/{estado.trial_fin.slice(5, 7)}</Text>
+                    <Text style={styles.trialLabel}>Termina</Text>
+                  </View>
+                </>
+              )}
             </View>
           )}
 
@@ -310,8 +319,11 @@ export default function SuscripcionScreen() {
           </Card>
         )}
 
-        {/* [v2.1] Minutos de voz del plan */}
-        {voz && !voz.sin_limite && voz.minutos_incluidos > 0 && (
+        {/* [v2.2] Premio de días extra por usar la app en la prueba */}
+        {esTrial && <View style={{ marginTop: Spacing.md }}><PremioPrueba /></View>}
+
+        {/* [v2.1] Minutos de voz del plan (en la prueba se ven arriba) */}
+        {voz && !voz.es_trial && !voz.sin_limite && voz.minutos_incluidos > 0 && (
           <Card style={styles.planesCard}>
             <Text style={styles.planesTitulo}>Voz con IA</Text>
             <Text style={styles.planesSub}>

@@ -20,7 +20,7 @@ class ConfiguracionSistema(Base):
     culqi_secret_key: Mapped[str] = mapped_column(String(200), default="sk_test_...")
 
     # Trial por negocio
-    trial_days: Mapped[int] = mapped_column(Integer, default=14)
+    trial_days: Mapped[int] = mapped_column(Integer, default=7)
     trial_operations_per_day: Mapped[int] = mapped_column(Integer, default=10)
 
     # Plan
@@ -53,6 +53,11 @@ class ConfiguracionSistema(Base):
     # Plan que se activa COMPLETO durante la prueba gratuita (dispositivos y
     # minutos de voz). Al terminar la prueba se corta y se ofrece el plan.
     trial_plan_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("planes.id"), nullable=True)
+    # [v2.2] Prueba gratuita (migración 0024): 7 días, voz con tope y premio por uso
+    trial_minutos_voz: Mapped[int] = mapped_column(Integer, default=60, server_default="60")          # 0 = ilimitada
+    trial_bonus_dias: Mapped[int] = mapped_column(Integer, default=7, server_default="7")             # 0 = sin premio
+    trial_bonus_ventas: Mapped[int] = mapped_column(Integer, default=20, server_default="20")
+    trial_bonus_productos: Mapped[int] = mapped_column(Integer, default=10, server_default="10")
 
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(

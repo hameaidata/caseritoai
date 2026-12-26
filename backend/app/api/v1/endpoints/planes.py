@@ -120,6 +120,12 @@ class IAPatch(BaseModel):
     modelo_transcripcion: Optional[str] = None
     modelo_interpretacion: Optional[str] = None
     trial_plan_id: Optional[UUID] = None
+    # [v2.2] Prueba gratuita (aplica a los negocios que se registren desde ahora)
+    trial_dias: Optional[int] = Field(None, ge=1, le=60)
+    trial_minutos_voz: Optional[int] = Field(None, ge=0, le=10000)        # 0 = ilimitada
+    trial_bonus_dias: Optional[int] = Field(None, ge=0, le=60)            # 0 = sin premio
+    trial_bonus_ventas: Optional[int] = Field(None, ge=0, le=10000)
+    trial_bonus_productos: Optional[int] = Field(None, ge=0, le=10000)
 
 
 def _plan_out(p: Plan) -> dict:
@@ -340,6 +346,10 @@ async def obtener_ia(u: Usuario = Depends(get_current_usuario), db: AsyncSession
         "modelo_interpretacion": cfg.modelo_interpretacion if cfg else "gpt-4o-mini",
         "trial_plan_id": str(cfg.trial_plan_id) if cfg and cfg.trial_plan_id else None,
         "trial_dias": cfg.trial_days if cfg else None,
+        "trial_minutos_voz": cfg.trial_minutos_voz if cfg else None,
+        "trial_bonus_dias": cfg.trial_bonus_dias if cfg else None,
+        "trial_bonus_ventas": cfg.trial_bonus_ventas if cfg else None,
+        "trial_bonus_productos": cfg.trial_bonus_productos if cfg else None,
     }
 
 
@@ -361,6 +371,11 @@ async def editar_ia(data: IAPatch, u: Usuario = Depends(get_current_usuario), db
         if p is None or not p.activo:
             raise HTTPException(status_code=400, detail="El plan de prueba debe existir y estar activo")
         cfg.trial_plan_id = p.id
+    if data.trial_dias is not None:
+        cfg.trial_days = data.trial_dias
+    for campo in ("trial_minutos_voz", "trial_bonus_dias", "trial_bonus_ventas", "trial_bonus_productos"):
+        if getattr(data, campo) is not None:
+            setattr(cfg, campo, getattr(data, campo))
     await db.commit()
     return await obtener_ia(u, db)
 

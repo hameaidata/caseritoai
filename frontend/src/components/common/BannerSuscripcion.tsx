@@ -18,9 +18,10 @@ export const BannerSuscripcion: React.FC<BannerSuscripcionProps> = ({
 }) => {
   const router = useRouter();
 
-  if (!esTrial || (diasRestantes > 5 && operacionesRestantes > 3)) return null;
+  // [v2.2] La prueba ya no tiene tope de operaciones por día: el aviso es solo por días
+  if (!esTrial || diasRestantes > 2) return null;
 
-  const urgente = diasRestantes <= 2 || operacionesRestantes <= 1;
+  const urgente = diasRestantes <= 1;
   const bgColor = urgente ? Colors.dangerLight : Colors.warningLight;
   const borderColor = urgente ? Colors.danger : Colors.warning;
   const textColor = urgente ? Colors.danger : Colors.warning;
@@ -34,10 +35,10 @@ export const BannerSuscripcion: React.FC<BannerSuscripcionProps> = ({
       <Ionicons name="warning" size={moderateScale(16)} color={textColor} />
       <View style={styles.texts}>
         <Text style={[styles.title, { color: textColor }]}>
-          {diasRestantes === 0 ? 'Prueba vencida hoy' : `${diasRestantes} días de prueba restantes`}
+          {diasRestantes === 0 ? 'Tu prueba terminó' : diasRestantes === 1 ? 'Hoy es el último día de tu prueba' : `Te quedan ${diasRestantes} días de prueba`}
         </Text>
         <Text style={[styles.sub, { color: textColor }]}>
-          {operacionesRestantes} operaciones disponibles hoy · Toca para suscribirte
+          Toca para elegir tu plan y seguir sin interrupciones
         </Text>
       </View>
       <Ionicons name="chevron-forward" size={moderateScale(16)} color={textColor} />

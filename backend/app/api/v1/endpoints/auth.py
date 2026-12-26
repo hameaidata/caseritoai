@@ -60,10 +60,11 @@ async def _resolver_estado_suscripcion(negocio_id, db: AsyncSession) -> str:
 
     hoy = date.today()
     if suscripcion.estado == EstadoSuscripcion.TRIAL:
-        dias_transcurridos = (hoy - suscripcion.trial_inicio).days
-        if dias_transcurridos >= suscripcion.trial_dias:
+        from app.services import planes_service
+        vencio = await planes_service.revisar_prueba(db, suscripcion, hoy)   # [v2.2] premio de +7 días
+        if vencio:
             suscripcion.estado = EstadoSuscripcion.VENCIDA
-            await db.commit()
+        await db.commit()
     elif suscripcion.estado == EstadoSuscripcion.ACTIVA and suscripcion.fecha_vencimiento:
         if hoy > suscripcion.fecha_vencimiento:
             suscripcion.estado = EstadoSuscripcion.VENCIDA

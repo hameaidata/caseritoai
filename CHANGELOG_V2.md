@@ -491,6 +491,26 @@ Solo en fiados a clientes (`MovimientoScreen.tsx`, lógica en `src/utils/validar
 - **Negocios antiguos de otro país (si hubiera):** quedan con «datos pendientes». La app les pide su RUC y, al guardarlo, pasan a PE.
 - Se movió `SelectorPais.tsx` a `_to_delete/`.
 - Pruebas: `test_solo_peru`, `test_registro_de_otro_pais_se_rechaza_y_ruc_unico` y `test_solo_peru_soles_dolares_igv_y_comprobantes_sunat`.
+
+## 1.26 Prueba gratuita: 7 días, voz con tope y +7 días de premio — v2.2
+
+- **Migración 0024:**
+  - `configuracion_sistema.trial_days` = 7.
+  - Columnas nuevas: `trial_minutos_voz` (60; 0 = ilimitada), `trial_bonus_dias` (7; 0 = sin premio), `trial_bonus_ventas` (20) y `trial_bonus_productos` (10).
+  - `suscripciones.trial_bonus_aplicado`.
+  - Las pruebas en curso con menos de 7 días pasan a 7.
+- **Voz en la prueba:** tiene tope de minutos. Al agotarse responde 402 `VOZ_AGOTADA` («Usaste los 60 minutos de voz de la prueba gratuita»), y se sigue registrando a mano.
+- **Premio:** si durante la prueba el negocio tiene ≥10 productos y ≥20 ventas, suma 7 días, una sola vez (`planes_service.revisar_prueba`).
+  - Se revisa en todos los puntos donde se decide si la prueba venció: middleware, `/auth/me`, `/suscripcion/estado` y `/limite`, y el job diario. Si lo cumple justo el último día, no se bloquea.
+  - Al darlo se reinician los avisos para la nueva fecha de fin.
+- **Avisos por correo** (`enviar_recordatorio_prueba`): 2 días antes y el último día. Si aún puede ganar el premio, dice qué le falta.
+- `/suscripcion/estado` agrega `trial_fin`, `premio` y `voz_prueba`.
+- Los 5 valores se editan sin desplegar desde `PATCH /sistema/ia` (superadmin) o directo en Neon. Aplican a los nuevos registros; la voz y el premio aplican a todos los que están en prueba.
+- **App:**
+  - `PremioPrueba` en Inicio y en Suscripción: días que quedan, minutos de voz y barras «Carga tu inventario x/10» y «Registra ventas x/20».
+  - El banner de suscripción aparece solo en los últimos 2 días.
+  - Se quitó el contador «Operaciones hoy x/999999».
+- Pruebas: `test_prueba_gratuita_voz_con_tope…`, `test_premio_de_7_dias_por_usar_la_app_una_sola_vez` y `test_sin_usar_la_app_la_prueba_termina_y_avisos_por_correo`.
 ## 2. Pipeline backend (`.github/workflows/deploy-caseritoai.yml`)
 
 | # | Cambio | Por qué |

@@ -22,7 +22,7 @@ from app.db.base import AsyncSessionLocal
 from app.models.negocio import Negocio
 from app.models.suscripcion import Suscripcion, EstadoSuscripcion
 from app.models.usuario import Usuario
-from app.services.email_service import enviar_recordatorio_vencimiento, enviar_aviso_plan_vencido
+from app.services.email_service import enviar_recordatorio_vencimiento, enviar_aviso_plan_vencido, enviar_recordatorio_prueba
 
 logger = logging.getLogger(__name__)
 
@@ -46,11 +46,44 @@ async def _admins_del_negocio(db, negocio_id) -> list[Usuario]:
     return list(result2.scalars().all())
 
 
+async def _recordar_pruebas(db, hoy: date) -> None:
+    from app.services import planes_service
+    result = await db.execute(select(Suscripcion).where(
+        Suscripcion.estado == EstadoSuscripcion.TRIAL,
+        Suscripcion.negocio_id.in_(select(Negocio.id).where(Negocio.activo == True)),  # noqa: E712
+        (Suscripcion.recordatorio_2d_enviado == False) | (Suscripcion.recordatorio_1d_enviado == False)))  # noqa: E712
+    for sus in result.scalars().all():
+        if await planes_service.revisar_prueba(db, sus, hoy):
+            continue                                        # ya terminó: lo corta el flujo normal
+        fin = sus.trial_inicio + timedelta(days=sus.trial_dias or 0)
+        restantes = (fin - hoy).days
+        if restantes == 2 and not sus.recordatorio_2d_enviado:
+            campo = "recordatorio_2d_enviado"
+        elif restantes == 1 and not sus.recordatorio_1d_enviado:
+            campo = "recordatorio_1d_enviado"
+        else:
+            continue
+        premio = await planes_service.progreso_premio(db, sus)
+        for admin in await _admins_del_negocio(db, sus.negocio_id):
+            try:
+                await enviar_recordatorio_prueba(to_email=admin.email, nombre=admin.nombre, dias_restantes=restantes,
+                                                 fecha_fin=fin, premio=premio)
+            except Exception:
+                logger.exception("Error enviando recordatorio de prueba (negocio_id=%s)", sus.negocio_id)
+        setattr(sus, campo, True)
+        if campo == "recordatorio_1d_enviado":
+            sus.recordatorio_2d_enviado = True
+    await db.commit()
+
+
 async def revisar_suscripciones() -> None:
     """Una pasada del job. Pensado para poder llamarse también manualmente/en tests."""
     hoy = date.today()
 
     async with AsyncSessionLocal() as db:
+        # ── 0. [v2.2] Prueba gratuita: aviso a 2 días y el último día ───────
+        await _recordar_pruebas(db, hoy)
+
         # ── 1. Recordatorio a 2 días ────────────────────────────────────────
         result = await db.execute(
             select(Suscripcion).where(

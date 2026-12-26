@@ -11,6 +11,7 @@ import { useAuthStore } from '../store/authStore';
 import { suscripcionApi, clientesApi, proveedoresApi, inventarioApi } from '../services/api';
 import { Card } from '../components/common/Card';
 import { BannerSuscripcion } from '../components/common/BannerSuscripcion';
+import { PremioPrueba } from '../components/common/PremioPrueba';
 import { Colors, Typography, Spacing, Radius, moderateScale, Shadow } from '../theme';
 import { Ayuda, AvisoAyuda } from '../components/common/Ayuda';
 
@@ -171,14 +172,8 @@ export default function DashboardScreen() {
           />
         )}
 
-        {/* Operaciones hoy (trial) */}
-        {limite?.es_trial && (
-          <View style={styles.opsBanner}>
-            <Text style={styles.opsText}>
-              Operaciones hoy: <Text style={styles.opsBold}>{limite.operaciones_hoy}/{limite.limite_diario}</Text>
-            </Text>
-          </View>
-        )}
+        {/* [v2.2] Prueba gratuita: días, voz y premio de días extra por usar la app */}
+        {limite?.es_trial && <View style={{ paddingHorizontal: Spacing.base, marginTop: Spacing.md }}><PremioPrueba compacto /></View>}
 
         {/* Stats */}
         <View style={styles.statsGrid}>

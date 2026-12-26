@@ -248,6 +248,56 @@ que renueves.
     await enviar_email(to_email, asunto, html_body, text_body)
 
 
+async def enviar_recordatorio_prueba(to_email: str, nombre: str, dias_restantes: int, fecha_fin: date,
+                                     premio: dict | None = None) -> None:
+    """[v2.2] La prueba gratuita termina en 2 días o mañana. Si aún puede ganar los
+    días extra, se lo recuerda con lo que le falta."""
+    fecha_txt = _formatear_fecha(fecha_fin)
+    urgente = dias_restantes <= 1
+    palabra_dia = "mañana" if dias_restantes == 1 else f"en {dias_restantes} días"
+    extra = ""
+    if premio and premio.get("disponible") and not premio.get("aplicado"):
+        faltan = []
+        if premio["productos"] < premio["productos_meta"]:
+            faltan.append(f"cargar {premio['productos_meta'] - premio['productos']} producto(s) más a tu inventario")
+        if premio["ventas"] < premio["ventas_meta"]:
+            faltan.append(f"registrar {premio['ventas_meta'] - premio['ventas']} venta(s) más")
+        if faltan:
+            extra = (f"¿Quieres {premio['dias']} días más gratis? Solo te falta " + " y ".join(faltan) + ".")
+    text_body = f"""Hola {nombre},
+
+Tu prueba gratuita de CaseritoAI termina {palabra_dia} ({fecha_txt}).
+{extra}
+
+Para seguir usando la app, elige tu plan desde la sección "Suscripción".
+Tus datos no se borran: si la prueba termina, solo se bloquea el acceso hasta que elijas un plan.
+
+— CaseritoAI
+"""
+    color = "#A34444" if urgente else "#A97A35"
+    fondo = "#F1E5E5" if urgente else "#F3ECDE"
+    bloque_extra = (f'<p style="margin:0 0 16px;color:#0F172A;font-size:15px;line-height:1.6;">🎁 {extra}</p>'
+                    if extra else "")
+    contenido = f"""
+    <p style="margin:0 0 8px;color:#64748B;font-size:14px;">Hola, <strong style="color:#0F172A;">{nombre}</strong></p>
+    <div style="background:{fondo};border-radius:12px;padding:20px;text-align:center;margin:0 0 20px;">
+      <p style="margin:0 0 4px;color:{color};font-size:13px;font-weight:600;text-transform:uppercase;letter-spacing:0.5px;">Tu prueba gratuita termina {palabra_dia}</p>
+      <p style="margin:0;color:{color};font-size:22px;font-weight:800;">{fecha_txt}</p>
+    </div>
+    {bloque_extra}
+    <p style="margin:0 0 20px;color:#475569;font-size:15px;line-height:1.6;">
+      Para seguir registrando ventas, fiados y compras, elige tu plan desde la sección "Suscripción" en la app.
+    </p>
+    <p style="margin:0;color:#64748B;font-size:13px;line-height:1.5;">
+      Tus datos no se borran: si la prueba termina, solo se bloquea el acceso hasta que elijas un plan.
+    </p>
+    """
+    html_body = _envoltorio_html("Tu prueba gratuita", contenido)
+    asunto = ("Tu prueba gratuita termina mañana — CaseritoAI" if urgente
+              else f"Tu prueba gratuita termina en {dias_restantes} días — CaseritoAI")
+    await enviar_email(to_email, asunto, html_body, text_body)
+
+
 async def enviar_aviso_plan_vencido(to_email: str, nombre: str, nombre_plan: str) -> None:
     """Se envía cuando el plan efectivamente vence y se corta el acceso."""
     text_body = f"""Hola {nombre},

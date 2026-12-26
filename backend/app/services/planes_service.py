@@ -39,6 +39,8 @@ class VozAgotada(Exception):
         self.es_admin, self.incluidos, self.usados, self.motivo = es_admin, incluidos, usados, motivo
         if motivo == "sin_plan":
             base = "Tu plan no está activo, por eso la voz está desactivada."
+        elif motivo == "prueba":
+            base = f"Usaste los {incluidos} minutos de voz de la prueba gratuita."
         else:
             base = f"Se agotaron los {incluidos} minutos de voz de tu plan en este periodo."
         extra = (" Mejora tu plan en Suscripción para seguir usando la voz."
@@ -156,9 +158,11 @@ async def cupo_voz(db: AsyncSession, negocio_id) -> CupoVoz:
         plan = await plan_por_id(db, cfg.trial_plan_id) if cfg and cfg.trial_plan_id else None
         desde = sus.trial_inicio or hoy
         hasta = desde + timedelta(days=sus.trial_dias or 0)
-        # [v2.1] Durante la prueba la voz es ilimitada; al terminar se corta
-        # (y toda la app queda bloqueada hasta suscribirse).
-        ilimitado = hoy < hasta
+        # [v2.2] Durante la prueba la voz tiene un tope (configuracion_sistema.trial_minutos_voz,
+        # 0 = ilimitada). Al terminar la prueba se bloquea toda la app hasta suscribirse.
+        tope = cfg.trial_minutos_voz if cfg and cfg.trial_minutos_voz is not None else 60
+        incluidos = tope
+        ilimitado = tope <= 0 and hoy < hasta
     elif sus is not None and sus.estado == EstadoSuscripcion.ACTIVA and (
             sus.fecha_vencimiento is None or sus.fecha_vencimiento >= hoy):
         plan = await plan_por_id(db, sus.plan_id) if sus.plan_id else None
@@ -181,8 +185,47 @@ async def exigir_voz_disponible(db: AsyncSession, usuario) -> CupoVoz:
     if c.minutos_incluidos <= 0:
         raise VozAgotada(bool(usuario.es_admin), 0, c.minutos_usados, motivo="sin_plan")
     if c.agotado:
-        raise VozAgotada(bool(usuario.es_admin), c.minutos_incluidos, c.minutos_usados)
+        raise VozAgotada(bool(usuario.es_admin), c.minutos_incluidos, c.minutos_usados,
+                         motivo="prueba" if c.es_trial else "agotado")
     return c
+
+
+# ── [v2.2] Prueba gratuita: premio por uso ───────────────────────────────────
+
+async def progreso_premio(db: AsyncSession, sus: Suscripcion) -> dict:
+    """Cuánto le falta al negocio para ganar los días extra de prueba: cargar su
+    inventario (N productos) y registrar M ventas durante la prueba."""
+    from app.models.inventario import Producto
+    from app.models.venta import EstadoVenta, Venta
+    cfg = await config(db)
+    dias = int(cfg.trial_bonus_dias) if cfg and cfg.trial_bonus_dias is not None else 7
+    meta_v = int(cfg.trial_bonus_ventas) if cfg and cfg.trial_bonus_ventas is not None else 20
+    meta_p = int(cfg.trial_bonus_productos) if cfg and cfg.trial_bonus_productos is not None else 10
+    productos = (await db.execute(select(func.count()).select_from(Producto).where(
+        Producto.negocio_id == sus.negocio_id, Producto.activo == True))).scalar_one()  # noqa: E712
+    inicio = datetime.combine(sus.trial_inicio or date.today(), time.min, tzinfo=timezone.utc) - timedelta(days=1)
+    ventas = (await db.execute(select(func.count()).select_from(Venta).where(
+        Venta.negocio_id == sus.negocio_id, Venta.estado == EstadoVenta.ACTIVA,
+        Venta.created_at >= inicio))).scalar_one()
+    return {"dias": dias, "aplicado": bool(sus.trial_bonus_aplicado), "disponible": dias > 0,
+            "ventas": int(ventas), "ventas_meta": meta_v, "productos": int(productos), "productos_meta": meta_p,
+            "cumple": dias > 0 and ventas >= meta_v and productos >= meta_p}
+
+
+async def revisar_prueba(db: AsyncSession, sus: Suscripcion | None, hoy: date | None = None) -> bool:
+    """[v2.2] Llamar antes de decidir si la prueba venció. Si el negocio ya cumplió
+    la meta de uso y no recibió el premio, le suma los días extra (una sola vez).
+    Devuelve True si la prueba ya terminó. No hace commit."""
+    if sus is None or sus.estado != EstadoSuscripcion.TRIAL:
+        return False
+    hoy = hoy or date.today()
+    if not sus.trial_bonus_aplicado:
+        p = await progreso_premio(db, sus)
+        if p["cumple"]:
+            sus.trial_dias = (sus.trial_dias or 0) + p["dias"]
+            sus.trial_bonus_aplicado = True
+            sus.recordatorio_2d_enviado = sus.recordatorio_1d_enviado = False   # avisos para el nuevo fin
+    return (hoy - sus.trial_inicio).days >= (sus.trial_dias or 0)
 
 
 async def max_dispositivos_trial(db: AsyncSession) -> Optional[int]:

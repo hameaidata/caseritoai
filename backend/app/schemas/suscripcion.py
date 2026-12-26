@@ -15,6 +15,10 @@ class SuscripcionResponse(BaseModel):
     plan_nombre: Optional[str]
     fecha_vencimiento: Optional[date]
     renovacion_automatica: bool
+    # [v2.2] Prueba gratuita: fin, premio por uso y minutos de voz de la prueba
+    trial_fin: Optional[date] = None
+    premio: Optional[dict] = None
+    voz_prueba: Optional[dict] = None
 
     class Config:
         from_attributes = True
