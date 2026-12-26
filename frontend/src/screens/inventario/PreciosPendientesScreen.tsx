@@ -103,7 +103,7 @@ export default function PreciosPendientesScreen() {
     <SafeAreaView style={styles.safe} edges={['top']}>
       <View style={styles.header}>
         <TouchableOpacity onPress={() => router.back()}><Ionicons name="arrow-back" size={moderateScale(22)} color={Colors.textPrimary} /></TouchableOpacity>
-        <View style={{ flexDirection: 'row', alignItems: 'center' }}><Text style={styles.titulo}>Productos sin precio</Text><Ayuda id="preciosPendientes" /></View>
+        <View style={{ flexDirection: 'row', alignItems: 'center', flexShrink: 1, minWidth: 0 }}><Text style={[styles.titulo, { flexShrink: 1 }]} numberOfLines={2}>Productos sin precio</Text><Ayuda id="preciosPendientes" /></View>
         <View style={{ width: moderateScale(22) }} />
       </View>
       <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled"

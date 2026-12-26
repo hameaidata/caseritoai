@@ -483,7 +483,7 @@ export default function NuevaVentaScreen() {
           <Ionicons name="close" size={moderateScale(24)} color={Colors.textPrimary} />
         </TouchableOpacity>
         <View>
-          <View style={{ flexDirection: 'row', alignItems: 'center' }}><Text style={styles.headerTitle}>{corrigiendo ? `Corregir ${ventaCodigo}` : 'Nueva venta'}</Text><Ayuda id="nuevaVenta" /></View>
+          <View style={{ flexDirection: 'row', alignItems: 'center', flexShrink: 1, minWidth: 0 }}><Text style={[styles.headerTitle, { flexShrink: 1 }]} numberOfLines={2}>{corrigiendo ? `Corregir ${ventaCodigo}` : 'Nueva venta'}</Text><Ayuda id="nuevaVenta" /></View>
           <Text style={styles.headerSub}>{corrigiendo ? (esAdmin ? 'Cantidades, productos y precios' : 'Cantidades y productos · precios del catálogo') : 'Caja rápida'}</Text>
         </View>
         <TouchableOpacity
@@ -661,7 +661,7 @@ export default function NuevaVentaScreen() {
         )}
 
         {/* [v2.2] Pago: un método (un toque) o dividido; Fiado pide cliente */}
-        <View style={{ flexDirection: 'row', alignItems: 'center' }}><Text style={styles.sectionTitle}>Pago</Text><Ayuda id="ventaPago" /></View>
+        <View style={{ flexDirection: 'row', alignItems: 'center', flexShrink: 1, minWidth: 0 }}><Text style={[styles.sectionTitle, { flexShrink: 1 }]} numberOfLines={2}>Pago</Text><Ayuda id="ventaPago" /></View>
         {corrigiendo && pagosOriginales && Math.abs(diferencia) >= 0.01 && (
           <View style={[styles.hintBox, { backgroundColor: diferencia > 0 ? '#16A34A15' : '#A3444415', borderColor: diferencia > 0 ? '#16A34A' : '#A34444' }]}>
             <Ionicons name={diferencia > 0 ? 'add-circle-outline' : 'return-down-back-outline'} size={moderateScale(18)} color={diferencia > 0 ? '#16A34A' : '#A34444'} />

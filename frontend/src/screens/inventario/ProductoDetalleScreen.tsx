@@ -134,7 +134,7 @@ export default function ProductoDetalleScreen() {
             <Ionicons name="arrow-back" size={moderateScale(22)} color={Colors.textPrimary} />
           </TouchableOpacity>
           <View style={styles.headerCenter}>
-            <View style={{ flexDirection: 'row', alignItems: 'center' }}><Text style={styles.headerTitle}>Producto</Text><Ayuda id="productoDetalle" /></View>
+            <View style={{ flexDirection: 'row', alignItems: 'center', flexShrink: 1, minWidth: 0 }}><Text style={[styles.headerTitle, { flexShrink: 1 }]} numberOfLines={2}>Producto</Text><Ayuda id="productoDetalle" /></View>
             <Text style={styles.headerSub}>Inventario · Kardex</Text>
           </View>
           {esAdmin && (

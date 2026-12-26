@@ -294,7 +294,7 @@ export default function InventarioScreen() {
     <SafeAreaView style={styles.safe} edges={['top']}>
       <View style={styles.header}>
         <View>
-          <View style={{ flexDirection: 'row', alignItems: 'center' }}><Text style={styles.title}>Inventario</Text><Ayuda id="inventario" /></View>
+          <View style={{ flexDirection: 'row', alignItems: 'center', flexShrink: 1, minWidth: 0 }}><Text style={[styles.title, { flexShrink: 1 }]} numberOfLines={2}>Inventario</Text><Ayuda id="inventario" /></View>
           <Text style={styles.subtitle}>Stock · Productos · Kardex</Text>
         </View>
         {esAdmin && (

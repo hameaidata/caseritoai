@@ -127,7 +127,7 @@ export default function ClientesListScreen() {
       {/* Header */}
       <View style={styles.header}>
         <View>
-          <View style={{ flexDirection: 'row', alignItems: 'center' }}><Text style={styles.title}>Clientes</Text><Ayuda id="clientes" /></View>
+          <View style={{ flexDirection: 'row', alignItems: 'center', flexShrink: 1, minWidth: 0 }}><Text style={[styles.title, { flexShrink: 1 }]} numberOfLines={2}>Clientes</Text><Ayuda id="clientes" /></View>
           <Text style={styles.subtitle}>Fiados y cobros</Text>
         </View>
         <TouchableOpacity

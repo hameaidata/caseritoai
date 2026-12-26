@@ -441,7 +441,7 @@ export default function NuevaCompraScreen() {
     <SafeAreaView style={styles.safe} edges={['top']}>
       <View style={styles.header}>
         <TouchableOpacity onPress={() => router.back()}><Ionicons name="arrow-back" size={moderateScale(22)} color={Colors.textPrimary} /></TouchableOpacity>
-        <View style={{ flexDirection: 'row', alignItems: 'center' }}><Text style={styles.titulo}>{agregarA ? 'Agregar productos' : origen === 'MANUAL' ? 'Nueva compra' : 'Revisar y confirmar'}</Text><Ayuda id="nuevaCompra" /></View>
+        <View style={{ flexDirection: 'row', alignItems: 'center', flexShrink: 1, minWidth: 0 }}><Text style={[styles.titulo, { flexShrink: 1 }]} numberOfLines={2}>{agregarA ? 'Agregar productos' : origen === 'MANUAL' ? 'Nueva compra' : 'Revisar y confirmar'}</Text><Ayuda id="nuevaCompra" /></View>
         <View style={{ width: moderateScale(22) }} />
       </View>
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
@@ -545,7 +545,7 @@ export default function NuevaCompraScreen() {
           </>}
 
           <View style={styles.encabezadoLineas}>
-            <View style={{ flexDirection: 'row', alignItems: 'center' }}><Text style={styles.seccion}>Productos ({lineas.length})</Text><Ayuda id="compraProductos" /></View>
+            <View style={{ flexDirection: 'row', alignItems: 'center', flexShrink: 1, minWidth: 0 }}><Text style={[styles.seccion, { flexShrink: 1 }]} numberOfLines={2}>Productos ({lineas.length})</Text><Ayuda id="compraProductos" /></View>
             <TouchableOpacity onPress={agregarLinea}><Text style={styles.link}>+ Agregar producto</Text></TouchableOpacity>
           </View>
           {lineas.length === 0 && <Text style={styles.ayuda}>{agregarA ? 'Toca "+ Agregar producto".' : 'Opcional: agrega lo que llegó para que suba el stock y quede en el kárdex con este proveedor. Sin productos, la compra queda en "Compras sin productos" para completarla después.'}</Text>}

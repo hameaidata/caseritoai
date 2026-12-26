@@ -282,7 +282,7 @@ export default function ClientePerfilScreen() {
             <Ionicons name="arrow-back" size={moderateScale(22)} color={Colors.textPrimary} />
           </TouchableOpacity>
           <View style={styles.headerCenter}>
-            <View style={{ flexDirection: 'row', alignItems: 'center' }}><Text style={styles.headerTitle}>Perfil cliente</Text><Ayuda id="clientePerfil" /></View>
+            <View style={{ flexDirection: 'row', alignItems: 'center', flexShrink: 1, minWidth: 0 }}><Text style={[styles.headerTitle, { flexShrink: 1 }]} numberOfLines={2}>Perfil cliente</Text><Ayuda id="clientePerfil" /></View>
             <Text style={styles.headerSub}>Fiados y cobros</Text>
           </View>
           <View style={styles.headerRight}>

@@ -30,7 +30,7 @@ export default function CuentasPorPagarScreen() {
     <SafeAreaView style={styles.safe} edges={['top']}>
       <View style={styles.header}>
         <TouchableOpacity onPress={() => router.back()}><Ionicons name="arrow-back" size={moderateScale(22)} color={Colors.textPrimary} /></TouchableOpacity>
-        <View style={{ flexDirection: 'row', alignItems: 'center' }}><Text style={styles.titulo}>Cuentas por pagar</Text><Ayuda id="cuentasPorPagar" /></View>
+        <View style={{ flexDirection: 'row', alignItems: 'center', flexShrink: 1, minWidth: 0 }}><Text style={[styles.titulo, { flexShrink: 1 }]} numberOfLines={2}>Cuentas por pagar</Text><Ayuda id="cuentasPorPagar" /></View>
         <TouchableOpacity onPress={() => router.push('/compras/nueva')}><Ionicons name="add" size={moderateScale(24)} color={Colors.primary} /></TouchableOpacity>
       </View>
       {!d ? <ActivityIndicator style={{ marginTop: Spacing.xl }} color={Colors.primary} /> : (

@@ -57,7 +57,7 @@ export default function AjusteStockScreen() {
           <Ionicons name="arrow-back" size={moderateScale(22)} color={Colors.textPrimary} />
         </TouchableOpacity>
         <View style={{ flex: 1 }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center' }}><Text style={styles.title}>Ajustar stock</Text><Ayuda id="ajuste" /></View>
+          <View style={{ flexDirection: 'row', alignItems: 'center', flexShrink: 1, minWidth: 0 }}><Text style={[styles.title, { flexShrink: 1 }]} numberOfLines={2}>Ajustar stock</Text><Ayuda id="ajuste" /></View>
           <Text style={styles.subtitle} numberOfLines={1}>{nombre}</Text>
         </View>
       </View>

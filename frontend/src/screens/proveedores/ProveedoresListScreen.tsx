@@ -103,7 +103,7 @@ export default function ProveedoresListScreen() {
     <SafeAreaView style={styles.safe} edges={['top']}>
       <View style={styles.header}>
         <View>
-          <View style={{ flexDirection: 'row', alignItems: 'center' }}><Text style={styles.title}>Proveedores</Text><Ayuda id="proveedores" /></View>
+          <View style={{ flexDirection: 'row', alignItems: 'center', flexShrink: 1, minWidth: 0 }}><Text style={[styles.title, { flexShrink: 1 }]} numberOfLines={2}>Proveedores</Text><Ayuda id="proveedores" /></View>
           <Text style={styles.subtitle}>{esAdmin ? 'Compras y pagos' : 'Lista de proveedores'}</Text>
         </View>
         {esAdmin && <View style={{ flexDirection: 'row', gap: Spacing.sm }}>

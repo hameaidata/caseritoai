@@ -230,7 +230,7 @@ export default function SuscripcionScreen() {
               <Ionicons name="arrow-back" size={moderateScale(22)} color={Colors.textPrimary} />
             </TouchableOpacity>
           )}
-          <View style={{ flexDirection: 'row', alignItems: 'center' }}><Text style={styles.headerTitle}>Suscripción</Text><Ayuda id="suscripcion" /></View>
+          <View style={{ flexDirection: 'row', alignItems: 'center', flexShrink: 1, minWidth: 0 }}><Text style={[styles.headerTitle, { flexShrink: 1 }]} numberOfLines={2}>Suscripción</Text><Ayuda id="suscripcion" /></View>
           {forzadaPorPlanVencido ? (
             <TouchableOpacity onPress={handleCerrarSesion}>
               <Ionicons name="log-out-outline" size={moderateScale(22)} color={Colors.textPrimary} />

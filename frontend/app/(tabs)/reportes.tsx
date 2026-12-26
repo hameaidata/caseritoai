@@ -178,7 +178,7 @@ export default function ReportesScreen() {
   return (
     <SafeAreaView style={styles.safe} edges={['top']}>
       <View style={styles.header}>
-        <View style={{ flexDirection: 'row', alignItems: 'center' }}><Text style={styles.title}>Reportes</Text><Ayuda id="reportes" /></View>
+        <View style={{ flexDirection: 'row', alignItems: 'center', flexShrink: 1, minWidth: 0 }}><Text style={[styles.title, { flexShrink: 1 }]} numberOfLines={2}>Reportes</Text><Ayuda id="reportes" /></View>
       </View>
 
       {/* Sub-pestañas de dashboard */}

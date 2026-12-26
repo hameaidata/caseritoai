@@ -119,7 +119,7 @@ export default function VentaDetalleScreen() {
       <View style={styles.header}>
         <TouchableOpacity onPress={() => router.back()}><Ionicons name="arrow-back" size={moderateScale(22)} color={Colors.textPrimary} /></TouchableOpacity>
         <View style={{ alignItems: 'center' }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center' }}><Text style={styles.titulo}>{venta.codigo}</Text><Ayuda id="ventaDetalle" /></View>
+          <View style={{ flexDirection: 'row', alignItems: 'center', flexShrink: 1, minWidth: 0 }}><Text style={[styles.titulo, { flexShrink: 1 }]} numberOfLines={2}>{venta.codigo}</Text><Ayuda id="ventaDetalle" /></View>
           <Text style={styles.ayuda}>{fecha.toLocaleDateString('es-PE', { day: '2-digit', month: 'short', year: 'numeric' })} · {fecha.toLocaleTimeString('es-PE', { hour: '2-digit', minute: '2-digit' })}</Text>
         </View>
         <View style={{ width: moderateScale(22) }} />

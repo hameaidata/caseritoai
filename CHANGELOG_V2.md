@@ -465,6 +465,8 @@ Solo en fiados a clientes (`MovimientoScreen.tsx`, lógica en `src/utils/validar
 - Todos los textos están en `src/ayuda/contenido.ts`, uno por clave. Para corregir un texto se edita solo ese archivo.
 - Está en 26 pantallas: inicio, ventas, clientes, fiados, cobro, inventario, producto, kárdex, ajuste, precios pendientes, proveedores, compras, pagos, cuentas por pagar, reportes, reportes para el contador y suscripción.
 - Hay ayuda propia en las secciones que más la necesitan: «Pago» de la venta y «Productos» de la compra.
+- **Responsive:** el título y el ícono comparten la fila. El título se achica o pasa a 2 líneas y nunca empuja el ícono fuera de la pantalla. La ventana de ayuda tiene ancho máximo y se desplaza si el texto es largo.
+- **Se nota que existe:** mientras no se haya abierto en esa pantalla, se ve como una pastilla «Ayuda» que late suavemente. Al abrirla una vez queda solo el ícono (se guarda en AsyncStorage `ayuda_vistas_v1`). En Inicio sale una vez el aviso «¿Dudas? En cada pantalla… toca Ayuda».
 ## 2. Pipeline backend (`.github/workflows/deploy-caseritoai.yml`)
 
 | # | Cambio | Por qué |

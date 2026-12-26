@@ -375,7 +375,7 @@ export default function ProveedorPerfilScreen() {
             <Ionicons name="arrow-back" size={moderateScale(22)} color={Colors.textPrimary} />
           </TouchableOpacity>
           <View style={styles.headerCenter}>
-            <View style={{ flexDirection: 'row', alignItems: 'center' }}><Text style={styles.headerTitle}>Proveedor</Text><Ayuda id="proveedorDetalle" /></View>
+            <View style={{ flexDirection: 'row', alignItems: 'center', flexShrink: 1, minWidth: 0 }}><Text style={[styles.headerTitle, { flexShrink: 1 }]} numberOfLines={2}>Proveedor</Text><Ayuda id="proveedorDetalle" /></View>
             <Text style={styles.headerSub}>Compras y pagos</Text>
           </View>
           {esAdmin ? (

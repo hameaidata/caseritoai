@@ -145,7 +145,7 @@ export default function ProductoFormScreen() {
         <TouchableOpacity onPress={() => router.back()} style={styles.back}>
           <Ionicons name="close" size={moderateScale(24)} color={Colors.textPrimary} />
         </TouchableOpacity>
-        <View style={{ flexDirection: 'row', alignItems: 'center' }}><Text style={styles.headerTitle}>{isEdit ? 'Editar producto' : 'Nuevo producto'}</Text><Ayuda id="productoForm" /></View>
+        <View style={{ flexDirection: 'row', alignItems: 'center', flexShrink: 1, minWidth: 0 }}><Text style={[styles.headerTitle, { flexShrink: 1 }]} numberOfLines={2}>{isEdit ? 'Editar producto' : 'Nuevo producto'}</Text><Ayuda id="productoForm" /></View>
         <TouchableOpacity onPress={guardar} disabled={guardando}>
           <Text style={[styles.guardarBtn, guardando && { opacity: 0.4 }]}>
             {guardando ? 'Guardando...' : 'Guardar'}

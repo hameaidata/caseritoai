@@ -59,7 +59,7 @@ export default function NuevoProveedorScreen() {
             <TouchableOpacity onPress={() => router.back()}>
               <Ionicons name="arrow-back" size={moderateScale(22)} color={Colors.textPrimary} />
             </TouchableOpacity>
-            <View style={{ flexDirection: 'row', alignItems: 'center' }}><Text style={styles.title}>Nuevo proveedor</Text><Ayuda id="nuevoProveedor" /></View>
+            <View style={{ flexDirection: 'row', alignItems: 'center', flexShrink: 1, minWidth: 0 }}><Text style={[styles.title, { flexShrink: 1 }]} numberOfLines={2}>Nuevo proveedor</Text><Ayuda id="nuevoProveedor" /></View>
             <View style={{ width: moderateScale(22) }} />
           </View>
 

@@ -56,7 +56,7 @@ export default function NuevoClienteScreen() {
             <TouchableOpacity onPress={() => router.back()}>
               <Ionicons name="arrow-back" size={moderateScale(22)} color={Colors.textPrimary} />
             </TouchableOpacity>
-            <View style={{ flexDirection: 'row', alignItems: 'center' }}><Text style={styles.title}>Nuevo cliente</Text><Ayuda id="nuevoCliente" /></View>
+            <View style={{ flexDirection: 'row', alignItems: 'center', flexShrink: 1, minWidth: 0 }}><Text style={[styles.title, { flexShrink: 1 }]} numberOfLines={2}>Nuevo cliente</Text><Ayuda id="nuevoCliente" /></View>
             <View style={{ width: moderateScale(22) }} />
           </View>
 

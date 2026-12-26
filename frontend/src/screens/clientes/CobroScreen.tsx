@@ -170,7 +170,7 @@ export default function CobroScreen() {
       <TouchableOpacity onPress={() => router.back()} hitSlop={12}>
         <Ionicons name="arrow-back" size={moderateScale(24)} color={Colors.textPrimary} />
       </TouchableOpacity>
-      <View style={{ flexDirection: 'row', alignItems: 'center' }}><Text style={styles.headerTitle}>Cobrar deuda</Text><Ayuda id="cobro" /></View>
+      <View style={{ flexDirection: 'row', alignItems: 'center', flexShrink: 1, minWidth: 0 }}><Text style={[styles.headerTitle, { flexShrink: 1 }]} numberOfLines={2}>Cobrar deuda</Text><Ayuda id="cobro" /></View>
       <View style={{ width: moderateScale(24) }} />
     </View>
   );

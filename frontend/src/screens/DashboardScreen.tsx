@@ -12,7 +12,7 @@ import { suscripcionApi, clientesApi, proveedoresApi, inventarioApi } from '../s
 import { Card } from '../components/common/Card';
 import { BannerSuscripcion } from '../components/common/BannerSuscripcion';
 import { Colors, Typography, Spacing, Radius, moderateScale, Shadow } from '../theme';
-import { Ayuda } from '../components/common/Ayuda';
+import { Ayuda, AvisoAyuda } from '../components/common/Ayuda';
 
 // Salvavidas para las peticiones del dashboard: sin esto, si la conexion
 // queda "a medias" (el mismo problema de axios+RN en Android documentado en
@@ -136,7 +136,7 @@ export default function DashboardScreen() {
               </View>
             )}
             <View style={{ flex: 1 }}>
-              <View style={{ flexDirection: 'row', alignItems: 'center' }}><Text style={styles.saludo}>{saludo} 👋</Text><Ayuda id="inicio" /></View>
+              <View style={{ flexDirection: 'row', alignItems: 'center', flexShrink: 1, minWidth: 0 }}><Text style={[styles.saludo, { flexShrink: 1 }]} numberOfLines={2}>{saludo} 👋</Text><Ayuda id="inicio" /></View>
               <Text style={styles.negocio} numberOfLines={1}>{usuario?.nombre_negocio}</Text>
             </View>
           </View>
@@ -200,6 +200,7 @@ export default function DashboardScreen() {
         </View>
 
         {/* Accesos rápidos */}
+        <AvisoAyuda />
         <Text style={styles.sectionTitle}>Acceso rápido</Text>
         <View style={styles.quickGrid}>
 

@@ -275,7 +275,7 @@ function Encabezado() {
       <TouchableOpacity onPress={() => router.back()} accessibilityLabel="Volver" style={{ padding: Spacing.xs }}>
         <Ionicons name="arrow-back" size={moderateScale(22)} color={Colors.textPrimary} />
       </TouchableOpacity>
-      <View style={{ flexDirection: 'row', alignItems: 'center' }}><Text style={s.titulo}>Reportes para el contador</Text><Ayuda id="reportesContables" /></View>
+      <View style={{ flexDirection: 'row', alignItems: 'center', flexShrink: 1, minWidth: 0 }}><Text style={[s.titulo, { flexShrink: 1 }]} numberOfLines={2}>Reportes para el contador</Text><Ayuda id="reportesContables" /></View>
     </View>
   );
 }

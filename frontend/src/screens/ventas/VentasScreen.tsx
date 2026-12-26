@@ -145,7 +145,7 @@ export default function VentasScreen() {
     <SafeAreaView style={styles.safe} edges={['top']}>
       <View style={styles.header}>
         <View>
-          <View style={{ flexDirection: 'row', alignItems: 'center' }}><Text style={styles.title}>Ventas</Text><Ayuda id="ventas" /></View>
+          <View style={{ flexDirection: 'row', alignItems: 'center', flexShrink: 1, minWidth: 0 }}><Text style={[styles.title, { flexShrink: 1 }]} numberOfLines={2}>Ventas</Text><Ayuda id="ventas" /></View>
           <Text style={styles.subtitle}>Caja rápida · pago dividido y fiado</Text>
         </View>
         <TouchableOpacity style={styles.addBtn} onPress={() => router.push('/ventas/nueva')}>
