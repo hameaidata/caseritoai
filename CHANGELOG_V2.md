@@ -430,6 +430,7 @@ Solo en fiados a clientes (`MovimientoScreen.tsx`, lógica en `src/utils/validar
 - `POST /clientes/{id}/cobro` con `pagos: [{metodo, monto, referencia?}]` (1 a 4 partes): un PAGO por parte, todo o nada, con bloqueo de fila; la suma no puede pasar de la deuda. «Fiado» no es medio de cobro. `POST /clientes/{id}/movimientos` acepta además `metodo_pago` en un PAGO simple.
 - App: en Cobro aparece «¿Cómo pagó?» con el mismo editor de ventas (`EditorPagos` con `sinFiado`): un toque o «Dividir pago». Tras guardar se muestra el QR de Yape o Plin con el monto de esa parte (uno tras otro si hay ambos). El historial del cliente muestra el método.
 - Pruebas: `test_cobro_de_fiado_con_pago_dividido`.
+- **Pantalla propia «Cobrar deuda»** (`CobroScreen.tsx`, ruta `/clientes/[id]/cobro`): «Debe S/xx» en grande; botón «Todo» o el monto; «Quedará debiendo» en vivo; método con Efectivo ya elegido y «Dividir pago»; QR de Yape/Plin con el monto ANTES de registrar; un solo botón que dice lo que hace («Cobrar S/50.00 en Efectivo»), sin ventana extra. Después: saldo nuevo, constancia por WhatsApp y «Deshacer». La voz queda como opción secundaria. Cobrar toda la deuda en efectivo = 2 toques. La ruta antigua de cobro redirige aquí.
 
 ---
 

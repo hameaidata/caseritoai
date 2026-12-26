@@ -75,7 +75,8 @@ export default function MovimientoScreen() {
     esCobroCliente && saldoActual !== undefined && saldoActual !== '' ? parseFloat(saldoActual) : null);
   useEffect(() => {
     if (!esCobroCliente) return;
-    clientesApi.obtener(id).then(r => setDeudaCliente(parseFloat(r.data.saldo) || 0)).catch(() => {});
+    // [v2.2] El cobro a clientes tiene su propia pantalla, más simple
+    router.replace({ pathname: '/clientes/[id]/cobro', params: { id } });
   }, [esCobroCliente, id]);
   const colorTipo = tipoParam === 'PAGO' ? Colors.secondary : tipoParam === 'FIADO' ? Colors.danger : Colors.warning;
 
