@@ -419,6 +419,7 @@ Solo en fiados a clientes (`MovimientoScreen.tsx`, lógica en `src/utils/validar
 - La app muestra «Productos que ya existen»: el stock se suma al mismo producto (kárdex «Carga por Excel»; costo promedio ponderado) y, si el nombre cambia, el administrador elige cuál conservar. Se envía `decisiones` = JSON `{codigo: "actual" | "nuevo"}`; sin decisión se conserva el nombre actual (también para apps antiguas).
 - Filas repetidas en el mismo Excel se juntan; stock negativo es error de fila. El precio solo se completa si el producto no tenía.
 - Crear un producto a mano con un código que ya existe responde 409 con el nombre del producto.
+- **Fusionar duplicados ya ingresados** (`duplicados_service.py`, solo admin): `GET /inventario/duplicados` agrupa productos activos con el mismo código o, sin código, el mismo nombre; `POST /inventario/duplicados/fusionar` deja uno con la suma del stock (costo ponderado, kárdex «Fusión de duplicado»), mueve ventas, fiados, kárdex, compras, historial de precios, apodos y equivalencias de proveedor, y desactiva los demás. En Inventario aparece el aviso «N productos duplicados». Pruebas: `tests/test_duplicados_v2.py`.
 - Pruebas: `tests/test_inventario_excel_v2.py`. Se corrigió `tests/test_compras_v2.py`, que usaba la fecha UTC en vez de la de Lima.
 
 ---

@@ -90,6 +90,48 @@ export default function InventarioScreen() {
     archivo: { uri: string; name: string; mimeType?: string }; nuevos: number; existentes: Existente[]; errores: string[];
   } | null>(null);
   const [nombresElegidos, setNombresElegidos] = useState<Record<string, 'actual' | 'nuevo'>>({});
+  // [v2.2] Productos duplicados ya ingresados: fusionarlos sumando el stock
+  type ProdDup = { id: string; nombre: string; codigo: string | null; stock_actual: number; precio_venta: number };
+  type GrupoDup = { motivo: string; codigo: string | null; stock_total: number; productos: ProdDup[] };
+  const [duplicados, setDuplicados] = useState<GrupoDup[]>([]);
+  const [verDuplicados, setVerDuplicados] = useState(false);
+  const [conservar, setConservar] = useState<Record<number, string>>({});   // grupo → producto que queda
+  const [nombreFinal, setNombreFinal] = useState<Record<number, string>>({}); // grupo → nombre que queda
+  const [fusionando, setFusionando] = useState<number | null>(null);
+
+  const cargarDuplicados = useCallback(async () => {
+    if (!esAdmin) return;
+    try {
+      const r = await inventarioApi.duplicados();
+      const grupos: GrupoDup[] = r.data || [];
+      setDuplicados(grupos);
+      setConservar(Object.fromEntries(grupos.map((g, i) => [i, g.productos[0].id])));
+      setNombreFinal(Object.fromEntries(grupos.map((g, i) => [i, g.productos[0].nombre])));
+    } catch { /* sin bloqueo: es solo una ayuda */ }
+  }, [esAdmin]);
+
+  const fusionarGrupo = async (i: number) => {
+    const g = duplicados[i];
+    const queda = conservar[i] || g.productos[0].id;
+    setFusionando(i);
+    try {
+      await inventarioApi.fusionarDuplicados({
+        conservar_id: queda,
+        fusionar_ids: g.productos.filter(p => p.id !== queda).map(p => p.id),
+        nombre: nombreFinal[i],
+      });
+      Toast.show({ type: 'success', text1: 'Productos fusionados',
+                   text2: `${nombreFinal[i]} · stock ${g.stock_total}` });
+      const restantes = duplicados.filter((_, k) => k !== i);
+      if (restantes.length === 0) setVerDuplicados(false);
+      await cargarDuplicados();
+      cargar(search, soloAlertas);
+    } catch (e: any) {
+      Toast.show({ type: 'error', text1: e.response?.data?.detail || 'No se pudo fusionar' });
+    } finally {
+      setFusionando(null);
+    }
+  };
 
   const cargar = useCallback(async (q?: string, alertas?: boolean) => {
     try {
@@ -100,6 +142,7 @@ export default function InventarioScreen() {
         const total = res.data.filter((p: Producto) => p.alerta_stock || p.alerta_vencimiento).length;
         setAlertaCount(total);
         setSinPrecio(res.data.filter((p: Producto) => p.precio_pendiente).length);
+        cargarDuplicados();
       }
     } catch {
       Toast.show({ type: 'error', text1: 'Error al cargar inventario' });
@@ -289,6 +332,17 @@ export default function InventarioScreen() {
         </TouchableOpacity>
       )}
 
+      {/* [v2.2] Productos duplicados */}
+      {esAdmin && duplicados.length > 0 && (
+        <TouchableOpacity style={[styles.alertaBanner, { backgroundColor: Colors.primaryLight }]} onPress={() => setVerDuplicados(true)}>
+          <Ionicons name="copy-outline" size={moderateScale(16)} color={Colors.primary} />
+          <Text style={[styles.alertaBannerText, { color: Colors.primary }]}>
+            {duplicados.length} producto{duplicados.length > 1 ? 's' : ''} duplicado{duplicados.length > 1 ? 's' : ''}: fusiónalos y suma su stock
+          </Text>
+          <Ionicons name="chevron-forward" size={moderateScale(14)} color={Colors.primary} />
+        </TouchableOpacity>
+      )}
+
       {/* Alertas banner */}
       {alertaCount > 0 && !soloAlertas && (
         <TouchableOpacity style={styles.alertaBanner} onPress={() => setSoloAlertas(true)}>
@@ -356,6 +410,54 @@ export default function InventarioScreen() {
           }
         />
       )}
+      {/* [v2.2] Fusionar duplicados ya ingresados */}
+      <Modal visible={verDuplicados} transparent animationType="slide" onRequestClose={() => setVerDuplicados(false)}>
+        <View style={styles.revFondo}>
+          <View style={styles.revHoja}>
+            <Text style={styles.revTitulo}>Productos duplicados</Text>
+            <Text style={styles.revAyuda}>
+              Al fusionar queda un solo producto con la suma del stock, y su historial (ventas, fiados, compras, kárdex) pasa a él.
+            </Text>
+            <ScrollView style={{ maxHeight: moderateScale(420) }}>
+              {duplicados.map((g, i) => (
+                <View key={i} style={styles.revItem}>
+                  <Text style={styles.revCodigo}>
+                    {g.motivo === 'mismo código' ? `Código ${g.codigo}` : 'Mismo nombre'} · {g.productos.length} productos · stock total {g.stock_total}
+                  </Text>
+                  <Text style={styles.revPregunta}>¿Qué nombre conservar?</Text>
+                  {g.productos.map(p => {
+                    const elegido = nombreFinal[i] === p.nombre && conservar[i] === p.id;
+                    return (
+                      <TouchableOpacity key={p.id} style={[styles.revOpcion, elegido && styles.revOpcionActiva]}
+                        onPress={() => { setConservar(x => ({ ...x, [i]: p.id })); setNombreFinal(x => ({ ...x, [i]: p.nombre })); }}>
+                        <Ionicons name={elegido ? 'radio-button-on' : 'radio-button-off'} size={moderateScale(18)}
+                          color={elegido ? Colors.primary : Colors.gray400} />
+                        <View style={{ flex: 1 }}>
+                          <Text style={styles.revNombre}>{p.nombre}</Text>
+                          <Text style={styles.revOrigen}>
+                            {p.codigo ? `Código ${p.codigo} · ` : ''}stock {p.stock_actual} · S/{Number(p.precio_venta).toFixed(2)}
+                          </Text>
+                        </View>
+                      </TouchableOpacity>
+                    );
+                  })}
+                  <TouchableOpacity style={[styles.revConfirmar, { marginTop: 6 }]} disabled={fusionando !== null}
+                    onPress={() => Alert.alert('Fusionar productos',
+                      `Quedará «${nombreFinal[i]}» con stock ${g.stock_total}. Los otros ${g.productos.length - 1} se desactivan y su historial pasa a este producto. Esto no se puede deshacer.`,
+                      [{ text: 'Cancelar', style: 'cancel' }, { text: 'Fusionar', onPress: () => fusionarGrupo(i) }])}>
+                    {fusionando === i ? <ActivityIndicator color={Colors.white} />
+                      : <Text style={styles.revConfirmarTexto}>Fusionar y sumar stock</Text>}
+                  </TouchableOpacity>
+                </View>
+              ))}
+            </ScrollView>
+            <TouchableOpacity style={styles.revCancelar} onPress={() => setVerDuplicados(false)}>
+              <Text style={styles.revCancelarTexto}>Cerrar</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
       {/* [v2.2] Códigos que ya existen: se suma el stock; el administrador elige el nombre */}
       <Modal visible={!!revision} transparent animationType="slide" onRequestClose={() => setRevision(null)}>
         <View style={styles.revFondo}>

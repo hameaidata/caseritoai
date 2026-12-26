@@ -389,6 +389,10 @@ export const inventarioApi = {
   descargarPlantillaExcel: () =>
     api.get('/inventario/productos/plantilla-excel', { responseType: 'blob' }),
   // [v2.2] vistaPrevia: solo revisa (códigos que ya existen); decisiones: {codigo: 'actual'|'nuevo'}
+  // [v2.2] Productos duplicados (solo administrador)
+  duplicados: () => api.get('/inventario/duplicados'),
+  fusionarDuplicados: (data: { conservar_id: string; fusionar_ids: string[]; nombre?: string }) =>
+    api.post('/inventario/duplicados/fusionar', data),
   importarProductosExcel: (archivo: { uri: string; name: string; mimeType?: string },
                            opciones?: { vistaPrevia?: boolean; decisiones?: Record<string, 'actual' | 'nuevo'> }) => {
     const form = new FormData();

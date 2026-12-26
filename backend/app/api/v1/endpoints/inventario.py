@@ -3,6 +3,8 @@ from fastapi.responses import Response
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from typing import Optional
+
+from pydantic import BaseModel
 from uuid import UUID
 from datetime import date, timedelta
 
@@ -549,3 +551,34 @@ async def alertas(
         productos_bajo_stock=bajo_stock,
         productos_por_vencer=por_vencer,
     )
+
+
+# ── [v2.2] Productos duplicados: ver y fusionar (solo administrador) ─────────────────────
+
+class FusionarRequest(BaseModel):
+    conservar_id: UUID
+    fusionar_ids: list[UUID]
+    nombre: Optional[str] = None
+
+
+@router.get("/duplicados")
+async def listar_duplicados(current_user: Usuario = Depends(get_current_usuario),
+                            db: AsyncSession = Depends(get_db)):
+    """Grupos de productos activos con el mismo código (o, sin código, el mismo nombre)."""
+    if not current_user.es_admin:
+        raise HTTPException(403, "Solo el administrador del negocio puede fusionar productos")
+    from app.services.duplicados_service import grupos_duplicados
+    return await grupos_duplicados(db, current_user.negocio_id)
+
+
+@router.post("/duplicados/fusionar", response_model=ProductoResponse)
+async def fusionar_duplicados(data: FusionarRequest, current_user: Usuario = Depends(get_current_usuario),
+                              db: AsyncSession = Depends(get_db)):
+    """Deja un solo producto con la suma del stock y todo el historial; los demás se desactivan."""
+    if not current_user.es_admin:
+        raise HTTPException(403, "Solo el administrador del negocio puede fusionar productos")
+    from app.services.duplicados_service import fusionar
+    producto = await fusionar(db, current_user.negocio_id, current_user.id, data.conservar_id,
+                              data.fusionar_ids, data.nombre)
+    await notificar_negocio(current_user.negocio_id, "productos_importados")
+    return producto
