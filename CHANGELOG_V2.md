@@ -441,6 +441,8 @@ Solo en fiados a clientes (`MovimientoScreen.tsx`, lógica en `src/utils/validar
 - **Precio de venta al guardar (siempre):** antes de guardar, `RevisionPrecios` muestra cada producto con el costo nuevo, el anterior, el precio actual y la ganancia. Opciones: **Conservar** o **Cambiar** (con un precio sugerido que mantiene el margen y botones ±0.10). El precio elegido viaja en `precio_venta` de la línea y `aplicar_precio` lo pone en el producto con su historial, así que se usa desde ya en ventas y fiados.
 - **Voz:** "Dictar productos" **agrega** líneas a lo ya escrito, sin borrar nada. Envía el `proveedor_id` y el prompt pone primero los productos que más se le compran a ese proveedor. Hay reglas de dictado (cajas ×24, precio por caja o total, kilos), y si falta el precio no se inventa. Lo que no se dijo (unidades por caja, código, precio) se completa con la última compra y se avisa. Si no se reconoce el producto, se usa el mismo emparejamiento de la voz de ventas.
 - Pruebas: `tests/test_compras_registro_v2.py`.
+- **Código del proveedor automático:** al elegir el producto se pone el código que usa ese proveedor (de su última compra); si nunca se le compró, el código del producto. Ya no se copia el código de otro proveedor.
+- **Fechas con calendario** (`components/common/SelectorFecha`, sin dependencias nativas): fecha de emisión (hasta hoy), vencimiento de la compra (opcional, atajos +7/+15/+30 días), fecha del pago a proveedor y vencimiento del producto. Ya no se escriben a mano.
 
 ## 2. Pipeline backend (`.github/workflows/deploy-caseritoai.yml`)
 

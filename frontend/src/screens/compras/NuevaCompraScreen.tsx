@@ -27,6 +27,7 @@ import { SelectorProducto, ProductoElegido } from '../../components/compras/Sele
 import { BuscadorProductoLinea } from '../../components/compras/BuscadorProductoLinea';
 import { RevisionPrecios, ItemPrecio, DecisionesPrecio } from '../../components/compras/RevisionPrecios';
 import { PRESENTACIONES, pluralDe, presentacionDe } from '../../utils/preciosCompra';
+import { SelectorFecha } from '../../components/common/SelectorFecha';
 import { SelectorProveedor, ProveedorElegido } from '../../components/compras/SelectorProveedor';
 import { Colors, Typography, Spacing, Radius, moderateScale, Shadow } from '../../theme';
 import { mensajeErrorApi } from '../../utils/mensajeErrorApi';
@@ -203,7 +204,9 @@ export default function NuevaCompraScreen() {
           if (u.mismo_proveedor && u.descripcion) cambios.descripcion = u.descripcion;
         }
       }
-      if (u?.codigo_proveedor && !previa?.codigo_proveedor) cambios.codigo_proveedor = u.codigo_proveedor;
+      // [v2.2] código del proveedor automático: el que usa este proveedor; si no hay, el código del producto
+      const codigo = u?.codigo_proveedor || prod?.codigo || '';
+      if (codigo && !previa?.codigo_proveedor) cambios.codigo_proveedor = String(codigo);
       cambiarLinea(key, cambios);
     } catch { /* sin conexión: queda con los datos del inventario */ }
   };
@@ -493,7 +496,8 @@ export default function NuevaCompraScreen() {
             <Campo etiqueta="Número" valor={numero} onCambiar={setNumero} placeholder="000123" ancho={0.6} teclado="number-pad" />
           </View>
           <View style={styles.fila}>
-            <Campo etiqueta="Fecha de emisión" valor={emision} onCambiar={setEmision} placeholder="dd/mm/aaaa" ancho={0.5} />
+            <SelectorFecha etiqueta="Fecha de emisión" valor={fechaAISO(emision)} onCambiar={(iso) => setEmision(isoAFecha(iso))}
+              maximo={hoyISO()} ancho={0.5} />
             <View style={{ flex: 0.5 }}>
               <Text style={styles.label}>Moneda</Text>
               <Chips opciones={(cat?.monedas || [monedaLocal]).map((m) => ({ valor: m, texto: m }))} valor={monedaActual} onCambiar={setMoneda} />
@@ -510,7 +514,9 @@ export default function NuevaCompraScreen() {
               {medio !== 'EFECTIVO' && <Campo etiqueta="N° de operación (opcional)" valor={operacion} onCambiar={setOperacion} />}
             </>
           ) : (
-            <Campo etiqueta="Fecha de vencimiento" valor={vence} onCambiar={setVence} placeholder="dd/mm/aaaa (vacío = sin fecha)" />
+            <SelectorFecha etiqueta="Fecha de vencimiento (cuándo hay que pagar)" valor={fechaAISO(vence)} onCambiar={(iso) => setVence(isoAFecha(iso))}
+              opcional placeholder="Sin fecha (opcional)" minimo={fechaAISO(emision)}
+              atajos={[{ texto: '+7 días', dias: 7 }, { texto: '+15 días', dias: 15 }, { texto: '+30 días', dias: 30 }]} />
           )}
           </>}
 
@@ -562,6 +568,7 @@ export default function NuevaCompraScreen() {
                     {l.costo_actual ? ` · costo ${dinero(l.costo_actual, cat)}` : ''}
                   </Text>
                   {l.ultima ? <Text style={styles.ayudaChica}>🕘 {l.ultima}</Text> : <Text style={styles.ayudaChica}>Primera compra de este producto.</Text>}
+                  {l.codigo_proveedor ? <Text style={styles.ayudaChica}>Código: {l.codigo_proveedor}</Text> : null}
                   <TouchableOpacity onPress={() => cambiarLinea(l.key, { producto_id: null, producto_nombre: null, ultima: null, stock: null,
                     destino: 'INVENTARIO', buscar: l.producto_nombre && l.producto_nombre !== '(reconocido)' ? l.producto_nombre : l.descripcion })}>
                     <Text style={styles.link}>Cambiar producto</Text>

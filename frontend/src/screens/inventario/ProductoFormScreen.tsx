@@ -17,6 +17,7 @@ import { inventarioApi } from '../../services/api';
 import { Colors, Typography, Spacing, Radius, moderateScale } from '../../theme';
 import { mensajeErrorApi } from '../../utils/mensajeErrorApi';
 import { soloDecimal } from '../../utils/numeros';
+import { SelectorFecha } from '../../components/common/SelectorFecha';
 
 const UNIDADES = [
   { value: 'UND', label: 'Unidad (und)' },
@@ -256,8 +257,8 @@ export default function ProductoFormScreen() {
 
         {/* Vencimiento */}
         <Text style={styles.section}>Vencimiento</Text>
-        <Text style={styles.label}>Fecha de vencimiento (AAAA-MM-DD, opcional)</Text>
-        <TextInput style={styles.input} value={fechaVenc} onChangeText={setFechaVenc} placeholder="2025-12-31" placeholderTextColor={Colors.gray400} />
+        <SelectorFecha etiqueta="Fecha de vencimiento (opcional)" valor={fechaVenc} onCambiar={(iso) => setFechaVenc(iso || '')}
+          opcional placeholder="Sin fecha de vencimiento" />
 
         {/* IGV */}
         <Text style={styles.section}>Impuestos</Text>

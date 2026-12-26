@@ -890,7 +890,9 @@ async def ultima_compra_producto(db, negocio_id, producto_id, proveedor_id=None)
         "presentacion": det.presentacion, "unidad_compra": det.unidad_compra,
         "cantidad": float(det.cantidad_compra or 0), "factor": float(det.factor_conversion or 1),
         "costo_presentacion": float(det.costo_unitario_compra or 0), "costo_unidad": float(det.costo_unitario_stock or 0),
-        "codigo_proveedor": codigo or det.codigo_proveedor, "descripcion": det.descripcion,
+        # el código de OTRO proveedor no sirve para este
+        "codigo_proveedor": codigo or (det.codigo_proveedor if mismo_proveedor or not proveedor_id else None),
+        "descripcion": det.descripcion,
     }
 
 
