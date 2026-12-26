@@ -260,7 +260,8 @@ const styles = StyleSheet.create({
   boton: { flexDirection: 'row', gap: Spacing.xs, alignItems: 'center', justifyContent: 'center', backgroundColor: Colors.primary, borderRadius: Radius.md, paddingVertical: Spacing.sm, marginTop: Spacing.md },
   botonTexto: { color: Colors.white, fontWeight: '700' },
   fondo: { flex: 1, backgroundColor: 'rgba(0,0,0,0.4)', justifyContent: 'center', padding: Spacing.lg },
-  dialogo: { backgroundColor: Colors.white, borderRadius: Radius.lg, padding: Spacing.lg },
+  dialogo: { backgroundColor: Colors.white, borderRadius: Radius.lg, padding: Spacing.lg, width: '100%', maxWidth: 520,
+             maxHeight: '90%', alignSelf: 'center' },
   label: { fontSize: Typography.sm, color: Colors.textSecondary, marginTop: Spacing.md, marginBottom: 4 },
   input: { borderWidth: 1, borderColor: Colors.gray200, borderRadius: Radius.md, padding: Spacing.sm, fontSize: Typography.base, color: Colors.textPrimary },
 });

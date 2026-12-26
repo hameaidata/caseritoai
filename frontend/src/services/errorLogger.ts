@@ -34,7 +34,13 @@ export const errorLogger = {
   async getLogs(): Promise<ErrorLog[]> {
     try {
       const raw = await AsyncStorage.getItem(KEY);
-      return raw ? JSON.parse(raw) : [];
+      const logs: ErrorLog[] = raw ? JSON.parse(raw) : [];
+      if (__DEV__) return logs;
+      // [v2.2] Notas DIAG/* guardadas por versiones anteriores: no son errores.
+      // Se quitan al leer y se limpia el almacenamiento una vez.
+      const reales = logs.filter((l) => !String(l.contexto || '').startsWith('DIAG/'));
+      if (reales.length !== logs.length) AsyncStorage.setItem(KEY, JSON.stringify(reales)).catch(() => {});
+      return reales;
     } catch {
       return [];
     }

@@ -350,9 +350,10 @@ const styles = StyleSheet.create({
   saldoChipOk: { backgroundColor: Colors.secondaryLight },
   saldoChipTexto: { fontSize: Typography.sm, fontWeight: Typography.medium, color: Colors.textPrimary },
   qrFondo: { flex: 1, backgroundColor: 'rgba(0,0,0,0.6)', justifyContent: 'center', padding: Spacing.lg },
-  qrCard: { backgroundColor: Colors.white, borderRadius: Radius.lg, padding: Spacing.lg, alignItems: 'center', gap: Spacing.sm },
+  qrCard: { backgroundColor: Colors.white, borderRadius: Radius.lg, padding: Spacing.lg, alignItems: 'center', gap: Spacing.sm,
+            width: '100%', maxWidth: 400, alignSelf: 'center' },
   qrTitulo: { fontSize: Typography.lg, fontWeight: Typography.bold, color: Colors.textPrimary },
   qrMonto: { fontSize: Typography['3xl'], fontWeight: Typography.extrabold, color: Colors.textPrimary },
-  qrImagen: { width: moderateScale(240), height: moderateScale(240) },
+  qrImagen: { width: '80%', maxWidth: moderateScale(240), aspectRatio: 1, height: undefined },
   qrAyuda: { fontSize: Typography.sm, color: Colors.textSecondary, textAlign: 'center' },
 });

@@ -517,7 +517,7 @@ export default function InventarioScreen() {
 const styles = StyleSheet.create({
   revFondo: { flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'flex-end' },
   revHoja: { backgroundColor: Colors.white, borderTopLeftRadius: Radius.lg, borderTopRightRadius: Radius.lg,
-             padding: Spacing.lg, paddingBottom: Spacing.xl, gap: Spacing.sm },
+             padding: Spacing.lg, paddingBottom: Spacing.xl, gap: Spacing.sm, maxHeight: '88%' },
   revTitulo: { fontSize: Typography.lg, fontWeight: Typography.bold, color: Colors.textPrimary },
   revAyuda: { fontSize: Typography.sm, color: Colors.textSecondary },
   revItem: { paddingVertical: Spacing.sm, borderBottomWidth: 1, borderBottomColor: Colors.gray200, gap: 6 },

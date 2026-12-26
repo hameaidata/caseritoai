@@ -299,7 +299,8 @@ const styles = StyleSheet.create({
   chipActivo: { backgroundColor: Colors.primary, borderColor: Colors.primary },
   chipTexto: { fontSize: Typography.sm, color: Colors.textPrimary },
   fondo: { flex: 1, backgroundColor: 'rgba(0,0,0,0.4)', justifyContent: 'center', padding: Spacing.lg },
-  dialogo: { backgroundColor: Colors.white, borderRadius: Radius.lg, padding: Spacing.lg },
+  dialogo: { backgroundColor: Colors.white, borderRadius: Radius.lg, padding: Spacing.lg, width: '100%', maxWidth: 520,
+             maxHeight: '90%', alignSelf: 'center' },
   input: { borderWidth: 1, borderColor: Colors.gray200, borderRadius: Radius.md, padding: Spacing.sm, fontSize: Typography.base,
            color: Colors.textPrimary, marginTop: Spacing.md },
 });

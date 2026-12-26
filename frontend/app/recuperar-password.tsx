@@ -24,6 +24,7 @@ import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { authApi } from '../src/services/api';
 import { Colors } from '../src/theme';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
 type Step = 'email' | 'codigo';
 
@@ -113,6 +114,7 @@ export default function RecuperarPasswordScreen() {
   };
 
   return (
+    <SafeAreaView style={{ flex: 1, backgroundColor: Colors.background }} edges={['top', 'bottom']}>
     <KeyboardAvoidingView
       behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
       style={styles.kav}
@@ -139,7 +141,7 @@ export default function RecuperarPasswordScreen() {
           <Text style={styles.subtitle}>
             {step === 'email'
               ? 'Solo el administrador puede recuperar su contraseña.'
-              : `Revisá tu correo ${email} y escribe el código que recibiste.`}
+              : `Revisa tu correo ${email} y escribe el código que te enviamos. Si no aparece, mira en «Spam» o «Promociones».`}
           </Text>
         </View>
 
@@ -261,6 +263,7 @@ export default function RecuperarPasswordScreen() {
         )}
       </ScrollView>
     </KeyboardAvoidingView>
+    </SafeAreaView>
   );
 }
 

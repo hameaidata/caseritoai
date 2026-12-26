@@ -511,6 +511,18 @@ Solo en fiados a clientes (`MovimientoScreen.tsx`, lógica en `src/utils/validar
   - El banner de suscripción aparece solo en los últimos 2 días.
   - Se quitó el contador «Operaciones hoy x/999999».
 - Pruebas: `test_prueba_gratuita_voz_con_tope…`, `test_premio_de_7_dias_por_usar_la_app_una_sola_vez` y `test_sin_usar_la_app_la_prueba_termina_y_avisos_por_correo`.
+
+## 1.27 Avisos completos y responsive; Soporte sin notas DIAG — v2.2
+
+- **Toasts** (`src/utils/toastConfig.tsx`, se instala en `_layout`): antes cortaban el texto en 1 línea. Ahora:
+  - El título usa hasta 3 líneas y el detalle hasta 6.
+  - El ancho es el 92 % de la pantalla (máximo 520) y el alto crece con el texto.
+  - El tiempo en pantalla va de 3.5 a 9 s según lo largo, y se cierran al tocarlos. Aplica a los 186 avisos de la app sin tocar cada pantalla.
+- **Recuperar contraseña:** respeta la barra de estado y el borde inferior (SafeAreaView), y el texto pasa a «Revisa tu correo… mira en Spam o Promociones».
+- **Soporte → Registros de error:** las notas `DIAG/*` que guardaron versiones anteriores ya no se muestran y se borran del celular. Solo quedan errores reales.
+- **Ventanas:** diálogos de compra y venta, hoja de importación de inventario, QR del cobro y anular compra.
+  - Tienen ancho máximo y alto máximo según la pantalla.
+  - El QR se adapta al ancho.
 ## 2. Pipeline backend (`.github/workflows/deploy-caseritoai.yml`)
 
 | # | Cambio | Por qué |

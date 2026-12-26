@@ -4,7 +4,7 @@
  * descuenta de lo que se le debe por otras compras.
  */
 import React, { useEffect, useState } from 'react';
-import { View, Text, Modal, TouchableOpacity, StyleSheet, ActivityIndicator, ScrollView, Alert } from 'react-native';
+import { View, Text, Modal, TouchableOpacity, StyleSheet, ActivityIndicator, ScrollView, Alert, useWindowDimensions } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 
 import { comprasApi } from '../../services/api';
@@ -29,6 +29,7 @@ export const AnularCompraModal: React.FC<Props> = ({ compraId, dinero, onCerrar,
   const [error, setError] = useState<string | null>(null);
   const [modo, setModo] = useState<'DEVUELTO' | 'DESCONTAR'>('DEVUELTO');
   const [enviando, setEnviando] = useState(false);
+  const { height } = useWindowDimensions();
 
   useEffect(() => {
     if (!compraId) return;
@@ -69,7 +70,7 @@ export const AnularCompraModal: React.FC<Props> = ({ compraId, dinero, onCerrar,
           {!r && !error && <ActivityIndicator color={Colors.primary} style={{ marginVertical: Spacing.lg }} />}
           {error && <Text style={styles.error}>{error}</Text>}
           {r && (
-            <ScrollView style={{ maxHeight: 460 }}>
+            <ScrollView style={{ maxHeight: height * 0.6 }}>
               {r.bloqueo ? (
                 <Text style={styles.error}>No se puede anular: {r.bloqueo}</Text>
               ) : (
@@ -140,7 +141,7 @@ const Opcion = ({ activa, onPress, titulo, detalle }: { activa: boolean; onPress
 
 const styles = StyleSheet.create({
   fondo: { flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'center', padding: Spacing.md },
-  hoja: { backgroundColor: Colors.white, borderRadius: Radius.md, padding: Spacing.md },
+  hoja: { backgroundColor: Colors.white, borderRadius: Radius.md, padding: Spacing.md, width: '100%', maxWidth: 520, alignSelf: 'center' },
   cabecera: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: Spacing.sm },
   titulo: { fontSize: Typography.lg, fontWeight: '700', color: Colors.textPrimary, flex: 1 },
   subtitulo: { fontSize: Typography.sm, color: Colors.textSecondary, marginBottom: Spacing.sm },

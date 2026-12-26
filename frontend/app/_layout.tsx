@@ -4,6 +4,7 @@ import { Stack, useRouter, useSegments } from 'expo-router';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import Toast from 'react-native-toast-message';
+import { toastConfig, instalarToastLegible } from '../src/utils/toastConfig';
 import { useAuthStore } from '../src/store/authStore';
 import { errorLogger } from '../src/services/errorLogger';
 import { recrearActividadNativa } from '../src/services/nativeRecreate';
@@ -29,6 +30,7 @@ const UMBRAL_RECREATE_BACKGROUND_MS = 5 * 60 * 1000; // 5 minutos
 // de la hora en que se toco el icono, confirma que el cuello de botella
 // esta en la inicializacion nativa (bridge/modulos), no en loadToken().
 errorLogger.log('bundle evaluado', 'DIAG/arranque');
+instalarToastLegible();   // [v2.2] avisos completos y del tamaño de la pantalla
 
 // Capturar errores JS no manejados globalmente
 const handler = (global as any).ErrorUtils?.getGlobalHandler?.();
@@ -185,7 +187,7 @@ export default function RootLayout() {
         <BannerActualizacion />
         <AlertaAdminListener />
         <AlertaPagoListener />
-        <Toast />
+        <Toast config={toastConfig} />
       </SafeAreaProvider>
     </GestureHandlerRootView>
   );
