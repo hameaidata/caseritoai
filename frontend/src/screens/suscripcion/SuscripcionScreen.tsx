@@ -17,6 +17,7 @@ import { Button } from '../../components/common/Button';
 import { CulqiCheckout, Autenticacion3DS, ResultadoPago } from '../../components/common/CulqiCheckout';
 import { Colors, Typography, Spacing, Radius, moderateScale } from '../../theme';
 import { mensajeErrorApi } from '../../utils/mensajeErrorApi';
+import { Ayuda } from '../../components/common/Ayuda';
 
 const BENEFICIOS = [
   'Clientes y fiados ilimitados',
@@ -229,7 +230,7 @@ export default function SuscripcionScreen() {
               <Ionicons name="arrow-back" size={moderateScale(22)} color={Colors.textPrimary} />
             </TouchableOpacity>
           )}
-          <Text style={styles.headerTitle}>Suscripción</Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center' }}><Text style={styles.headerTitle}>Suscripción</Text><Ayuda id="suscripcion" /></View>
           {forzadaPorPlanVencido ? (
             <TouchableOpacity onPress={handleCerrarSesion}>
               <Ionicons name="log-out-outline" size={moderateScale(22)} color={Colors.textPrimary} />

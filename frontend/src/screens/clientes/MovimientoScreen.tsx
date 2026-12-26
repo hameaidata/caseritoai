@@ -23,6 +23,7 @@ import { catalogoEnMemoria, refrescarCatalogo } from '../../services/catalogoCac
 import { EditorPagos, PagosForm, pagosIniciales, pagosParaEnviar, errorPagos, METODOS_VENTA } from '../../components/ventas/EditorPagos';
 import { Colors, Typography, Spacing, Radius, moderateScale } from '../../theme';
 import { soloDecimal } from '../../utils/numeros';
+import { Ayuda } from '../../components/common/Ayuda';
 
 type Tipo = 'FIADO' | 'PAGO' | 'COMPRA';
 
@@ -526,6 +527,7 @@ export default function MovimientoScreen() {
           <View style={[styles.tipoBadge, { backgroundColor: colorTipo + '20', borderColor: colorTipo }]}>
             <Text style={[styles.tipoLabel, { color: colorTipo }]}>{tipoLabel}</Text>
           </View>
+          <Ayuda id={esProveedor ? 'proveedorMovimiento' : esCobroCliente ? 'cobro' : 'fiado'} />
           {hayItems && (
             <TouchableOpacity onPress={() => { setItems([]); setTranscripcion(''); }} style={styles.resetBtn}>
               <Ionicons name="refresh" size={moderateScale(18)} color={Colors.gray400} />

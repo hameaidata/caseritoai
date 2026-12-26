@@ -9,6 +9,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { inventarioApi } from '../../src/services/api';
 import { Colors, Typography, Spacing, Radius, moderateScale } from '../../src/theme';
 import { soloDecimal } from '../../src/utils/numeros';
+import { Ayuda } from '../../src/components/common/Ayuda';
 
 export default function AjusteStockScreen() {
   const router = useRouter();
@@ -56,7 +57,7 @@ export default function AjusteStockScreen() {
           <Ionicons name="arrow-back" size={moderateScale(22)} color={Colors.textPrimary} />
         </TouchableOpacity>
         <View style={{ flex: 1 }}>
-          <Text style={styles.title}>Ajustar stock</Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center' }}><Text style={styles.title}>Ajustar stock</Text><Ayuda id="ajuste" /></View>
           <Text style={styles.subtitle} numberOfLines={1}>{nombre}</Text>
         </View>
       </View>

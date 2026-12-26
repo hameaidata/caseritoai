@@ -21,6 +21,7 @@ import { mensajeErrorApi } from '../../utils/mensajeErrorApi';
 import { MIME_XLSX, aNumero, compartirArchivo, dinero } from '../../utils/compras';
 import type { FilaPrecio, ProductoPrecio, ResultadoPrecios } from '../../types/compras';
 import { soloDecimal } from '../../utils/numeros';
+import { Ayuda } from '../../components/common/Ayuda';
 
 const GRUPOS: { motivo: ProductoPrecio['motivo']; titulo: string; ayuda: string; color: string }[] = [
   { motivo: 'BLOQUEADO', titulo: '🔒 Bloqueados para la venta', ayuda: 'Llegaron en una compra y aún no tienen precio.', color: Colors.warning },
@@ -102,7 +103,7 @@ export default function PreciosPendientesScreen() {
     <SafeAreaView style={styles.safe} edges={['top']}>
       <View style={styles.header}>
         <TouchableOpacity onPress={() => router.back()}><Ionicons name="arrow-back" size={moderateScale(22)} color={Colors.textPrimary} /></TouchableOpacity>
-        <Text style={styles.titulo}>Productos sin precio</Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center' }}><Text style={styles.titulo}>Productos sin precio</Text><Ayuda id="preciosPendientes" /></View>
         <View style={{ width: moderateScale(22) }} />
       </View>
       <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled"

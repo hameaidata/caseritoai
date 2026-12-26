@@ -16,6 +16,7 @@ import { ErrorBoundary } from '../../src/components/common/ErrorBoundary';
 import { useAuthStore } from '../../src/store/authStore';
 import { Colors, Typography, Spacing, Radius, moderateScale } from '../../src/theme';
 import { mensajeErrorApi } from '../../src/utils/mensajeErrorApi';
+import { Ayuda } from '../../src/components/common/Ayuda';
 
 type Periodo = 'hoy' | 'semana' | 'mes';
 type Formato = 'pdf' | 'excel';
@@ -177,7 +178,7 @@ export default function ReportesScreen() {
   return (
     <SafeAreaView style={styles.safe} edges={['top']}>
       <View style={styles.header}>
-        <Text style={styles.title}>Reportes</Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center' }}><Text style={styles.title}>Reportes</Text><Ayuda id="reportes" /></View>
       </View>
 
       {/* Sub-pestañas de dashboard */}

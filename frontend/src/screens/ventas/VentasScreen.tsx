@@ -15,6 +15,7 @@ import { ventasApi } from '../../services/api';
 import { useAuthStore } from '../../store/authStore';
 import { useRealtimeStore } from '../../store/realtimeStore';
 import { Colors, Typography, Spacing, Radius, moderateScale, Shadow } from '../../theme';
+import { Ayuda } from '../../components/common/Ayuda';
 
 const METODO_ICON: Record<string, string> = {
   EFECTIVO: 'cash-outline',
@@ -144,7 +145,7 @@ export default function VentasScreen() {
     <SafeAreaView style={styles.safe} edges={['top']}>
       <View style={styles.header}>
         <View>
-          <Text style={styles.title}>Ventas</Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center' }}><Text style={styles.title}>Ventas</Text><Ayuda id="ventas" /></View>
           <Text style={styles.subtitle}>Caja rápida · pago dividido y fiado</Text>
         </View>
         <TouchableOpacity style={styles.addBtn} onPress={() => router.push('/ventas/nueva')}>

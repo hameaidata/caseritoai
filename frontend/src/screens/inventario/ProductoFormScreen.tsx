@@ -18,6 +18,7 @@ import { Colors, Typography, Spacing, Radius, moderateScale } from '../../theme'
 import { mensajeErrorApi } from '../../utils/mensajeErrorApi';
 import { soloDecimal } from '../../utils/numeros';
 import { SelectorFecha } from '../../components/common/SelectorFecha';
+import { Ayuda } from '../../components/common/Ayuda';
 
 const UNIDADES = [
   { value: 'UND', label: 'Unidad (und)' },
@@ -144,7 +145,7 @@ export default function ProductoFormScreen() {
         <TouchableOpacity onPress={() => router.back()} style={styles.back}>
           <Ionicons name="close" size={moderateScale(24)} color={Colors.textPrimary} />
         </TouchableOpacity>
-        <Text style={styles.headerTitle}>{isEdit ? 'Editar producto' : 'Nuevo producto'}</Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center' }}><Text style={styles.headerTitle}>{isEdit ? 'Editar producto' : 'Nuevo producto'}</Text><Ayuda id="productoForm" /></View>
         <TouchableOpacity onPress={guardar} disabled={guardando}>
           <Text style={[styles.guardarBtn, guardando && { opacity: 0.4 }]}>
             {guardando ? 'Guardando...' : 'Guardar'}

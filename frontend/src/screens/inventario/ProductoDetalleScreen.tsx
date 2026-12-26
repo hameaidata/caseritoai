@@ -15,6 +15,7 @@ import { inventarioApi, comprasApi } from '../../services/api';
 import { useAuthStore } from '../../store/authStore';
 import { Card } from '../../components/common/Card';
 import { Colors, Typography, Spacing, Radius, moderateScale, Shadow } from '../../theme';
+import { Ayuda } from '../../components/common/Ayuda';
 
 const TIPO_KARDEX_LABEL: Record<string, { label: string; color: string; icon: string; signo: string }> = {
   ENTRADA_COMPRA:    { label: 'Compra',      color: Colors.secondary,  icon: 'arrow-down-circle', signo: '+' },
@@ -133,7 +134,7 @@ export default function ProductoDetalleScreen() {
             <Ionicons name="arrow-back" size={moderateScale(22)} color={Colors.textPrimary} />
           </TouchableOpacity>
           <View style={styles.headerCenter}>
-            <Text style={styles.headerTitle}>Producto</Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center' }}><Text style={styles.headerTitle}>Producto</Text><Ayuda id="productoDetalle" /></View>
             <Text style={styles.headerSub}>Inventario · Kardex</Text>
           </View>
           {esAdmin && (

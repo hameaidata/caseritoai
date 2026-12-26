@@ -21,6 +21,7 @@ import { useRealtimeStore } from '../../store/realtimeStore';
 import { Card } from '../../components/common/Card';
 import { Colors, Typography, Spacing, Radius, moderateScale, Shadow } from '../../theme';
 import { mensajeErrorApi } from '../../utils/mensajeErrorApi';
+import { Ayuda } from '../../components/common/Ayuda';
 
 export default function ClientePerfilScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -281,7 +282,7 @@ export default function ClientePerfilScreen() {
             <Ionicons name="arrow-back" size={moderateScale(22)} color={Colors.textPrimary} />
           </TouchableOpacity>
           <View style={styles.headerCenter}>
-            <Text style={styles.headerTitle}>Perfil cliente</Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center' }}><Text style={styles.headerTitle}>Perfil cliente</Text><Ayuda id="clientePerfil" /></View>
             <Text style={styles.headerSub}>Fiados y cobros</Text>
           </View>
           <View style={styles.headerRight}>

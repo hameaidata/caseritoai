@@ -16,6 +16,7 @@ import { Button } from '../../src/components/common/Button';
 import { ContactPickerModal } from '../../src/components/common/ContactPickerModal';
 import { Colors, Typography, Spacing, Radius, moderateScale } from '../../src/theme';
 import { mensajeErrorApi } from '../../src/utils/mensajeErrorApi';
+import { Ayuda } from '../../src/components/common/Ayuda';
 
 const schema = z.object({
   nombre: z.string().min(2, 'Nombre requerido'),
@@ -55,7 +56,7 @@ export default function NuevoClienteScreen() {
             <TouchableOpacity onPress={() => router.back()}>
               <Ionicons name="arrow-back" size={moderateScale(22)} color={Colors.textPrimary} />
             </TouchableOpacity>
-            <Text style={styles.title}>Nuevo cliente</Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center' }}><Text style={styles.title}>Nuevo cliente</Text><Ayuda id="nuevoCliente" /></View>
             <View style={{ width: moderateScale(22) }} />
           </View>
 

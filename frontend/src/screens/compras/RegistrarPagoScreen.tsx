@@ -16,6 +16,7 @@ import { ESTADO_COMPRA, aNumero, dinero, fechaAISO, hoyISO, isoAFecha, nombreMed
 import type { Compra } from '../../types/compras';
 import { soloDecimal } from '../../utils/numeros';
 import { SelectorFecha } from '../../components/common/SelectorFecha';
+import { Ayuda } from '../../components/common/Ayuda';
 
 export default function RegistrarPagoScreen() {
   const router = useRouter();
@@ -70,7 +71,7 @@ export default function RegistrarPagoScreen() {
     <SafeAreaView style={styles.safe} edges={['top']}>
       <View style={styles.header}>
         <TouchableOpacity onPress={() => router.back()}><Ionicons name="arrow-back" size={moderateScale(22)} color={Colors.textPrimary} /></TouchableOpacity>
-        <Text style={styles.titulo}>Pago a {proveedorNombre || 'proveedor'}</Text>
+        <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center' }}><Text style={[styles.titulo, { flex: 0, flexShrink: 1 }]} numberOfLines={1}>Pago a {proveedorNombre || 'proveedor'}</Text><Ayuda id="pagoProveedor" /></View>
         <View style={{ width: moderateScale(22) }} />
       </View>
       <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">

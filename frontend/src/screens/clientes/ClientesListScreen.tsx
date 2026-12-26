@@ -13,6 +13,7 @@ import { clientesApi } from '../../services/api';
 import { useRealtimeStore } from '../../store/realtimeStore';
 import { SaldoBadge } from '../../components/common/SaldoBadge';
 import { Colors, Typography, Spacing, Radius, moderateScale, Shadow } from '../../theme';
+import { Ayuda } from '../../components/common/Ayuda';
 
 interface Cliente {
   id: string;
@@ -126,7 +127,7 @@ export default function ClientesListScreen() {
       {/* Header */}
       <View style={styles.header}>
         <View>
-          <Text style={styles.title}>Clientes</Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center' }}><Text style={styles.title}>Clientes</Text><Ayuda id="clientes" /></View>
           <Text style={styles.subtitle}>Fiados y cobros</Text>
         </View>
         <TouchableOpacity

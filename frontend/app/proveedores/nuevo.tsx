@@ -17,6 +17,7 @@ import { mensajeErrorApi } from '../../src/utils/mensajeErrorApi';
 import { useAuthStore } from '../../src/store/authStore';
 import { useCatalogos } from '../../src/components/compras/useCatalogos';
 import { soloEntero } from '../../src/utils/numeros';
+import { Ayuda } from '../../src/components/common/Ayuda';
 
 const schema = z.object({
   nombre: z.string().min(2, 'Nombre requerido'),
@@ -58,7 +59,7 @@ export default function NuevoProveedorScreen() {
             <TouchableOpacity onPress={() => router.back()}>
               <Ionicons name="arrow-back" size={moderateScale(22)} color={Colors.textPrimary} />
             </TouchableOpacity>
-            <Text style={styles.title}>Nuevo proveedor</Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center' }}><Text style={styles.title}>Nuevo proveedor</Text><Ayuda id="nuevoProveedor" /></View>
             <View style={{ width: moderateScale(22) }} />
           </View>
 

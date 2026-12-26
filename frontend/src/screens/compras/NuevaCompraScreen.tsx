@@ -35,6 +35,7 @@ import { MIME_XLSX, aNumero, compartirArchivo, dinero, fechaAISO, hoyISO, isoAFe
 import { DESTINOS } from '../../types/compras';
 import type { BorradorCompra, ConfigCompras, Destino, Origen } from '../../types/compras';
 import { soloDecimal, soloEntero } from '../../utils/numeros';
+import { Ayuda } from '../../components/common/Ayuda';
 
 interface LineaForm {
   key: string;
@@ -440,7 +441,7 @@ export default function NuevaCompraScreen() {
     <SafeAreaView style={styles.safe} edges={['top']}>
       <View style={styles.header}>
         <TouchableOpacity onPress={() => router.back()}><Ionicons name="arrow-back" size={moderateScale(22)} color={Colors.textPrimary} /></TouchableOpacity>
-        <Text style={styles.titulo}>{agregarA ? 'Agregar productos' : origen === 'MANUAL' ? 'Nueva compra' : 'Revisar y confirmar'}</Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center' }}><Text style={styles.titulo}>{agregarA ? 'Agregar productos' : origen === 'MANUAL' ? 'Nueva compra' : 'Revisar y confirmar'}</Text><Ayuda id="nuevaCompra" /></View>
         <View style={{ width: moderateScale(22) }} />
       </View>
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
@@ -544,7 +545,7 @@ export default function NuevaCompraScreen() {
           </>}
 
           <View style={styles.encabezadoLineas}>
-            <Text style={styles.seccion}>Productos ({lineas.length})</Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center' }}><Text style={styles.seccion}>Productos ({lineas.length})</Text><Ayuda id="compraProductos" /></View>
             <TouchableOpacity onPress={agregarLinea}><Text style={styles.link}>+ Agregar producto</Text></TouchableOpacity>
           </View>
           {lineas.length === 0 && <Text style={styles.ayuda}>{agregarA ? 'Toca "+ Agregar producto".' : 'Opcional: agrega lo que llegó para que suba el stock y quede en el kárdex con este proveedor. Sin productos, la compra queda en "Compras sin productos" para completarla después.'}</Text>}

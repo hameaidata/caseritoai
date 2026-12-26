@@ -12,6 +12,7 @@ import { suscripcionApi, clientesApi, proveedoresApi, inventarioApi } from '../s
 import { Card } from '../components/common/Card';
 import { BannerSuscripcion } from '../components/common/BannerSuscripcion';
 import { Colors, Typography, Spacing, Radius, moderateScale, Shadow } from '../theme';
+import { Ayuda } from '../components/common/Ayuda';
 
 // Salvavidas para las peticiones del dashboard: sin esto, si la conexion
 // queda "a medias" (el mismo problema de axios+RN en Android documentado en
@@ -135,7 +136,7 @@ export default function DashboardScreen() {
               </View>
             )}
             <View style={{ flex: 1 }}>
-              <Text style={styles.saludo}>{saludo} 👋</Text>
+              <View style={{ flexDirection: 'row', alignItems: 'center' }}><Text style={styles.saludo}>{saludo} 👋</Text><Ayuda id="inicio" /></View>
               <Text style={styles.negocio} numberOfLines={1}>{usuario?.nombre_negocio}</Text>
             </View>
           </View>

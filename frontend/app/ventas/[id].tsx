@@ -20,6 +20,7 @@ import { useAuthStore } from '../../src/store/authStore';
 import { EditorPagos, PagosForm, ClienteSel, pagosIniciales, pagosParaEnviar, errorPagos, METODOS_VENTA } from '../../src/components/ventas/EditorPagos';
 import { Colors, Typography, Spacing, Radius, moderateScale, Shadow } from '../../src/theme';
 import { mensajeErrorApi } from '../../src/utils/mensajeErrorApi';
+import { Ayuda } from '../../src/components/common/Ayuda';
 
 const MOTIVOS_ANULAR = ['El cliente devolvió todo', 'Venta registrada dos veces', 'Error al registrar', 'Producto en mal estado'];
 const MOTIVOS_PAGO = ['Me equivoqué de método', 'El cliente cambió de método', 'Pagó con dos métodos'];
@@ -118,7 +119,7 @@ export default function VentaDetalleScreen() {
       <View style={styles.header}>
         <TouchableOpacity onPress={() => router.back()}><Ionicons name="arrow-back" size={moderateScale(22)} color={Colors.textPrimary} /></TouchableOpacity>
         <View style={{ alignItems: 'center' }}>
-          <Text style={styles.titulo}>{venta.codigo}</Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center' }}><Text style={styles.titulo}>{venta.codigo}</Text><Ayuda id="ventaDetalle" /></View>
           <Text style={styles.ayuda}>{fecha.toLocaleDateString('es-PE', { day: '2-digit', month: 'short', year: 'numeric' })} · {fecha.toLocaleTimeString('es-PE', { hour: '2-digit', minute: '2-digit' })}</Text>
         </View>
         <View style={{ width: moderateScale(22) }} />

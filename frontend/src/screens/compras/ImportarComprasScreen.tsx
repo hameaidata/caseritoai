@@ -18,6 +18,7 @@ import { Colors, Typography, Spacing, Radius, moderateScale, Shadow } from '../.
 import { mensajeErrorApi } from '../../utils/mensajeErrorApi';
 import { MIME_XLSX, compartirArchivo, dinero, isoAFecha, nombreMedio } from '../../utils/compras';
 import type { BorradorCompra, PrevisualizacionExcel, ResultadoLote } from '../../types/compras';
+import { Ayuda } from '../../components/common/Ayuda';
 
 const PASOS = [
   'Descarga la plantilla de compras.',
@@ -89,7 +90,7 @@ export default function ImportarComprasScreen() {
     <SafeAreaView style={styles.safe} edges={['top']}>
       <View style={styles.header}>
         <TouchableOpacity onPress={() => router.back()}><Ionicons name="arrow-back" size={moderateScale(22)} color={Colors.textPrimary} /></TouchableOpacity>
-        <Text style={styles.titulo}>Compras desde Excel</Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center' }}><Text style={styles.titulo}>Compras desde Excel</Text><Ayuda id="importarCompras" /></View>
         <View style={{ width: moderateScale(22) }} />
       </View>
       <ScrollView contentContainerStyle={styles.scroll}>

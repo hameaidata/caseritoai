@@ -11,6 +11,7 @@ import { useCatalogos } from '../../components/compras/useCatalogos';
 import { Colors, Typography, Spacing, Radius, moderateScale, Shadow } from '../../theme';
 import { dinero, isoAFecha, textoVencimiento } from '../../utils/compras';
 import type { CuentasPorPagar } from '../../types/compras';
+import { Ayuda } from '../../components/common/Ayuda';
 
 export default function CuentasPorPagarScreen() {
   const router = useRouter();
@@ -29,7 +30,7 @@ export default function CuentasPorPagarScreen() {
     <SafeAreaView style={styles.safe} edges={['top']}>
       <View style={styles.header}>
         <TouchableOpacity onPress={() => router.back()}><Ionicons name="arrow-back" size={moderateScale(22)} color={Colors.textPrimary} /></TouchableOpacity>
-        <Text style={styles.titulo}>Cuentas por pagar</Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center' }}><Text style={styles.titulo}>Cuentas por pagar</Text><Ayuda id="cuentasPorPagar" /></View>
         <TouchableOpacity onPress={() => router.push('/compras/nueva')}><Ionicons name="add" size={moderateScale(24)} color={Colors.primary} /></TouchableOpacity>
       </View>
       {!d ? <ActivityIndicator style={{ marginTop: Spacing.xl }} color={Colors.primary} /> : (

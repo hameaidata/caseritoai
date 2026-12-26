@@ -458,6 +458,13 @@ Solo en fiados a clientes (`MovimientoScreen.tsx`, lógica en `src/utils/validar
   - Aviso en vivo al escribir la serie y el número (`GET /compras/comprobante-existe`).
   - Una compra anulada libera su número.
 - Pruebas: `test_anular_compra_pagada_dice_cuanto_devuelve_o_descuenta_y_comprobante_unico`.
+
+## 1.23 Ayuda en cada pantalla (ícono ⓘ) — v2.2
+
+- `components/common/Ayuda`: un ícono pequeño (!) dentro de un círculo, junto al título. Al tocarlo explica en 2 a 5 puntos cómo se usa esa parte y se cierra con «Entendido».
+- Todos los textos están en `src/ayuda/contenido.ts`, uno por clave. Para corregir un texto se edita solo ese archivo.
+- Está en 26 pantallas: inicio, ventas, clientes, fiados, cobro, inventario, producto, kárdex, ajuste, precios pendientes, proveedores, compras, pagos, cuentas por pagar, reportes, reportes para el contador y suscripción.
+- Hay ayuda propia en las secciones que más la necesitan: «Pago» de la venta y «Productos» de la compra.
 ## 2. Pipeline backend (`.github/workflows/deploy-caseritoai.yml`)
 
 | # | Cambio | Por qué |

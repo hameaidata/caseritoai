@@ -30,6 +30,7 @@ import { useGrabadorVoz } from '../../hooks/useGrabadorVoz';
 import { emparejarProducto } from '../../utils/matchProducto';
 import { Colors, Typography, Spacing, Radius, moderateScale, Shadow } from '../../theme';
 import { soloDecimal } from '../../utils/numeros';
+import { Ayuda } from '../../components/common/Ayuda';
 
 // ─── Tipos ────────────────────────────────────────────────────────────────────
 
@@ -482,7 +483,7 @@ export default function NuevaVentaScreen() {
           <Ionicons name="close" size={moderateScale(24)} color={Colors.textPrimary} />
         </TouchableOpacity>
         <View>
-          <Text style={styles.headerTitle}>{corrigiendo ? `Corregir ${ventaCodigo}` : 'Nueva venta'}</Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center' }}><Text style={styles.headerTitle}>{corrigiendo ? `Corregir ${ventaCodigo}` : 'Nueva venta'}</Text><Ayuda id="nuevaVenta" /></View>
           <Text style={styles.headerSub}>{corrigiendo ? (esAdmin ? 'Cantidades, productos y precios' : 'Cantidades y productos · precios del catálogo') : 'Caja rápida'}</Text>
         </View>
         <TouchableOpacity
@@ -660,7 +661,7 @@ export default function NuevaVentaScreen() {
         )}
 
         {/* [v2.2] Pago: un método (un toque) o dividido; Fiado pide cliente */}
-        <Text style={styles.sectionTitle}>Pago</Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center' }}><Text style={styles.sectionTitle}>Pago</Text><Ayuda id="ventaPago" /></View>
         {corrigiendo && pagosOriginales && Math.abs(diferencia) >= 0.01 && (
           <View style={[styles.hintBox, { backgroundColor: diferencia > 0 ? '#16A34A15' : '#A3444415', borderColor: diferencia > 0 ? '#16A34A' : '#A34444' }]}>
             <Ionicons name={diferencia > 0 ? 'add-circle-outline' : 'return-down-back-outline'} size={moderateScale(18)} color={diferencia > 0 ? '#16A34A' : '#A34444'} />

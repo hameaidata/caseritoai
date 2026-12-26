@@ -15,6 +15,7 @@ import type { Pendientes } from '../../types/compras';
 import { SaldoBadge } from '../../components/common/SaldoBadge';
 import { useRealtimeStore } from '../../store/realtimeStore';
 import { Colors, Typography, Spacing, Radius, moderateScale, Shadow } from '../../theme';
+import { Ayuda } from '../../components/common/Ayuda';
 
 // Definido fuera del componente para evitar recreación en cada render
 // [v2.2] Los empleados solo ven la lista (sin saldo ni acceso a la ficha).
@@ -102,7 +103,7 @@ export default function ProveedoresListScreen() {
     <SafeAreaView style={styles.safe} edges={['top']}>
       <View style={styles.header}>
         <View>
-          <Text style={styles.title}>Proveedores</Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center' }}><Text style={styles.title}>Proveedores</Text><Ayuda id="proveedores" /></View>
           <Text style={styles.subtitle}>{esAdmin ? 'Compras y pagos' : 'Lista de proveedores'}</Text>
         </View>
         {esAdmin && <View style={{ flexDirection: 'row', gap: Spacing.sm }}>

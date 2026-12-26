@@ -23,6 +23,7 @@ import Toast from 'react-native-toast-message';
 import { negocioApi, reportesApi, TipoContable } from '../src/services/api';
 import { useAuthStore } from '../src/store/authStore';
 import { Colors, Typography, Spacing, Radius, moderateScale } from '../src/theme';
+import { Ayuda } from '../src/components/common/Ayuda';
 
 const MESES = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto',
   'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
@@ -274,7 +275,7 @@ function Encabezado() {
       <TouchableOpacity onPress={() => router.back()} accessibilityLabel="Volver" style={{ padding: Spacing.xs }}>
         <Ionicons name="arrow-back" size={moderateScale(22)} color={Colors.textPrimary} />
       </TouchableOpacity>
-      <Text style={s.titulo}>Reportes para el contador</Text>
+      <View style={{ flexDirection: 'row', alignItems: 'center' }}><Text style={s.titulo}>Reportes para el contador</Text><Ayuda id="reportesContables" /></View>
     </View>
   );
 }

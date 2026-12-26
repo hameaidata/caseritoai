@@ -22,6 +22,7 @@ import { Colors, Typography, Spacing, Radius, moderateScale, Shadow } from '../.
 import { mensajeErrorApi } from '../../../src/utils/mensajeErrorApi';
 import { soloEntero } from '../../../src/utils/numeros';
 import { AnularCompraModal } from '../../../src/components/compras/AnularCompraModal';
+import { Ayuda } from '../../../src/components/common/Ayuda';
 
 export default function ProveedorPerfilScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -374,7 +375,7 @@ export default function ProveedorPerfilScreen() {
             <Ionicons name="arrow-back" size={moderateScale(22)} color={Colors.textPrimary} />
           </TouchableOpacity>
           <View style={styles.headerCenter}>
-            <Text style={styles.headerTitle}>Proveedor</Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center' }}><Text style={styles.headerTitle}>Proveedor</Text><Ayuda id="proveedorDetalle" /></View>
             <Text style={styles.headerSub}>Compras y pagos</Text>
           </View>
           {esAdmin ? (

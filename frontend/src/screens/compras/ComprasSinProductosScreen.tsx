@@ -11,6 +11,7 @@ import { useCatalogos } from '../../components/compras/useCatalogos';
 import { Colors, Typography, Spacing, Radius, moderateScale, Shadow } from '../../theme';
 import { dinero, isoAFecha } from '../../utils/compras';
 import type { Compra } from '../../types/compras';
+import { Ayuda } from '../../components/common/Ayuda';
 
 export default function ComprasSinProductosScreen() {
   const router = useRouter();
@@ -25,7 +26,7 @@ export default function ComprasSinProductosScreen() {
     <SafeAreaView style={styles.safe} edges={['top']}>
       <View style={styles.header}>
         <TouchableOpacity onPress={() => router.back()}><Ionicons name="arrow-back" size={moderateScale(22)} color={Colors.textPrimary} /></TouchableOpacity>
-        <Text style={styles.titulo}>Compras sin productos</Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center' }}><Text style={styles.titulo}>Compras sin productos</Text><Ayuda id="comprasSinProductos" /></View>
         <View style={{ width: moderateScale(22) }} />
       </View>
       <ScrollView contentContainerStyle={styles.scroll}>

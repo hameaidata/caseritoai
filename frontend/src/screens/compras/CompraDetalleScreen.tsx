@@ -17,6 +17,7 @@ import { DESTINOS } from '../../types/compras';
 import type { Compra, Destino, LineaResponse } from '../../types/compras';
 import { soloDecimal } from '../../utils/numeros';
 import { AnularCompraModal } from '../../components/compras/AnularCompraModal';
+import { Ayuda } from '../../components/common/Ayuda';
 
 export default function CompraDetalleScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -92,7 +93,7 @@ export default function CompraDetalleScreen() {
     <SafeAreaView style={styles.safe} edges={['top']}>
       <View style={styles.header}>
         <TouchableOpacity onPress={() => router.back()}><Ionicons name="arrow-back" size={moderateScale(22)} color={Colors.textPrimary} /></TouchableOpacity>
-        <Text style={styles.titulo}>{nombreTipo} {c.comprobante}</Text>
+        <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center' }}><Text style={[styles.titulo, { flex: 0, flexShrink: 1 }]} numberOfLines={1}>{nombreTipo} {c.comprobante}</Text><Ayuda id="compraDetalle" /></View>
         {esAdmin ? <TouchableOpacity onPress={anular}><Ionicons name="trash-outline" size={20} color={Colors.danger} /></TouchableOpacity> : <View style={{ width: 20 }} />}
       </View>
       <ScrollView contentContainerStyle={styles.scroll}>

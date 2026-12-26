@@ -24,6 +24,7 @@ import { BotonVoz } from '../../components/common/BotonVoz';
 import { EditorPagos, PagosForm, pagosIniciales, pagosParaEnviar, errorPagos, METODOS_VENTA } from '../../components/ventas/EditorPagos';
 import { soloDecimal } from '../../utils/numeros';
 import { Colors, Typography, Spacing, Radius, moderateScale } from '../../theme';
+import { Ayuda } from '../../components/common/Ayuda';
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 const soles = (n: number) => `S/${n.toFixed(2)}`;
@@ -169,7 +170,7 @@ export default function CobroScreen() {
       <TouchableOpacity onPress={() => router.back()} hitSlop={12}>
         <Ionicons name="arrow-back" size={moderateScale(24)} color={Colors.textPrimary} />
       </TouchableOpacity>
-      <Text style={styles.headerTitle}>Cobrar deuda</Text>
+      <View style={{ flexDirection: 'row', alignItems: 'center' }}><Text style={styles.headerTitle}>Cobrar deuda</Text><Ayuda id="cobro" /></View>
       <View style={{ width: moderateScale(24) }} />
     </View>
   );

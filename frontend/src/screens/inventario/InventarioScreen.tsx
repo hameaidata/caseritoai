@@ -17,6 +17,7 @@ import { useAuthStore } from '../../store/authStore';
 import { useRealtimeStore } from '../../store/realtimeStore';
 import { errorLogger } from '../../services/errorLogger';
 import { Colors, Typography, Spacing, Radius, moderateScale, Shadow } from '../../theme';
+import { Ayuda } from '../../components/common/Ayuda';
 
 interface Producto {
   id: string;
@@ -293,7 +294,7 @@ export default function InventarioScreen() {
     <SafeAreaView style={styles.safe} edges={['top']}>
       <View style={styles.header}>
         <View>
-          <Text style={styles.title}>Inventario</Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center' }}><Text style={styles.title}>Inventario</Text><Ayuda id="inventario" /></View>
           <Text style={styles.subtitle}>Stock · Productos · Kardex</Text>
         </View>
         {esAdmin && (
