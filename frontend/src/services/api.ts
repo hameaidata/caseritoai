@@ -268,7 +268,11 @@ export const comprasApi = {
     api.get('/compras', { params }),
   obtener: (id: string) => api.get(`/compras/${id}`),
   registrar: (data: any) => api.post('/compras', data),
-  anular: (id: string) => api.delete(`/compras/${id}`),
+  /** reembolso: si ya estaba pagada, DEVUELTO = el proveedor devuelve · DESCONTAR = se descuenta de otras compras */
+  anular: (id: string, reembolso?: 'DEVUELTO' | 'DESCONTAR') => api.delete(`/compras/${id}`, { params: reembolso ? { reembolso } : {} }),
+  vistaAnulacion: (id: string) => api.get(`/compras/${id}/anulacion`),
+  comprobanteExiste: (proveedorId: string, serie: string | null, numero: string) =>
+    api.get('/compras/comprobante-existe', { params: { proveedor_id: proveedorId, numero, ...(serie ? { serie } : {}) } }),
   asociarLinea: (compraId: string, lineaId: string, data: { destino?: string; producto_id?: string; factor?: number; precio_venta?: number; nombre_producto?: string }) =>
     api.patch(`/compras/${compraId}/lineas/${lineaId}`, data),
   agregarLineas: (compraId: string, lineas: any[]) => api.post(`/compras/${compraId}/lineas`, { lineas }),

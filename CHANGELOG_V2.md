@@ -444,6 +444,20 @@ Solo en fiados a clientes (`MovimientoScreen.tsx`, lógica en `src/utils/validar
 - **Código del proveedor automático:** al elegir el producto se pone el código que usa ese proveedor (de su última compra); si nunca se le compró, el código del producto. Ya no se copia el código de otro proveedor.
 - **Fechas con calendario** (`components/common/SelectorFecha`, sin dependencias nativas): fecha de emisión (hasta hoy), vencimiento de la compra (opcional, atajos +7/+15/+30 días), fecha del pago a proveedor y vencimiento del producto. Ya no se escriben a mano.
 
+
+## 1.22 Anular compras pagadas y comprobante único por proveedor — v2.2
+
+- **Anular con todo a la vista** (`AnularCompraModal`, `GET /compras/{id}/anulacion`): muestra el stock que sale, la deuda que se cancela y lo que ya se pagó. Si la compra estaba pagada (al contado o con abonos), se elige qué pasa con ese dinero:
+  - **El proveedor lo devuelve** (`DELETE /compras/{id}?reembolso=DEVUELTO`, por defecto): el pago se revierte por ese monto y queda la nota «Reembolso S/x por anulación de B001-5». La app avisa «El proveedor debe devolverte S/x».
+  - **Descontarlo de lo que le debo** (`reembolso=DESCONTAR`): se aplica por FIFO a sus otras compras pendientes. Lo que no alcance a descontarse, lo devuelve el proveedor.
+  - Antes, una compra con abonos no se podía anular sin borrar esos pagos uno por uno. Si era al contado, el pago desaparecía sin decir cuánto había que recuperar.
+  - `DELETE` ahora responde 200 con `{deuda_anulada, reembolso, descontado}`. También se usa al eliminar una compra desde el perfil del proveedor.
+- **Un proveedor no repite la serie-número**, aunque cambie el tipo (boleta/factura/otro) o se escriba con ceros delante. Sin serie, no se repite el número.
+  - Validación en `comprobante_existente`.
+  - Índices únicos en la migración **0023**. Si en la base ya hubiera repetidos, el índice no se crea y la app igual lo valida.
+  - Aviso en vivo al escribir la serie y el número (`GET /compras/comprobante-existe`).
+  - Una compra anulada libera su número.
+- Pruebas: `test_anular_compra_pagada_dice_cuanto_devuelve_o_descuenta_y_comprobante_unico`.
 ## 2. Pipeline backend (`.github/workflows/deploy-caseritoai.yml`)
 
 | # | Cambio | Por qué |

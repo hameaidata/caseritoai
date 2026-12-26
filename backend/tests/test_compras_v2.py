@@ -125,16 +125,14 @@ def test_credito_pagos_fifo_alertas_y_estado_de_cuenta():
             ec = (await c.get(f"{V}/compras/estado-cuenta/{p['id']}", headers=h)).json()
             xlsx = await c.get(f"{V}/compras/estado-cuenta/{p['id']}?formato=xlsx", headers=h)
             pendientes = (await c.get(f"{V}/compras?proveedor_id={p['id']}&estado=POR_PAGAR", headers=h)).json()
-            # Anular: la compra con pagos no se puede; primero el pago
-            no = await c.delete(f"{V}/compras/{nueva['id']}", headers=h)
+            # Sin pagos aplicados, anular solo cancela la deuda
             await c.delete(f"{V}/compras/pagos/{dirigido['id']}", headers=h)
-            sigue = await c.delete(f"{V}/compras/{nueva['id']}", headers=h)   # aún tiene parte del pago FIFO
             await c.delete(f"{V}/compras/pagos/{fifo['id']}", headers=h)
             si = await c.delete(f"{V}/compras/{nueva['id']}", headers=h)
             prov = (await c.get(f"{V}/proveedores/{p['id']}", headers=h)).json()
             vieja_d = (await c.get(f"{V}/compras/{vieja['id']}", headers=h)).json()
-            return vieja, nueva, excede, fifo, dirigido, cxp, ec, xlsx, pendientes, no, si, prov, sigue, vieja_d
-    vieja, nueva, excede, fifo, dirigido, cxp, ec, xlsx, pendientes, no, si, prov, sigue, vieja_d = asyncio.run(go())
+            return vieja, nueva, excede, fifo, dirigido, cxp, ec, xlsx, pendientes, si, prov, vieja_d
+    vieja, nueva, excede, fifo, dirigido, cxp, ec, xlsx, pendientes, si, prov, vieja_d = asyncio.run(go())
     assert vieja["fecha_vencimiento"] == str(HOY - timedelta(days=5)) and vieja["estado"] == "VENCIDA"
     assert nueva["fecha_vencimiento"] == str(HOY + timedelta(days=15))
     assert nueva["impuesto"] == 30.51 and nueva["subtotal"] == 169.49           # IGV 18 % incluido
@@ -146,7 +144,7 @@ def test_credito_pagos_fifo_alertas_y_estado_de_cuenta():
     assert [m["tipo"] for m in ec["movimientos"]] == ["COMPRA", "COMPRA", "PAGO", "PAGO"]
     assert xlsx.status_code == 200 and xlsx.content[:2] == b"PK"
     assert len(pendientes) == 1 and pendientes[0]["saldo"] == 130 and pendientes[0]["estado"] == "PARCIAL"
-    assert no.status_code == 409 and sigue.status_code == 409 and si.status_code == 204
+    assert si.status_code == 200 and si.json()["reembolso"] == 0 and si.json()["deuda_anulada"] == 200
     assert prov["saldo"] == 100 and vieja_d["pagado"] == 0 and vieja_d["estado"] == "VENCIDA"
 
 
@@ -175,7 +173,7 @@ def test_alerta_vencida_y_anulacion_bloqueada_si_ya_se_vendio():
     assert prod["stock_actual"] == 20 and prod["costo_promedio"] == 4                 # (10·3 + 10·5) / 20
     assert cxp["vencido_total"] == 50 and cxp["alertas"][0]["tipo"] == "VENCIDA" and cxp["alertas"][0]["dias"] == -10
     assert no.status_code == 409 and "ya vendiste" in no.json()["detail"]
-    assert si.status_code == 204 and prod2["stock_actual"] == 10 and prod2["costo_promedio"] == 3
+    assert si.status_code == 200 and prod2["stock_actual"] == 10 and prod2["costo_promedio"] == 3
 
 
 def test_linea_por_asociar_entra_al_stock_al_asociarla():

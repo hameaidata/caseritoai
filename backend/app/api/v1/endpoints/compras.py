@@ -6,7 +6,7 @@ productos. La lógica vive en app/services/compras_service.py.
 """
 import io
 from datetime import date
-from typing import Optional
+from typing import Literal, Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
@@ -329,6 +329,20 @@ async def eliminar_pago(pago_id: UUID, u: Usuario = Depends(get_current_usuario)
     await _avisar(u, proveedor_id)
 
 
+@router.get("/comprobante-existe", dependencies=ADMIN)
+async def comprobante_existe(proveedor_id: UUID, numero: str, serie: Optional[str] = None,
+                             u: Usuario = Depends(get_current_usuario), db: AsyncSession = Depends(get_db)):
+    """[v2.2] Para avisar mientras se escribe: ¿este proveedor ya tiene esa serie-número?"""
+    prov = (await db.execute(select(Proveedor.id).where(Proveedor.id == proveedor_id,
+                                                        Proveedor.negocio_id == u.negocio_id))).scalar_one_or_none()
+    ya = await svc.comprobante_existente(db, prov, serie, numero) if prov else None
+    if not ya:
+        return {"existe": False}
+    return {"existe": True, "compra_id": str(ya.id), "comprobante": svc.texto_comprobante(ya),
+            "tipo_comprobante": ya.tipo_comprobante, "fecha_emision": ya.fecha_emision.isoformat() if ya.fecha_emision else None,
+            "total": float(ya.monto)}
+
+
 # ── Una compra ───────────────────────────────────────────────────────────────
 
 @router.get("/{compra_id}", response_model=CompraResponse, dependencies=ADMIN)
@@ -336,14 +350,25 @@ async def obtener(compra_id: UUID, u: Usuario = Depends(get_current_usuario), db
     return await svc.compra_response(db, await svc.obtener_compra(db, u.negocio_id, compra_id))
 
 
-@router.delete("/{compra_id}", status_code=204, dependencies=ADMIN)
-async def eliminar(compra_id: UUID, u: Usuario = Depends(get_current_usuario), db: AsyncSession = Depends(get_db)):
+@router.get("/{compra_id}/anulacion", dependencies=ADMIN)
+async def vista_anulacion(compra_id: UUID, u: Usuario = Depends(get_current_usuario), db: AsyncSession = Depends(get_db)):
+    """[v2.2] Antes de anular: stock que sale, deuda que se cancela y dinero a recuperar."""
+    _solo_admin(u, "anular compras")
+    return await svc.resumen_anulacion(db, u, await svc.obtener_compra(db, u.negocio_id, compra_id))
+
+
+@router.delete("/{compra_id}", dependencies=ADMIN)
+async def eliminar(compra_id: UUID, reembolso: Literal["DEVUELTO", "DESCONTAR"] = "DEVUELTO",
+                   u: Usuario = Depends(get_current_usuario), db: AsyncSession = Depends(get_db)):
+    """Anula la compra. Si ya estaba pagada (todo o parte): DEVUELTO = el proveedor devuelve
+    el dinero · DESCONTAR = se descuenta de lo que se le debe por otras compras."""
     _solo_admin(u, "anular compras")
     compra = await svc.obtener_compra(db, u.negocio_id, compra_id)
     proveedor_id = compra.proveedor_id
-    await svc.eliminar_movimiento(db, u, compra)
+    r = await svc.anular_compra(db, u, compra, None, reembolso)
     await db.commit()
     await _avisar(u, proveedor_id)
+    return r
 
 
 @router.patch("/{compra_id}/lineas/{linea_id}", response_model=CompraResponse, dependencies=ADMIN)

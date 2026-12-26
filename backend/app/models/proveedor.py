@@ -93,6 +93,11 @@ class MovimientoProveedor(Base):
         # Un mismo comprobante no se registra dos veces (Excel subido de nuevo, voz repetida…)
         Index("ux_compras_comprobante", "proveedor_id", "tipo_comprobante", "serie", "numero", unique=True,
               postgresql_where=text("eliminado = false and serie is not null and numero is not null")),
+        # [v2.2] por proveedor, la serie-número no se repite aunque cambie el tipo (migración 0023)
+        Index("ux_compras_proveedor_serie_numero", "proveedor_id", "serie", "numero", unique=True,
+              postgresql_where=text("tipo = 'COMPRA' and eliminado = false and serie is not null and numero is not null")),
+        Index("ux_compras_proveedor_numero_sin_serie", "proveedor_id", "numero", unique=True,
+              postgresql_where=text("tipo = 'COMPRA' and eliminado = false and serie is null and numero is not null")),
     )
 
     proveedor: Mapped["Proveedor"] = relationship("Proveedor", back_populates="movimientos")

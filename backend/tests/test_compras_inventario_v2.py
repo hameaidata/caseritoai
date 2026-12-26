@@ -190,7 +190,7 @@ def test_configuracion_preguntar_y_anular_producto_nuevo():
     cfg0, cfg, b, anula, prods = asyncio.run(go())
     assert cfg0 == {"alerta_perdida": True, "productos_nuevos": "BLOQUEADOS", "pedir_precio": True}
     assert cfg["productos_nuevos"] == "PREGUNTAR" and b["lineas"][0]["destino"] == "PENDIENTE"
-    assert anula.status_code == 204 and "Producto efímero" not in prods
+    assert anula.status_code == 200 and "Producto efímero" not in prods
 
 
 def test_empleado_solo_ve_la_lista_de_proveedores():

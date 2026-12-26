@@ -64,6 +64,19 @@ def normalizar_serie_numero(serie: str | None, numero: str | None) -> tuple[str 
     return serie or None, (numero[:20] if numero else None)
 
 
+async def comprobante_existente(db, proveedor_id, serie: str | None, numero: str | None) -> MovimientoProveedor | None:
+    """[v2.2] Compra no anulada del proveedor con la misma serie-número (sin importar si es
+    boleta, factura u otro). Sin serie, se compara solo el número."""
+    serie, numero = normalizar_serie_numero(serie, numero)
+    if not proveedor_id or not numero:
+        return None
+    q = select(MovimientoProveedor).where(
+        MovimientoProveedor.proveedor_id == proveedor_id, MovimientoProveedor.tipo == COMPRA,
+        MovimientoProveedor.numero == numero, MovimientoProveedor.eliminado == False)  # noqa: E712
+    q = q.where(MovimientoProveedor.serie == serie) if serie else q.where(MovimientoProveedor.serie.is_(None))
+    return (await db.execute(q.limit(1))).scalar_one_or_none()
+
+
 def texto_comprobante(m: MovimientoProveedor) -> str:
     if m.serie and m.numero:
         return f"{m.serie}-{m.numero}"
@@ -349,13 +362,13 @@ async def registrar_compra(db: AsyncSession, usuario, data: CompraCreate) -> Mov
     serie, numero = normalizar_serie_numero(data.serie, data.numero)
     if data.tipo_comprobante in ("FACTURA", "BOLETA") and pais == "PE" and not (serie and numero):
         raise HTTPException(422, "Ingresa la serie y el número del comprobante (ej. F001-123)")
-    if serie and numero:
-        ya = (await db.execute(select(MovimientoProveedor.id).where(
-            MovimientoProveedor.proveedor_id == proveedor.id, MovimientoProveedor.tipo == COMPRA,
-            MovimientoProveedor.tipo_comprobante == data.tipo_comprobante, MovimientoProveedor.serie == serie,
-            MovimientoProveedor.numero == numero, MovimientoProveedor.eliminado == False))).scalar_one_or_none()  # noqa: E712
+    if numero:
+        ya = await comprobante_existente(db, proveedor.id, serie, numero)
         if ya:
-            raise HTTPException(409, f"El comprobante {serie}-{numero} de {proveedor.nombre} ya está registrado")
+            tipo_ya = (ya.tipo_comprobante or "comprobante").replace("_", " ").lower()
+            raise HTTPException(409, f"El comprobante {texto_comprobante(ya)} de {proveedor.nombre} ya está registrado "
+                                     f"(como {tipo_ya} del {ya.fecha_emision.strftime('%d/%m/%Y') if ya.fecha_emision else '—'}). "
+                                     "Un proveedor no repite la serie y el número.")
 
     emision = data.fecha_emision or hoy()
     if emision > hoy() + timedelta(days=1):
@@ -626,33 +639,65 @@ async def eliminar_movimiento(db: AsyncSession, usuario, mov: MovimientoProveedo
         mov.eliminado = True
         return
 
-    apls = (await db.execute(select(AplicacionPago).where(AplicacionPago.compra_id == mov.id))).scalars().all()
-    pagos_propios = []
-    for a in apls:
-        p = (await db.execute(select(MovimientoProveedor).where(MovimientoProveedor.id == a.pago_id))).scalar_one()
-        if p.eliminado:
-            continue
-        propio = (p.descripcion or "").startswith("Pago al contado") and d2(p.monto) == d2(a.monto) and \
-            (await db.execute(select(func.count()).select_from(AplicacionPago)
-                              .where(AplicacionPago.pago_id == p.id))).scalar_one() == 1
-        if not propio:
-            raise HTTPException(409, "Esta compra tiene pagos aplicados. Elimina primero esos pagos.")
-        pagos_propios.append(p)
+    await anular_compra(db, usuario, mov, proveedor, "DEVUELTO")
 
-    detalles = (await db.execute(select(DetalleCompra).where(DetalleCompra.movimiento_id == mov.id))).scalars().all()
-    detalles = [d for d in detalles if d.producto_id and d.destino in (None, "INVENTARIO", "NUEVO")]
+
+async def _pagos_de_compra(db, compra: MovimientoProveedor) -> list[tuple[AplicacionPago, MovimientoProveedor]]:
+    filas = (await db.execute(select(AplicacionPago, MovimientoProveedor)
+                              .join(MovimientoProveedor, MovimientoProveedor.id == AplicacionPago.pago_id)
+                              .where(AplicacionPago.compra_id == compra.id))).all()
+    return [(a, p) for a, p in filas if not p.eliminado]
+
+
+async def _lineas_que_vuelven(db, usuario, compra) -> list[tuple[DetalleCompra, Producto]]:
+    detalles = (await db.execute(select(DetalleCompra).where(DetalleCompra.movimiento_id == compra.id))).scalars().all()
+    out = []
     for det in detalles:
-        p = await _producto(db, usuario.negocio_id, det.producto_id)
-        if p.unidad_venta == UnidadMedida.SRV:
-            continue
-        if float(p.stock_actual or 0) + 1e-9 < det.cantidad_stock:
-            raise HTTPException(409, f"No se puede anular: ya vendiste parte de \"{p.nombre}\" de esta compra "
-                                     f"(quedan {p.stock_actual:g} y la compra trajo {det.cantidad_stock:g}). "
-                                     "Corrige con un ajuste de inventario.")
-    for det in detalles:
-        p = await _producto(db, usuario.negocio_id, det.producto_id)
-        if p.unidad_venta == UnidadMedida.SRV:
-            continue
+        if det.producto_id and det.destino in (None, "INVENTARIO", "NUEVO"):
+            p = await _producto(db, usuario.negocio_id, det.producto_id)
+            if p.unidad_venta != UnidadMedida.SRV:
+                out.append((det, p))
+    return out
+
+
+async def otra_deuda(db, compra: MovimientoProveedor) -> Decimal:
+    """Lo que se le debe al proveedor por OTRAS compras (sin contar esta)."""
+    pend = await _compras_pendientes(db, compra.proveedor_id, None)
+    return sum((d2(c.monto) - d2(c.monto_pagado) for c in pend if c.id != compra.id), Decimal(0))
+
+
+async def resumen_anulacion(db, usuario, compra: MovimientoProveedor) -> dict:
+    """[v2.2] Lo que pasará al anular, para preguntar antes: stock que sale, deuda que se
+    cancela y cuánto pagado hay que recuperar (el proveedor lo devuelve o se descuenta)."""
+    pagado = sum((d2(a.monto) for a, _ in await _pagos_de_compra(db, compra)), Decimal(0))
+    deuda = max(d2(compra.monto) - pagado, Decimal(0))
+    otras = await otra_deuda(db, compra)
+    productos, bloqueo = [], None
+    for det, p in await _lineas_que_vuelven(db, usuario, compra):
+        productos.append({"producto_id": str(p.id), "nombre": p.nombre, "cantidad": det.cantidad_stock,
+                          "stock_actual": float(p.stock_actual or 0)})
+        if not bloqueo and float(p.stock_actual or 0) + 1e-9 < det.cantidad_stock:
+            bloqueo = (f"ya vendiste parte de \"{p.nombre}\" de esta compra (quedan {float(p.stock_actual):g} y la "
+                       f"compra trajo {det.cantidad_stock:g}). Corrige con un ajuste de inventario.")
+    return {"comprobante": texto_comprobante(compra), "total": float(d2(compra.monto)), "pagado": float(pagado),
+            "deuda_que_se_anula": float(deuda), "otra_deuda": float(otras),
+            "se_puede_descontar": float(min(pagado, otras)), "productos": productos, "bloqueo": bloqueo}
+
+
+async def anular_compra(db, usuario, mov: MovimientoProveedor, proveedor: Proveedor | None = None,
+                        reembolso: str = "DEVUELTO") -> dict:
+    """[v2.2] Anula una compra: saca del stock lo que trajo, cancela lo que se debía y, si
+    ya se había pagado algo, ese dinero:
+    - DEVUELTO: el proveedor lo devuelve (el pago se revierte por ese monto);
+    - DESCONTAR: se descuenta de lo que se le debe por otras compras (lo que no alcance
+      a descontarse, el proveedor lo devuelve)."""
+    if proveedor is None:
+        proveedor = (await db.execute(select(Proveedor).where(Proveedor.id == mov.proveedor_id).with_for_update())).scalar_one()
+    resumen = await resumen_anulacion(db, usuario, mov)
+    if resumen["bloqueo"]:
+        raise HTTPException(409, "No se puede anular: " + resumen["bloqueo"])
+    comp = texto_comprobante(mov)
+    for det, p in await _lineas_que_vuelven(db, usuario, mov):
         stock, costo = float(p.stock_actual), float(p.costo_promedio or 0)
         nuevo = stock - det.cantidad_stock
         if nuevo > 0:
@@ -662,17 +707,41 @@ async def eliminar_movimiento(db: AsyncSession, usuario, mov: MovimientoProveedo
             negocio_id=usuario.negocio_id, producto_id=p.id, usuario_id=usuario.id, tipo=TipoKardex.DEVOLUCION_COMPRA,
             cantidad=det.cantidad_stock, costo_unitario=float(det.costo_unitario_stock), saldo_resultante=nuevo,
             referencia_tipo="COMPRA", referencia_id=mov.id, proveedor_id=mov.proveedor_id, compra_id=mov.id,
-            descripcion=f"Anulación compra {texto_comprobante(mov)}"[:500]))
+            descripcion=f"Anulación compra {comp}"[:500]))
         if det.destino == "NUEVO" and nuevo <= 0 and p.precio_pendiente:
             p.activo = False        # producto creado por esta compra que queda vacío y sin precio
-    for p in pagos_propios:
-        for a in (await db.execute(select(AplicacionPago).where(AplicacionPago.pago_id == p.id))).scalars().all():
-            await db.delete(a)
-        p.eliminado = True
-        proveedor.saldo = d2(proveedor.saldo) + d2(p.monto)
+
+    # La compra sale de la deuda
+    aplicados = await _pagos_de_compra(db, mov)
+    for a, _ in aplicados:
+        await db.delete(a)
     proveedor.saldo = d2(proveedor.saldo) - d2(mov.monto)
     mov.monto_pagado = 0
     mov.eliminado = True
+    await db.flush()
+
+    devuelto = descontado = Decimal(0)
+    for a, pago in aplicados:
+        libre = d2(a.monto)
+        if reembolso == "DESCONTAR":
+            resto, apl = await _aplicar(db, pago, libre, None)
+            descontado += libre - resto
+            libre = resto
+        if libre > 0:
+            # el proveedor devuelve este dinero: el pago se revierte por ese monto
+            devuelto += libre
+            proveedor.saldo = d2(proveedor.saldo) + libre
+            otras = (await db.execute(select(func.count()).select_from(AplicacionPago)
+                                      .where(AplicacionPago.pago_id == pago.id))).scalar_one()
+            nota = f"Reembolso {libre:.2f} por anulación de {comp}"
+            if otras == 0 and libre >= d2(pago.monto) - CENT:
+                pago.eliminado = True
+            else:
+                pago.monto = d2(pago.monto) - libre
+            pago.descripcion = (f"{pago.descripcion} · {nota}" if pago.descripcion else nota)[:500]
+    return {"comprobante": comp, "total": float(d2(mov.monto)), "deuda_anulada": resumen["deuda_que_se_anula"],
+            "reembolso": float(devuelto), "descontado": float(descontado),
+            "productos": len(resumen["productos"])}
 
 
 # ── Consultas ────────────────────────────────────────────────────────────────
@@ -923,13 +992,11 @@ async def completar_borrador(db, usuario, b: BorradorCompra) -> BorradorCompra:
     elif b.proveedor:
         b.avisos.append(f"Proveedor nuevo: se creará \"{b.proveedor.nombre}\" al guardar")
     b.serie, b.numero = normalizar_serie_numero(b.serie, b.numero)
-    if prov and b.serie and b.numero:
-        b.ya_registrada_id = (await db.execute(select(MovimientoProveedor.id).where(
-            MovimientoProveedor.proveedor_id == prov.id, MovimientoProveedor.tipo == COMPRA,
-            MovimientoProveedor.serie == b.serie, MovimientoProveedor.numero == b.numero,
-            MovimientoProveedor.eliminado == False).limit(1))).scalar_one_or_none()  # noqa: E712
-        if b.ya_registrada_id:
-            b.avisos.append(f"El comprobante {b.serie}-{b.numero} ya está registrado")
+    if prov and b.numero:
+        ya = await comprobante_existente(db, prov.id, b.serie, b.numero)
+        b.ya_registrada_id = ya.id if ya else None
+        if ya:
+            b.avisos.append(f"El comprobante {texto_comprobante(ya)} ya está registrado")
     productos = (await db.execute(select(Producto).where(Producto.negocio_id == usuario.negocio_id,
                                                          Producto.activo == True))).scalars().all()  # noqa: E712
     por_id = {p.id: p for p in productos}

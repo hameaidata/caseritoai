@@ -16,6 +16,7 @@ import { ESTADO_COMPRA, aNumero, dinero, isoAFecha, nombreMedio, textoVencimient
 import { DESTINOS } from '../../types/compras';
 import type { Compra, Destino, LineaResponse } from '../../types/compras';
 import { soloDecimal } from '../../utils/numeros';
+import { AnularCompraModal } from '../../components/compras/AnularCompraModal';
 
 export default function CompraDetalleScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -40,13 +41,9 @@ export default function CompraDetalleScreen() {
   };
   useFocusEffect(useCallback(() => { cargar(); }, [id]));
 
-  const anular = () => Alert.alert('Anular compra', 'Se revierte el stock que trajo y la deuda con el proveedor. No se puede deshacer.', [
-    { text: 'Cancelar', style: 'cancel' },
-    { text: 'Anular', style: 'destructive', onPress: async () => {
-      try { await comprasApi.anular(id); Toast.show({ type: 'success', text1: 'Compra anulada' }); router.back(); }
-      catch (e: any) { Alert.alert('No se pudo anular', mensajeErrorApi(e, 'Intenta de nuevo')); }
-    } },
-  ]);
+  // [v2.2] Anular muestra antes el stock que sale, la deuda que se cancela y el dinero a recuperar
+  const [anulando, setAnulando] = useState(false);
+  const anular = () => setAnulando(true);
 
   const resolver = async (l: LineaResponse, data: any, mensaje: string) => {
     try {
@@ -221,6 +218,8 @@ export default function CompraDetalleScreen() {
           </View>
         </View>
       </Modal>
+      <AnularCompraModal compraId={anulando ? id : null} dinero={(n) => dinero(n, cat)}
+        onCerrar={() => setAnulando(false)} onAnulada={() => { setAnulando(false); router.back(); }} />
     </SafeAreaView>
   );
 }

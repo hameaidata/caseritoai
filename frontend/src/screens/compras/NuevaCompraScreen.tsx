@@ -151,6 +151,18 @@ export default function NuevaCompraScreen() {
     }
   }, []);
 
+  // [v2.2] Aviso en vivo: un proveedor no repite la serie-número (sea boleta, factura u otro)
+  const [repetido, setRepetido] = useState<{ compra_id: string; comprobante: string; tipo_comprobante: string; fecha_emision: string | null; total: number } | null>(null);
+  useEffect(() => {
+    setRepetido(null);
+    if (agregarA || !proveedor?.id || !numero.trim()) return;
+    const t = setTimeout(() => {
+      comprasApi.comprobanteExiste(proveedor.id!, serie.trim() || null, numero.trim())
+        .then((r) => setRepetido(r.data?.existe ? r.data : null)).catch(() => {});
+    }, 500);
+    return () => clearTimeout(t);
+  }, [proveedor?.id, serie, numero]);
+
   // Vencimiento sugerido con los días de crédito del proveedor
   useEffect(() => {
     if (condicion === 'CREDITO' && !vence && proveedor?.dias_credito) {
@@ -335,6 +347,8 @@ export default function NuevaCompraScreen() {
       if (l.precio.trim() && !(aNumero(l.precio)! > 0)) return Alert.alert('Precio de venta', `Revisa el precio de "${l.descripcion}".`);
     }
     if (agregarA && !lineas.length) return Alert.alert('Productos', 'Agrega al menos un producto.');
+    if (!agregarA && repetido) return Alert.alert('Comprobante repetido',
+      `${proveedor?.nombre || 'Este proveedor'} ya tiene registrado el ${repetido.comprobante}. Un proveedor no puede emitir dos veces la misma serie y número: revisa el comprobante.`);
     if (agregarA) return revisarPrecios(() => (d) => enviarLineas(d));
     if (!proveedor) return Alert.alert('Falta el proveedor', 'Elige o escribe el proveedor de esta compra.');
     const fEmision = fechaAISO(emision);
@@ -495,6 +509,15 @@ export default function NuevaCompraScreen() {
             <Campo etiqueta="Serie" valor={serie} onCambiar={(v) => setSerie(v.toUpperCase())} placeholder={cat?.pais === 'PE' ? 'F001 / B001' : 'Opcional'} ancho={0.4} mayus />
             <Campo etiqueta="Número" valor={numero} onCambiar={setNumero} placeholder="000123" ancho={0.6} teclado="number-pad" />
           </View>
+          {repetido && (
+            <TouchableOpacity style={styles.repetido} onPress={() => router.push({ pathname: '/compras/[id]', params: { id: repetido.compra_id } })}>
+              <Text style={styles.repetidoTexto}>
+                ⚠ {repetido.comprobante} ya está registrado para este proveedor ({(repetido.tipo_comprobante || '').toLowerCase()}
+                {repetido.fecha_emision ? ` del ${isoAFecha(repetido.fecha_emision)}` : ''}, {dinero(repetido.total, cat)}). No se puede repetir.
+              </Text>
+              <Text style={styles.link}>Ver el registrado</Text>
+            </TouchableOpacity>
+          )}
           <View style={styles.fila}>
             <SelectorFecha etiqueta="Fecha de emisión" valor={fechaAISO(emision)} onCambiar={(iso) => setEmision(isoAFecha(iso))}
               maximo={hoyISO()} ancho={0.5} />
@@ -740,6 +763,8 @@ const styles = StyleSheet.create({
   lineaNumero: { width: 22, height: 22, borderRadius: 11, backgroundColor: Colors.gray100, textAlign: 'center', lineHeight: 22, fontSize: Typography.sm, color: Colors.textSecondary },
   lineaProducto: { fontSize: Typography.base, fontWeight: '600', color: Colors.textPrimary },
   lineaSubtotal: { fontSize: Typography.sm, color: Colors.textSecondary, textAlign: 'right' },
+  repetido: { backgroundColor: Colors.dangerLight, borderRadius: Radius.md, padding: Spacing.sm, marginBottom: Spacing.sm, gap: 4 },
+  repetidoTexto: { fontSize: Typography.sm, color: Colors.danger, fontWeight: '600' },
   productoCaja: { backgroundColor: Colors.gray100, borderRadius: Radius.md, padding: Spacing.sm, marginBottom: Spacing.sm, gap: 2 },
   ayudaFuerte: { fontSize: Typography.sm, color: Colors.textPrimary, fontWeight: '600' },
   ayudaChica: { fontSize: Typography.xs ?? 12, color: Colors.textSecondary, marginTop: 2, marginBottom: 4 },

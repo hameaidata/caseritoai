@@ -21,6 +21,7 @@ import { Card } from '../../../src/components/common/Card';
 import { Colors, Typography, Spacing, Radius, moderateScale, Shadow } from '../../../src/theme';
 import { mensajeErrorApi } from '../../../src/utils/mensajeErrorApi';
 import { soloEntero } from '../../../src/utils/numeros';
+import { AnularCompraModal } from '../../../src/components/compras/AnularCompraModal';
 
 export default function ProveedorPerfilScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -200,7 +201,9 @@ export default function ProveedorPerfilScreen() {
     }
   };
 
+  const [anularId, setAnularId] = useState<string | null>(null);
   const confirmarEliminarMovimiento = (mov: any) => {
+    if (mov.tipo === 'COMPRA') return setAnularId(mov.id);      // [v2.2] dice cuánto reembolsa el proveedor
     Alert.alert(
       'Eliminar registro',
       `¿Eliminar esta ${mov.tipo === 'COMPRA' ? 'compra' : 'pago'} de S/${parseFloat(mov.monto).toFixed(2)}?\n\nEl saldo del proveedor se ajustará automáticamente.`,
@@ -522,6 +525,8 @@ export default function ProveedorPerfilScreen() {
           )}
         </View>
       </ScrollView>
+      <AnularCompraModal compraId={anularId} dinero={(n) => dinero(n, cat)}
+        onCerrar={() => setAnularId(null)} onAnulada={() => { setAnularId(null); cargar(); }} />
     </SafeAreaView>
   );
 }
