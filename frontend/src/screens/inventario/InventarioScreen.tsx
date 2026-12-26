@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback, memo } from 'react';
 import {
   View, Text, FlatList, StyleSheet, TouchableOpacity,
-  TextInput, RefreshControl, ActivityIndicator, Alert,
+  TextInput, RefreshControl, ActivityIndicator, Alert, Modal, ScrollView,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
@@ -83,6 +83,13 @@ export default function InventarioScreen() {
   const [alertaCount, setAlertaCount] = useState(0);
   const [sinPrecio, setSinPrecio] = useState(0);
   const [procesandoExcel, setProcesandoExcel] = useState(false);
+  // [v2.2] Revisión antes de importar: códigos que ya existen y qué nombre conservar
+  type Existente = { codigo: string; producto_id: string; nombre_actual: string; nombre_excel: string;
+                     conflicto_nombre: boolean; stock_actual: number; stock_a_sumar: number; stock_final: number };
+  const [revision, setRevision] = useState<{
+    archivo: { uri: string; name: string; mimeType?: string }; nuevos: number; existentes: Existente[]; errores: string[];
+  } | null>(null);
+  const [nombresElegidos, setNombresElegidos] = useState<Record<string, 'actual' | 'nuevo'>>({});
 
   const cargar = useCallback(async (q?: string, alertas?: boolean) => {
     try {
@@ -156,6 +163,45 @@ export default function InventarioScreen() {
     }
   };
 
+  const mostrarResultado = (creados: number, actualizados: number, errores: string[]) => {
+    if (creados > 0 || actualizados > 0) {
+      const partes = [];
+      if (creados > 0) partes.push(`${creados} nuevo${creados === 1 ? '' : 's'}`);
+      if (actualizados > 0) partes.push(`${actualizados} con stock sumado`);
+      Toast.show({
+        type: errores.length > 0 ? 'info' : 'success',
+        text1: `Productos importados: ${partes.join(', ')}`,
+        text2: errores.length > 0 ? `${errores.length} fila(s) con error` : undefined,
+      });
+    }
+    if (errores.length > 0) {
+      Alert.alert(
+        'Filas con error',
+        errores.slice(0, 15).join('\n') + (errores.length > 15 ? `\n... y ${errores.length - 15} más` : ''),
+      );
+    }
+    if (creados === 0 && actualizados === 0 && errores.length === 0) {
+      Toast.show({ type: 'info', text1: 'El archivo no tenía filas para importar' });
+    }
+  };
+
+  const aplicarImportacion = async (archivo: { uri: string; name: string; mimeType?: string },
+                                    decisiones: Record<string, 'actual' | 'nuevo'>) => {
+    setProcesandoExcel(true);
+    try {
+      const res = await inventarioApi.importarProductosExcel(archivo, { decisiones });
+      const { creados, actualizados = 0, errores } = res.data as { creados: number; actualizados?: number; errores: string[] };
+      setRevision(null);
+      mostrarResultado(creados, actualizados, errores);
+      cargar(search, soloAlertas);
+    } catch (e: any) {
+      errorLogger.log(e, 'Inventario/aplicarImportacion');
+      Toast.show({ type: 'error', text1: 'Error al importar el Excel', text2: e.response?.data?.detail });
+    } finally {
+      setProcesandoExcel(false);
+    }
+  };
+
   const cargarExcel = async () => {
     try {
       const resultado = await DocumentPicker.getDocumentAsync({
@@ -167,34 +213,24 @@ export default function InventarioScreen() {
       });
       if (resultado.canceled || !resultado.assets?.[0]) return;
 
-      const archivo = resultado.assets[0];
+      const asset = resultado.assets[0];
+      const archivo = { uri: asset.uri, name: asset.name || 'productos.xlsx', mimeType: asset.mimeType };
       setProcesandoExcel(true);
-      Toast.show({ type: 'info', text1: 'Subiendo e importando productos...' });
+      Toast.show({ type: 'info', text1: 'Revisando el Excel...' });
 
-      const res = await inventarioApi.importarProductosExcel({
-        uri: archivo.uri,
-        name: archivo.name || 'productos.xlsx',
-        mimeType: archivo.mimeType,
-      });
+      // [v2.2] Primero se revisa: un código que ya existe suma stock al mismo producto
+      const previa = await inventarioApi.importarProductosExcel(archivo, { vistaPrevia: true });
+      const { nuevos = 0, existentes = [], errores = [] } = previa.data as {
+        nuevos: number; existentes: Existente[]; errores: string[] };
+      setProcesandoExcel(false);
 
-      const { creados, errores } = res.data as { creados: number; errores: string[] };
-      if (creados > 0) {
-        Toast.show({
-          type: errores.length > 0 ? 'info' : 'success',
-          text1: `${creados} producto${creados === 1 ? '' : 's'} importado${creados === 1 ? '' : 's'}`,
-          text2: errores.length > 0 ? `${errores.length} fila(s) con error` : undefined,
-        });
+      if (existentes.length === 0) {
+        if (nuevos === 0) { mostrarResultado(0, 0, errores); return; }
+        await aplicarImportacion(archivo, {});
+        return;
       }
-      if (errores.length > 0) {
-        Alert.alert(
-          'Filas con error',
-          errores.slice(0, 15).join('\n') + (errores.length > 15 ? `\n... y ${errores.length - 15} más` : ''),
-        );
-      }
-      if (creados === 0 && errores.length === 0) {
-        Toast.show({ type: 'info', text1: 'El archivo no tenía filas para importar' });
-      }
-      cargar(search, soloAlertas);
+      setNombresElegidos(Object.fromEntries(existentes.map(e => [e.codigo, 'actual' as const])));
+      setRevision({ archivo, nuevos, existentes, errores });
     } catch (e: any) {
       errorLogger.log(e, 'Inventario/cargarExcel');
       Toast.show({
@@ -202,7 +238,6 @@ export default function InventarioScreen() {
         text1: 'Error al importar el Excel',
         text2: e.response?.data?.detail || 'Revisa que sea un archivo .xlsx válido',
       });
-    } finally {
       setProcesandoExcel(false);
     }
   };
@@ -321,11 +356,80 @@ export default function InventarioScreen() {
           }
         />
       )}
+      {/* [v2.2] Códigos que ya existen: se suma el stock; el administrador elige el nombre */}
+      <Modal visible={!!revision} transparent animationType="slide" onRequestClose={() => setRevision(null)}>
+        <View style={styles.revFondo}>
+          <View style={styles.revHoja}>
+            <Text style={styles.revTitulo}>Productos que ya existen</Text>
+            <Text style={styles.revAyuda}>
+              {revision?.existentes.length} código{revision?.existentes.length === 1 ? '' : 's'} del Excel ya
+              existe{revision?.existentes.length === 1 ? '' : 'n'}: su stock se suma al mismo producto.
+              {revision && revision.nuevos > 0 ? ` Además se crearán ${revision.nuevos} productos nuevos.` : ''}
+            </Text>
+            <ScrollView style={{ maxHeight: moderateScale(380) }}>
+              {revision?.existentes.map(e => (
+                <View key={e.codigo} style={styles.revItem}>
+                  <Text style={styles.revCodigo}>Código {e.codigo} · stock {e.stock_actual} + {e.stock_a_sumar} = {e.stock_final}</Text>
+                  {e.conflicto_nombre ? (
+                    <>
+                      <Text style={styles.revPregunta}>¿Qué nombre conservar?</Text>
+                      {(['actual', 'nuevo'] as const).map(op => {
+                        const elegido = nombresElegidos[e.codigo] === op;
+                        return (
+                          <TouchableOpacity key={op} style={[styles.revOpcion, elegido && styles.revOpcionActiva]}
+                            onPress={() => setNombresElegidos(x => ({ ...x, [e.codigo]: op }))}>
+                            <Ionicons name={elegido ? 'radio-button-on' : 'radio-button-off'} size={moderateScale(18)}
+                              color={elegido ? Colors.primary : Colors.gray400} />
+                            <View style={{ flex: 1 }}>
+                              <Text style={styles.revNombre}>{op === 'actual' ? e.nombre_actual : e.nombre_excel}</Text>
+                              <Text style={styles.revOrigen}>{op === 'actual' ? 'Nombre actual en el inventario' : 'Nombre del Excel'}</Text>
+                            </View>
+                          </TouchableOpacity>
+                        );
+                      })}
+                    </>
+                  ) : (
+                    <Text style={styles.revNombre}>{e.nombre_actual}</Text>
+                  )}
+                </View>
+              ))}
+            </ScrollView>
+            <View style={styles.revBotones}>
+              <TouchableOpacity style={styles.revCancelar} onPress={() => setRevision(null)} disabled={procesandoExcel}>
+                <Text style={styles.revCancelarTexto}>Cancelar</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={styles.revConfirmar} disabled={procesandoExcel}
+                onPress={() => revision && aplicarImportacion(revision.archivo, nombresElegidos)}>
+                {procesandoExcel ? <ActivityIndicator color={Colors.white} />
+                  : <Text style={styles.revConfirmarTexto}>Confirmar e importar</Text>}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
+  revFondo: { flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'flex-end' },
+  revHoja: { backgroundColor: Colors.white, borderTopLeftRadius: Radius.lg, borderTopRightRadius: Radius.lg,
+             padding: Spacing.lg, paddingBottom: Spacing.xl, gap: Spacing.sm },
+  revTitulo: { fontSize: Typography.lg, fontWeight: Typography.bold, color: Colors.textPrimary },
+  revAyuda: { fontSize: Typography.sm, color: Colors.textSecondary },
+  revItem: { paddingVertical: Spacing.sm, borderBottomWidth: 1, borderBottomColor: Colors.gray200, gap: 6 },
+  revCodigo: { fontSize: Typography.xs, color: Colors.textSecondary, fontWeight: Typography.medium },
+  revPregunta: { fontSize: Typography.sm, color: Colors.textPrimary, fontWeight: Typography.medium },
+  revOpcion: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm, padding: Spacing.sm,
+               borderRadius: Radius.md, borderWidth: 1, borderColor: Colors.gray200 },
+  revOpcionActiva: { borderColor: Colors.primary, backgroundColor: Colors.primaryLight },
+  revNombre: { fontSize: Typography.sm, color: Colors.textPrimary },
+  revOrigen: { fontSize: Typography.xs, color: Colors.textSecondary },
+  revBotones: { flexDirection: 'row', gap: Spacing.sm, marginTop: Spacing.sm },
+  revCancelar: { flex: 1, padding: Spacing.md, borderRadius: Radius.md, borderWidth: 1, borderColor: Colors.gray300, alignItems: 'center' },
+  revCancelarTexto: { color: Colors.textPrimary, fontWeight: Typography.medium },
+  revConfirmar: { flex: 2, padding: Spacing.md, borderRadius: Radius.md, backgroundColor: Colors.primary, alignItems: 'center' },
+  revConfirmarTexto: { color: Colors.white, fontWeight: Typography.bold },
   safe: { flex: 1, backgroundColor: Colors.background },
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: Spacing.base, paddingVertical: Spacing.md },
   title: { fontSize: Typography['2xl'], fontWeight: Typography.bold, color: Colors.textPrimary },

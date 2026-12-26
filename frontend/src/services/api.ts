@@ -388,7 +388,9 @@ export const inventarioApi = {
   // para vender (SKU opcional, el resto de datos si obligatorios/validados).
   descargarPlantillaExcel: () =>
     api.get('/inventario/productos/plantilla-excel', { responseType: 'blob' }),
-  importarProductosExcel: (archivo: { uri: string; name: string; mimeType?: string }) => {
+  // [v2.2] vistaPrevia: solo revisa (códigos que ya existen); decisiones: {codigo: 'actual'|'nuevo'}
+  importarProductosExcel: (archivo: { uri: string; name: string; mimeType?: string },
+                           opciones?: { vistaPrevia?: boolean; decisiones?: Record<string, 'actual' | 'nuevo'> }) => {
     const form = new FormData();
     // React Native's FormData acepta este shape { uri, name, type } aunque
     // el tipo de TS de FormData no lo declare - es el patron estandar de
@@ -398,8 +400,11 @@ export const inventarioApi = {
       name: archivo.name,
       type: archivo.mimeType || 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     } as any);
+    if (opciones?.decisiones) form.append('decisiones', JSON.stringify(opciones.decisiones));
     return api.post('/inventario/productos/importar-excel', form, {
       headers: { 'Content-Type': 'multipart/form-data' },
+      params: { vista_previa: !!opciones?.vistaPrevia },
+      timeout: 60000,
     });
   },
 

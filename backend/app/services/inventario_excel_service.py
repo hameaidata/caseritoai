@@ -167,31 +167,60 @@ def _leer_fecha(valor) -> tuple[Optional[date], Optional[str]]:
         return None, f"fecha de vencimiento inválida ('{valor}'), usa formato AAAA-MM-DD"
 
 
+def clave_codigo(codigo) -> Optional[str]:
+    """[v2.2] Código comparable: Excel convierte "00001" en el número 1, así que
+    "00001", "1" y 1.0 son el mismo código; sin espacios ni mayúsculas/minúsculas."""
+    if codigo is None:
+        return None
+    if isinstance(codigo, float) and codigo.is_integer():
+        codigo = int(codigo)
+    c = str(codigo).strip().upper()
+    if not c:
+        return None
+    return (c.lstrip("0") or "0") if c.isdigit() else c
+
+
+def _codigo_texto(valor) -> Optional[str]:
+    """El código como se guarda: 1.0 de Excel → "1" (no "1.0")."""
+    if isinstance(valor, float) and valor.is_integer():
+        valor = int(valor)
+    return _leer_texto(valor)
+
+
 async def importar_productos_excel(
     contenido: bytes, negocio_id: UUID, usuario_id: UUID, db: AsyncSession,
+    vista_previa: bool = False, decisiones: Optional[dict] = None,
 ) -> dict:
+    """[v2.2] Una fila cuyo código ya existe en el negocio NO crea otro producto: suma su
+    stock al existente. Si el nombre es distinto, el administrador elige cuál conservar
+    (`decisiones` = {clave_codigo: "actual" | "nuevo"}; por defecto se conserva el actual).
+    Con `vista_previa` solo informa qué pasaría, sin guardar nada."""
     import openpyxl
 
+    decisiones = {clave_codigo(k): v for k, v in (decisiones or {}).items()}
     try:
         wb = openpyxl.load_workbook(io.BytesIO(contenido), data_only=True)
     except Exception:
-        return {"creados": 0, "errores": ["El archivo no es un Excel (.xlsx) válido o está corrupto."]}
+        return {"creados": 0, "actualizados": 0, "existentes": [], "nuevos": 0,
+                "errores": ["El archivo no es un Excel (.xlsx) válido o está corrupto."]}
 
-    # La plantilla siempre nombra la primera hoja "Productos" — si el
-    # negocio la renombró, igual usamos la primera hoja del libro (más
-    # tolerante que exigir el nombre exacto).
     ws = wb.worksheets[0]
 
-    # Cache de categorías ya resueltas en esta importación (evita crear la
-    # misma categoría nueva dos veces si varias filas la comparten).
     cache_categorias: dict[str, UUID] = {}
     result_cat = await db.execute(select(Categoria).where(Categoria.negocio_id == negocio_id))
     for cat in result_cat.scalars().all():
         cache_categorias[cat.nombre.strip().lower()] = cat.id
 
-    creados = 0
+    # Productos activos del negocio por código (el más antiguo si hubiera repetidos)
+    por_codigo: dict[str, Producto] = {}
+    existentes_bd = (await db.execute(select(Producto).where(
+        Producto.negocio_id == negocio_id, Producto.activo == True,  # noqa: E712
+        Producto.codigo.is_not(None)).order_by(Producto.created_at))).scalars().all()
+    for prod in existentes_bd:
+        por_codigo.setdefault(clave_codigo(prod.codigo), prod)
+
     errores: list[str] = []
-    productos_a_crear: list[tuple[Producto, float, float]] = []  # (producto, stock_inicial, costo)
+    filas: list[dict] = []
 
     for fila_excel in ws.iter_rows(min_row=2, values_only=False):
         valores = [c.value for c in fila_excel]
@@ -201,7 +230,7 @@ async def importar_productos_excel(
 
         fila = FilaImportada(numero_fila)
 
-        codigo = _leer_texto(valores[0]) if len(valores) > 0 else None
+        codigo = _codigo_texto(valores[0]) if len(valores) > 0 else None
         nombre = _leer_texto(valores[1]) if len(valores) > 1 else None
         descripcion = _leer_texto(valores[2]) if len(valores) > 2 else None
         categoria_nombre = _leer_texto(valores[3]) if len(valores) > 3 else None
@@ -230,6 +259,8 @@ async def importar_productos_excel(
             fila.errores.append("costo promedio no es un número válido")
         if stock_actual is None:
             fila.errores.append("stock actual no es un número válido")
+        elif stock_actual < 0:
+            fila.errores.append("el stock no puede ser negativo")
         if stock_minimo is None:
             fila.errores.append("stock mínimo no es un número válido")
         if dias_alerta is None:
@@ -243,38 +274,98 @@ async def importar_productos_excel(
             errores.append(f"Fila {numero_fila}: " + "; ".join(fila.errores))
             continue
 
-        categoria_id = None
-        if categoria_nombre:
-            clave = categoria_nombre.strip().lower()
-            if clave in cache_categorias:
-                categoria_id = cache_categorias[clave]
-            else:
-                nueva_cat = Categoria(negocio_id=negocio_id, nombre=categoria_nombre.strip())
-                db.add(nueva_cat)
-                await db.flush()
-                cache_categorias[clave] = nueva_cat.id
-                categoria_id = nueva_cat.id
+        filas.append(dict(
+            fila=numero_fila, codigo=codigo, clave=clave_codigo(codigo), nombre=nombre, descripcion=descripcion,
+            categoria=categoria_nombre, unidad_venta=unidad_venta_raw, unidad_compra=unidad_compra_raw,
+            factor=factor_conversion, precio=precio_venta, costo=costo_promedio, stock=stock_actual,
+            minimo=stock_minimo, vence=fecha_vencimiento, dias_alerta=int(dias_alerta), igv=igv_raw))
 
+    # Filas del mismo Excel con el mismo código se juntan (se suma su stock)
+    agrupadas: list[dict] = []
+    por_clave: dict[str, dict] = {}
+    for f in filas:
+        if f["clave"] and f["clave"] in por_clave:
+            previa = por_clave[f["clave"]]
+            previa["stock"] += f["stock"]
+            previa["filas_extra"].append(f["fila"])
+            continue
+        f["filas_extra"] = []
+        agrupadas.append(f)
+        if f["clave"]:
+            por_clave[f["clave"]] = f
+
+    nuevos = [f for f in agrupadas if not (f["clave"] and f["clave"] in por_codigo)]
+    existentes = [f for f in agrupadas if f["clave"] and f["clave"] in por_codigo]
+    resumen_existentes = []
+    for f in existentes:
+        prod = por_codigo[f["clave"]]
+        resumen_existentes.append({
+            "codigo": prod.codigo, "producto_id": str(prod.id), "fila": f["fila"],
+            "nombre_actual": prod.nombre, "nombre_excel": f["nombre"],
+            "conflicto_nombre": prod.nombre.strip().lower() != f["nombre"].strip().lower(),
+            "stock_actual": float(prod.stock_actual or 0), "stock_a_sumar": f["stock"],
+            "stock_final": float(prod.stock_actual or 0) + f["stock"],
+        })
+
+    if vista_previa:
+        return {"nuevos": len(nuevos), "existentes": resumen_existentes, "errores": errores,
+                "creados": 0, "actualizados": 0}
+
+    async def categoria_id(nombre_cat: Optional[str]):
+        if not nombre_cat:
+            return None
+        clave = nombre_cat.strip().lower()
+        if clave not in cache_categorias:
+            nueva_cat = Categoria(negocio_id=negocio_id, nombre=nombre_cat.strip())
+            db.add(nueva_cat)
+            await db.flush()
+            cache_categorias[clave] = nueva_cat.id
+        return cache_categorias[clave]
+
+    productos_a_crear: list[tuple[Producto, float, float]] = []
+    for f in nuevos:
         producto = Producto(
             negocio_id=negocio_id,
-            codigo=codigo,
-            nombre=nombre,
-            descripcion=descripcion,
-            categoria_id=categoria_id,
-            unidad_venta=UnidadMedida(unidad_venta_raw),
-            unidad_compra=UnidadMedida(unidad_compra_raw),
-            factor_conversion=factor_conversion,
-            precio_venta=precio_venta,
-            costo_promedio=costo_promedio,
-            stock_actual=stock_actual,
-            stock_minimo=stock_minimo,
-            fecha_vencimiento=fecha_vencimiento,
-            dias_alerta_vencimiento=int(dias_alerta),
-            afectacion_igv=_IGV_VALIDAS[igv_raw],
+            codigo=f["codigo"],
+            nombre=f["nombre"],
+            descripcion=f["descripcion"],
+            categoria_id=await categoria_id(f["categoria"]),
+            unidad_venta=UnidadMedida(f["unidad_venta"]),
+            unidad_compra=UnidadMedida(f["unidad_compra"]),
+            factor_conversion=f["factor"],
+            precio_venta=f["precio"],
+            costo_promedio=f["costo"],
+            stock_actual=f["stock"],
+            stock_minimo=f["minimo"],
+            fecha_vencimiento=f["vence"],
+            dias_alerta_vencimiento=f["dias_alerta"],
+            afectacion_igv=_IGV_VALIDAS[f["igv"]],
         )
         db.add(producto)
-        productos_a_crear.append((producto, stock_actual, costo_promedio))
-        creados += 1
+        productos_a_crear.append((producto, f["stock"], f["costo"]))
+
+    # Existentes: se suma el stock al producto que ya tiene ese código
+    for f in existentes:
+        prod = por_codigo[f["clave"]]
+        if decisiones.get(f["clave"]) == "nuevo":
+            prod.nombre = f["nombre"]
+        anterior = float(prod.stock_actual or 0)
+        sumar = float(f["stock"] or 0)
+        if sumar > 0:
+            if f["costo"] and f["costo"] > 0:      # costo promedio ponderado
+                base = max(anterior, 0)
+                prod.costo_promedio = round(
+                    (base * float(prod.costo_promedio or 0) + sumar * f["costo"]) / (base + sumar), 4)
+            prod.stock_actual = anterior + sumar
+            db.add(MovimientoKardex(
+                negocio_id=negocio_id, producto_id=prod.id, usuario_id=usuario_id,
+                tipo=TipoKardex.AJUSTE_POSITIVO, cantidad=sumar,
+                costo_unitario=f["costo"] or float(prod.costo_promedio or 0),
+                saldo_resultante=anterior + sumar,
+                descripcion="Carga por Excel (suma al stock del mismo código)", referencia_tipo="AJUSTE",
+            ))
+        if (not prod.precio_venta or float(prod.precio_venta) <= 0) and f["precio"] and f["precio"] > 0:
+            prod.precio_venta = f["precio"]          # solo completa un precio que faltaba
 
     if productos_a_crear:
         await db.flush()  # asigna IDs a todos los productos antes del kardex
@@ -291,6 +382,8 @@ async def importar_productos_excel(
                     descripcion="Stock inicial (carga masiva por Excel)",
                     referencia_tipo="AJUSTE",
                 ))
+    if productos_a_crear or existentes:
         await db.commit()
 
-    return {"creados": creados, "errores": errores}
+    return {"creados": len(productos_a_crear), "actualizados": len(existentes),
+            "existentes": resumen_existentes, "nuevos": len(nuevos), "errores": errores}

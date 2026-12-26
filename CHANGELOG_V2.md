@@ -412,6 +412,17 @@ Solo en fiados a clientes (`MovimientoScreen.tsx`, lógica en `src/utils/validar
 
 ---
 
+## 1.19 Carga de productos por Excel: el mismo código suma stock — v2.2
+
+- Antes cada fila del Excel creaba un producto nuevo aunque su código ya existiera (y Excel convierte «00001» en 1).
+- Ahora `POST /inventario/productos/importar-excel?vista_previa=true` revisa sin guardar: productos nuevos y códigos que ya existen, con el nombre actual, el del Excel y el stock que se sumará. «00001», «1» y 1.0 son el mismo código; mayúsculas y espacios no importan.
+- La app muestra «Productos que ya existen»: el stock se suma al mismo producto (kárdex «Carga por Excel»; costo promedio ponderado) y, si el nombre cambia, el administrador elige cuál conservar. Se envía `decisiones` = JSON `{codigo: "actual" | "nuevo"}`; sin decisión se conserva el nombre actual (también para apps antiguas).
+- Filas repetidas en el mismo Excel se juntan; stock negativo es error de fila. El precio solo se completa si el producto no tenía.
+- Crear un producto a mano con un código que ya existe responde 409 con el nombre del producto.
+- Pruebas: `tests/test_inventario_excel_v2.py`. Se corrigió `tests/test_compras_v2.py`, que usaba la fecha UTC en vez de la de Lima.
+
+---
+
 ## 2. Pipeline backend (`.github/workflows/deploy-caseritoai.yml`)
 
 | # | Cambio | Por qué |

@@ -16,7 +16,7 @@ if CON_BD:
     from tests.test_cuenta_v2 import _sql, _cliente, _email, _ruc
 pytestmark = pytest.mark.skipif(not CON_BD, reason="requiere TEST_DATABASE_URL con PostgreSQL real")
 V = "/api/v1"
-HOY = date.today()
+HOY = __import__("app.services.compras_service", fromlist=["hoy"]).hoy()   # fecha de Lima, como la app
 
 DASUR = [("132", "ACEITE PRIMOR FS 5LT 1BDN", "1 UND", 1, 31.0),
          ("1842", "IDEAL CREMOSITA MZC LAC X 395 GR. PE", "1 CAJA", 24, 2.875),

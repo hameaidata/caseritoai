@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import Response
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
@@ -155,6 +155,15 @@ async def crear_producto(
     db: AsyncSession = Depends(get_db),
 ):
     await _validar_referencias(db, current_user.negocio_id, data.categoria_id, data.proveedor_id)
+    if data.codigo and data.codigo.strip():
+        from app.services.inventario_excel_service import clave_codigo
+        clave = clave_codigo(data.codigo)
+        for p_id, p_nombre, p_codigo in (await db.execute(select(Producto.id, Producto.nombre, Producto.codigo).where(
+                Producto.negocio_id == current_user.negocio_id, Producto.activo == True,  # noqa: E712
+                Producto.codigo.is_not(None)))).all():
+            if clave_codigo(p_codigo) == clave:
+                raise HTTPException(409, f"Ya existe el producto «{p_nombre}» con el código {p_codigo}. "
+                                         "Para subir su stock usa Ajustar stock en ese producto.")
     producto = Producto(
         negocio_id=current_user.negocio_id,
         **data.model_dump(),
@@ -207,6 +216,8 @@ async def descargar_plantilla_productos(
 @router.post("/productos/importar-excel")
 async def importar_productos_excel_endpoint(
     archivo: UploadFile = File(...),
+    vista_previa: bool = Query(False),
+    decisiones: Optional[str] = Form(None),
     current_user: Usuario = Depends(get_current_usuario),
     db: AsyncSession = Depends(get_db),
 ):
@@ -220,11 +231,21 @@ async def importar_productos_excel_endpoint(
     if not archivo.filename or not archivo.filename.lower().endswith((".xlsx", ".xlsm")):
         raise HTTPException(400, "Sube un archivo .xlsx (usa la plantilla descargada desde la app)")
 
+    # [v2.2] vista_previa=true: informa qué códigos ya existen (y con qué nombre) sin guardar.
+    # decisiones = JSON {"00001": "actual" | "nuevo"}: qué nombre conservar en cada código repetido.
+    import json
+    try:
+        elegidas = json.loads(decisiones) if decisiones else {}
+        if not isinstance(elegidas, dict):
+            raise ValueError
+    except ValueError:
+        raise HTTPException(400, "Las decisiones de nombre no son válidas") from None
     contenido = await archivo.read()
     resultado = await importar_productos_excel(
-        contenido, current_user.negocio_id, current_user.id, db
+        contenido, current_user.negocio_id, current_user.id, db,
+        vista_previa=vista_previa, decisiones=elegidas,
     )
-    if resultado["creados"] > 0:
+    if resultado["creados"] > 0 or resultado.get("actualizados"):
         await notificar_negocio(current_user.negocio_id, "productos_importados")
     return resultado
 
