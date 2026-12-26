@@ -3,7 +3,7 @@ import re
 from pydantic import BaseModel, Field, field_validator
 from uuid import UUID
 from datetime import datetime
-from typing import Optional, List
+from typing import List, Literal, Optional
 from app.models.cliente import EstadoCliente, TipoMovimiento
 
 
@@ -91,6 +91,22 @@ class MovimientoCreate(BaseModel):
     # vinculado a ningún producto (no bloquea el registro).
     producto_id: Optional[UUID] = None
     cantidad: Optional[float] = Field(None, gt=0, le=10000)   # [v2.2] no se puede fiar -20 unidades
+    # [v2.2] Solo en PAGO: cómo pagó (si no se envía, queda sin método como antes)
+    metodo_pago: Optional[Literal["EFECTIVO", "YAPE", "PLIN", "IZIPAY", "TARJETA"]] = None
+    referencia: Optional[str] = Field(None, max_length=60)
+
+
+class ParteCobro(BaseModel):
+    metodo: Literal["EFECTIVO", "YAPE", "PLIN", "IZIPAY", "TARJETA"]
+    monto: float = Field(gt=0)
+    referencia: Optional[str] = Field(None, max_length=60)
+
+
+class CobroCreate(BaseModel):
+    """[v2.2] Cobro de deuda con uno o varios métodos (como el pago de una venta)."""
+    pagos: List[ParteCobro] = Field(min_length=1, max_length=4)
+    descripcion: Optional[str] = Field(None, max_length=500)
+    transcripcion_voz: Optional[str] = None
 
 
 class MovimientoResponse(BaseModel):
@@ -103,6 +119,9 @@ class MovimientoResponse(BaseModel):
     eliminado: bool = False
     producto_id: Optional[UUID] = None
     cantidad: Optional[float] = None
+    metodo_pago: Optional[str] = None
+    referencia: Optional[str] = None
+    grupo_pago: Optional[UUID] = None
     created_at: datetime
 
     class Config:

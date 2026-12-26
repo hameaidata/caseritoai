@@ -424,6 +424,15 @@ Solo en fiados a clientes (`MovimientoScreen.tsx`, lógica en `src/utils/validar
 
 ---
 
+## 1.20 Cobro de fiados con uno o varios métodos de pago — v2.2
+
+- Migración `0022`: `movimientos_clientes.metodo_pago` (EFECTIVO, YAPE, PLIN, IZIPAY, TARJETA), `referencia` y `grupo_pago` (une las partes de un cobro dividido). Los fiados y los cobros anteriores quedan sin método.
+- `POST /clientes/{id}/cobro` con `pagos: [{metodo, monto, referencia?}]` (1 a 4 partes): un PAGO por parte, todo o nada, con bloqueo de fila; la suma no puede pasar de la deuda. «Fiado» no es medio de cobro. `POST /clientes/{id}/movimientos` acepta además `metodo_pago` en un PAGO simple.
+- App: en Cobro aparece «¿Cómo pagó?» con el mismo editor de ventas (`EditorPagos` con `sinFiado`): un toque o «Dividir pago». Tras guardar se muestra el QR de Yape o Plin con el monto de esa parte (uno tras otro si hay ambos). El historial del cliente muestra el método.
+- Pruebas: `test_cobro_de_fiado_con_pago_dividido`.
+
+---
+
 ## 2. Pipeline backend (`.github/workflows/deploy-caseritoai.yml`)
 
 | # | Cambio | Por qué |

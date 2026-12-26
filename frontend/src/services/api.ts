@@ -167,7 +167,10 @@ export const clientesApi = {
   actualizar: (id: string, data: any) => api.patch(`/clientes/${id}`, data),
   eliminar: (id: string) => api.delete(`/clientes/${id}`),
   movimientos: (id: string) => api.get(`/clientes/${id}/movimientos`),
-  registrarMovimiento: (id: string, data: { tipo: 'FIADO' | 'PAGO'; monto: number; descripcion?: string; transcripcion_voz?: string; producto_id?: string; cantidad?: number }) =>
+  // [v2.2] Cobro de deuda con uno o varios métodos (como el pago de una venta)
+  registrarCobro: (id: string, data: { pagos: { metodo: string; monto: number; referencia?: string }[]; descripcion?: string; transcripcion_voz?: string }) =>
+    api.post(`/clientes/${id}/cobro`, data),
+  registrarMovimiento: (id: string, data: { tipo: 'FIADO' | 'PAGO'; monto: number; descripcion?: string; transcripcion_voz?: string; producto_id?: string; cantidad?: number; metodo_pago?: string }) =>
     api.post(`/clientes/${id}/movimientos`, data),
   interpretarVoz: (data: { texto?: string; audio_base64?: string }) =>
     api.post('/clientes/voz/interpretar', data, { timeout: VOZ_TIMEOUT }),

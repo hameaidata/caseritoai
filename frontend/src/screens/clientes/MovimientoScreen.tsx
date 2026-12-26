@@ -20,6 +20,7 @@ import { Card } from '../../components/common/Card';
 import { emparejarProducto, ProductoBase } from '../../utils/matchProducto';
 import { sugerirProductos, revisarFiado, indexarCatalogo, ProductoCatalogo } from '../../utils/validarFiado';
 import { catalogoEnMemoria, refrescarCatalogo } from '../../services/catalogoCache';
+import { EditorPagos, PagosForm, pagosIniciales, pagosParaEnviar, errorPagos, METODOS_VENTA } from '../../components/ventas/EditorPagos';
 import { Colors, Typography, Spacing, Radius, moderateScale } from '../../theme';
 import { soloDecimal } from '../../utils/numeros';
 
@@ -102,6 +103,11 @@ export default function MovimientoScreen() {
   const { personalizacion } = useAuthStore();
   const [qrVisible, setQrVisible] = useState(false);
   const [qrTipo, setQrTipo] = useState<'yape' | 'plin'>('yape');
+  // [v2.2] Cobro con uno o varios métodos (igual que en ventas)
+  const [pagosCobro, setPagosCobro] = useState<PagosForm>(pagosIniciales('EFECTIVO'));
+  const [qrMonto, setQrMonto] = useState<number | null>(null);          // monto a cobrar por QR tras guardar
+  const [qrCola, setQrCola] = useState<{ tipo: 'yape' | 'plin'; monto: number }[]>([]);
+  const [salirAlCerrarQr, setSalirAlCerrarQr] = useState(false);
 
   const procesarAudio = async (audioBase64: string) => {
     if (!audioBase64) return;
@@ -289,6 +295,22 @@ export default function MovimientoScreen() {
       return;
     }
 
+    // [v2.2] Cobro: cómo pagó (uno o varios métodos), como en ventas
+    if (esCobroCliente) {
+      const total = redondear(activos.reduce((sum, i) => sum + parseFloat(i.monto), 0));
+      const err = errorPagos(pagosCobro, total, null);
+      if (err) { Toast.show({ type: 'error', text1: err }); return; }
+      const partes = pagosParaEnviar(pagosCobro, total);
+      const etiqueta = (m: string) => METODOS_VENTA.find(x => x.value === m)?.label || m;
+      Alert.alert(
+        'Confirmar cobro',
+        `Total: S/${total.toFixed(2)}\n\n${partes.map(p => `• ${etiqueta(p.metodo)}: S/${p.monto.toFixed(2)}`).join('\n')}`,
+        [{ text: 'Cancelar', style: 'cancel' },
+         { text: 'Confirmar', onPress: () => guardarCobro(partes, activos.map(i => i.descripcion).filter(Boolean).join(', ')) }],
+      );
+      return;
+    }
+
     // [v2.2] Fiado a cliente: revisar precio, cantidades y stock antes de confirmar
     let lista = items.map((it, i) => ({ ...it, _i: i })).filter(i => i.activo);
     if (esFiadoCliente) {
@@ -375,6 +397,43 @@ export default function MovimientoScreen() {
     return lista;
   };
 
+  const guardarCobro = async (partes: { metodo: string; monto: number }[], descripcion: string) => {
+    setGuardando(true);
+    try {
+      await clientesApi.registrarCobro(id, {
+        pagos: partes, descripcion: descripcion || undefined, transcripcion_voz: transcripcion || undefined,
+      });
+      const total = partes.reduce((a, p) => a + p.monto, 0);
+      Toast.show({ type: 'success', text1: `✅ Cobro registrado: S/${total.toFixed(2)}`,
+                   text2: partes.length > 1 ? partes.map(p => p.metodo).join(' + ') : undefined });
+      // QR con el monto de cada parte por Yape o Plin (como en ventas)
+      const cola = (['YAPE', 'PLIN'] as const)
+        .map(m => ({ tipo: m.toLowerCase() as 'yape' | 'plin', monto: redondear(partes.filter(p => p.metodo === m).reduce((a, p) => a + p.monto, 0)) }))
+        .filter(q => q.monto > 0 && (q.tipo === 'yape' ? personalizacion.yape_qr_base64 : personalizacion.plin_qr_base64));
+      if (cola.length) {
+        setQrTipo(cola[0].tipo); setQrMonto(cola[0].monto); setQrCola(cola.slice(1));
+        setSalirAlCerrarQr(true); setQrVisible(true);
+      } else {
+        router.back();
+      }
+    } catch (e: any) {
+      if (!e?.manejado) Toast.show({ type: 'error', text1: e.response?.data?.detail || 'No se pudo registrar el cobro' });
+    } finally {
+      setGuardando(false);
+    }
+  };
+
+  const cerrarQr = () => {
+    if (qrCola.length) {
+      const [sig, ...resto] = qrCola;
+      setQrTipo(sig.tipo); setQrMonto(sig.monto); setQrCola(resto);
+      return;
+    }
+    setQrVisible(false);
+    setQrMonto(null);
+    if (salirAlCerrarQr) router.back();
+  };
+
   const guardarTodos = async (lista: ItemEditable[]) => {
     const activos = lista.filter(i => parseFloat(i.monto) > 0);
     setGuardando(true);
@@ -436,18 +495,21 @@ export default function MovimientoScreen() {
   return (
     <SafeAreaView style={styles.safe} edges={['top']}>
       {/* Modal QR de cobro (Yape / Plin) */}
-      <Modal visible={qrVisible} transparent animationType="fade" onRequestClose={() => setQrVisible(false)}>
+      <Modal visible={qrVisible} transparent animationType="fade" onRequestClose={cerrarQr}>
         <View style={styles.qrOverlay}>
           <View style={styles.qrCard}>
             <Text style={styles.qrTitle}>Cobrar por {qrTipo === 'yape' ? 'Yape' : 'Plin'}</Text>
+            {qrMonto !== null && <Text style={styles.qrMontoCobro}>S/{qrMonto.toFixed(2)}</Text>}
             <Image
               source={{ uri: `data:image/png;base64,${qrTipo === 'yape' ? personalizacion.yape_qr_base64 : personalizacion.plin_qr_base64}` }}
               style={styles.qrImage}
               resizeMode="contain"
             />
             <Text style={styles.qrHint}>Muestra este QR al cliente para que escanee y pague</Text>
-            <TouchableOpacity style={styles.qrCerrarBtn} onPress={() => setQrVisible(false)}>
-              <Text style={styles.qrCerrarText}>Cerrar</Text>
+            <TouchableOpacity style={styles.qrCerrarBtn} onPress={cerrarQr}>
+              <Text style={styles.qrCerrarText}>
+                {qrCola.length ? `Siguiente: QR de ${qrCola[0].tipo === 'yape' ? 'Yape' : 'Plin'}` : salirAlCerrarQr ? 'Cobro registrado ✓ — Cerrar' : 'Cerrar'}
+              </Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -711,6 +773,12 @@ export default function MovimientoScreen() {
                   S/{totalActivo.toFixed(2)}
                 </Text>
               </View>
+              {esCobroCliente && totalActivo > 0 && (
+                <View style={styles.pagosCobro}>
+                  <Text style={styles.pagosCobroTitulo}>¿Cómo pagó?</Text>
+                  <EditorPagos total={redondear(totalActivo)} valor={pagosCobro} onCambiar={setPagosCobro} sinFiado />
+                </View>
+              )}
               <Button
                 title={guardando ? 'Guardando...' : `Confirmar ${items.filter(i => i.activo).length > 1 ? 'todos' : ''}`}
                 onPress={confirmarTodos}
@@ -749,6 +817,9 @@ export default function MovimientoScreen() {
 }
 
 const styles = StyleSheet.create({
+  pagosCobro: { marginVertical: Spacing.sm, gap: Spacing.xs },
+  pagosCobroTitulo: { fontSize: Typography.sm, fontWeight: Typography.bold, color: Colors.textPrimary },
+  qrMontoCobro: { fontSize: Typography['2xl'], fontWeight: Typography.extrabold, color: Colors.textPrimary, textAlign: 'center' },
   deudaBox: { marginBottom: Spacing.md, padding: Spacing.md, borderRadius: Radius.md, backgroundColor: Colors.white,
               borderWidth: 1, borderColor: Colors.secondary, gap: Spacing.xs },
   deudaTexto: { fontSize: Typography.sm, color: Colors.textSecondary },

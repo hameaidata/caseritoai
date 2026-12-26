@@ -11,7 +11,7 @@ from app.models.cliente import Cliente, MovimientoCliente, TipoMovimiento, Estad
 from app.models.inventario import Producto, MovimientoKardex, TipoKardex
 from app.schemas.cliente import (
     ClienteCreate, ClienteUpdate, ClienteResponse,
-    MovimientoCreate, MovimientoResponse,
+    MovimientoCreate, MovimientoResponse, CobroCreate,
     VozRequest, VozInterpretado, ItemVoz,
 )
 from app.api.v1.deps import get_current_usuario
@@ -302,6 +302,8 @@ async def registrar_movimiento(
         transcripcion_voz=data.transcripcion_voz,
         producto_id=producto_id,
         cantidad=cantidad,
+        metodo_pago=data.metodo_pago if data.tipo == TipoMovimiento.PAGO else None,   # [v2.2]
+        referencia=data.referencia if data.tipo == TipoMovimiento.PAGO else None,
     )
     db.add(movimiento)
     await db.flush()
@@ -333,6 +335,57 @@ async def registrar_movimiento(
     await notificar_negocio(current_user.negocio_id, "movimiento_cliente_creado", {"cliente_id": str(cliente_id)})
 
     return movimiento
+
+
+@router.post(
+    "/{cliente_id}/cobro",
+    response_model=list[MovimientoResponse],
+    status_code=201,
+    dependencies=[Depends(verificar_limite_operacion)],
+)
+async def registrar_cobro(
+    cliente_id: UUID,
+    data: CobroCreate,
+    current_user: Usuario = Depends(get_current_usuario),
+    db: AsyncSession = Depends(get_db),
+):
+    """[v2.2] Cobro de deuda con uno o varios métodos, como el pago de una venta
+    (ej. Efectivo 20 + Yape 10). Cada parte queda como un PAGO con su método, unidas por
+    grupo_pago. Todo o nada; la suma no puede pasar de la deuda."""
+    import uuid as _uuid
+
+    cliente = (await db.execute(
+        select(Cliente).where(Cliente.id == cliente_id, Cliente.negocio_id == current_user.negocio_id)
+        .with_for_update())).scalar_one_or_none()
+    if not cliente:
+        raise HTTPException(status_code=404, detail="Cliente no encontrado")
+    total = round(sum(p.monto for p in data.pagos), 2)
+    deuda = round(max(float(cliente.saldo), 0), 2)
+    if deuda <= 0:
+        raise HTTPException(400, "Este cliente no tiene deuda pendiente.")
+    if total > deuda:
+        raise HTTPException(400, f"El pago (S/{total:.2f}) es mayor que la deuda (S/{deuda:.2f}). "
+                                 f"Puedes cobrar como máximo S/{deuda:.2f}.")
+    grupo = _uuid.uuid4() if len(data.pagos) > 1 else None
+    saldo = float(cliente.saldo)
+    movimientos = []
+    for parte in data.pagos:
+        nuevo = round(saldo - parte.monto, 2)
+        mov = MovimientoCliente(
+            cliente_id=cliente_id, negocio_id=current_user.negocio_id, tipo=TipoMovimiento.PAGO,
+            descripcion=data.descripcion, monto=round(parte.monto, 2), saldo_anterior=saldo,
+            saldo_resultante=nuevo, transcripcion_voz=data.transcripcion_voz,
+            metodo_pago=parte.metodo, referencia=(parte.referencia or None), grupo_pago=grupo)
+        db.add(mov)
+        movimientos.append(mov)
+        saldo = nuevo
+    cliente.saldo = saldo
+    await db.commit()
+    for mov in movimientos:
+        await db.refresh(mov)
+    await registrar_operacion(current_user.negocio_id, db)
+    await notificar_negocio(current_user.negocio_id, "movimiento_cliente_creado", {"cliente_id": str(cliente_id)})
+    return movimientos
 
 
 @router.post("/voz/interpretar", response_model=VozInterpretado)

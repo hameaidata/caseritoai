@@ -77,8 +77,11 @@ export function errorPagos(f: PagosForm, total: number, cliente: ClienteSel | nu
 
 export const EditorPagos: React.FC<{
   total: number; valor: PagosForm; onCambiar: (f: PagosForm) => void;
-  cliente: ClienteSel | null; onCliente: (c: ClienteSel | null) => void;
-}> = ({ total, valor, onCambiar, cliente, onCliente }) => {
+  cliente?: ClienteSel | null; onCliente?: (c: ClienteSel | null) => void;
+  /** [v2.2] Cobro de una deuda: sin la opción Fiado */
+  sinFiado?: boolean;
+}> = ({ total, valor, onCambiar, cliente = null, onCliente = () => {}, sinFiado = false }) => {
+  const metodos = sinFiado ? METODOS_VENTA.filter((m) => m.value !== 'FIADO') : METODOS_VENTA;
   const [recibido, setRecibido] = useState('');
   const [verClientes, setVerClientes] = useState(false);
   const partes = pagosParaEnviar(valor, total);
@@ -98,7 +101,7 @@ export const EditorPagos: React.FC<{
       return;
     }
     if (valor.items.length >= 4) return;
-    const libre = METODOS_VENTA.find((m) => !valor.items.some((i) => i.metodo === m.value))?.value || 'EFECTIVO';
+    const libre = metodos.find((m) => !valor.items.some((i) => i.metodo === m.value))?.value || 'EFECTIVO';
     onCambiar({ ...valor, items: [...valor.items, { metodo: libre, monto: falta > 0 ? String(r2(total - usado)) : '' }] });
   };
 
@@ -118,7 +121,7 @@ export const EditorPagos: React.FC<{
 
   const Chips = ({ actual, onElegir }: { actual: string; onElegir: (m: string) => void }) => (
     <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
-      {METODOS_VENTA.map((m) => {
+      {metodos.map((m) => {
         const activo = actual === m.value;
         return (
           <TouchableOpacity key={m.value} onPress={() => onElegir(m.value)}

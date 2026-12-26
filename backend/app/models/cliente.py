@@ -64,4 +64,10 @@ class MovimientoCliente(Base):
     producto_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("productos.id"), nullable=True)
     cantidad: Mapped[float] = mapped_column(Numeric(12, 3), nullable=True)
 
+    # [v2.2] Cobro: método de cada parte (EFECTIVO, YAPE, PLIN, IZIPAY, TARJETA); las partes
+    # de un mismo cobro dividido comparten grupo_pago. Vacío en fiados y cobros antiguos.
+    metodo_pago: Mapped[str] = mapped_column(String(20), nullable=True)
+    referencia: Mapped[str] = mapped_column(String(60), nullable=True)
+    grupo_pago: Mapped[uuid.UUID] = mapped_column(nullable=True, index=True)
+
     cliente: Mapped["Cliente"] = relationship("Cliente", back_populates="movimientos")

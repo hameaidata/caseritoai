@@ -361,7 +361,10 @@ export default function ClientePerfilScreen() {
                     color={mov.tipo === 'FIADO' ? Colors.danger : Colors.secondary} />
                 </View>
                 <View style={styles.movInfo}>
-                  <Text style={styles.movDesc}>{mov.descripcion || (mov.tipo === 'FIADO' ? 'Fiado' : 'Cobro')}</Text>
+                  <Text style={styles.movDesc}>
+                    {mov.descripcion || (mov.tipo === 'FIADO' ? 'Fiado' : 'Cobro')}
+                    {mov.metodo_pago ? ` · ${({ EFECTIVO: 'Efectivo', YAPE: 'Yape', PLIN: 'Plin', IZIPAY: 'Izipay', TARJETA: 'Tarjeta' } as Record<string, string>)[mov.metodo_pago] || mov.metodo_pago}` : ''}
+                  </Text>
                   <Text style={styles.movFecha}>{format(new Date(mov.created_at), "d 'de' MMM · HH:mm", { locale: es })}</Text>
                 </View>
                 <View style={styles.movMontos}>

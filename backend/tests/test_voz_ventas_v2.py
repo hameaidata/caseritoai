@@ -302,3 +302,32 @@ def test_cobro_no_puede_pasar_de_la_deuda(monkeypatch):
     assert de_mas.status_code == 400 and "S/30.00" in de_mas.json()["detail"]
     assert parcial.status_code == 201 and exacto.status_code == 201
     assert float(saldo) == 0
+
+
+@con_bd
+def test_cobro_de_fiado_con_pago_dividido(monkeypatch):
+    async def go():
+        async with await _cliente() as c:
+            h, _ = await _tienda(c)
+            cli = (await c.post(f"{V}/clientes", headers=h, json={"nombre": "Maruja", "celular": "988555666"})).json()["id"]
+            await c.post(f"{V}/clientes/{cli}/movimientos", headers=h, json={"tipo": "FIADO", "monto": 50, "descripcion": "Abarrotes"})
+            url = f"{V}/clientes/{cli}/cobro"
+            dividido = await c.post(url, headers=h, json={"pagos": [
+                {"metodo": "EFECTIVO", "monto": 20}, {"metodo": "YAPE", "monto": 10, "referencia": "123456"}],
+                "descripcion": "Abono"})
+            de_mas = await c.post(url, headers=h, json={"pagos": [{"metodo": "PLIN", "monto": 15}, {"metodo": "EFECTIVO", "monto": 6}]})
+            fiado = await c.post(url, headers=h, json={"pagos": [{"metodo": "FIADO", "monto": 5}]})
+            simple = await c.post(f"{V}/clientes/{cli}/movimientos", headers=h,
+                                  json={"tipo": "PAGO", "monto": 20, "metodo_pago": "TARJETA"})
+            saldo = (await c.get(f"{V}/clientes/{cli}", headers=h)).json()["saldo"]
+            return dividido, de_mas, fiado, simple, saldo
+    dividido, de_mas, fiado, simple, saldo = asyncio.run(go())
+    assert dividido.status_code == 201, dividido.text
+    partes = dividido.json()
+    assert [(p["metodo_pago"], p["monto"]) for p in partes] == [("EFECTIVO", 20), ("YAPE", 10)]
+    assert partes[0]["grupo_pago"] and partes[0]["grupo_pago"] == partes[1]["grupo_pago"]
+    assert partes[1]["referencia"] == "123456" and partes[1]["saldo_resultante"] == 20
+    assert de_mas.status_code == 400 and "S/20.00" in de_mas.json()["detail"]      # 21 > 20 de deuda
+    assert fiado.status_code == 422                                                # fiado no es medio de cobro
+    assert simple.status_code == 201 and simple.json()["metodo_pago"] == "TARJETA"
+    assert float(saldo) == 0
