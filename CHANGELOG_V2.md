@@ -540,6 +540,7 @@ Solo en fiados a clientes (`MovimientoScreen.tsx`, lógica en `src/utils/validar
   - Se guarda quién pidió el plan o el servicio, con su mensaje (migración **0025**).
   - **Tiempo de uso:** tabla `actividad_diaria` (minutos por usuario y día, hora de Lima), anotada en `get_current_usuario` como máximo 1 vez por minuto (`services/actividad.py`). Es una estimación desde este despliegue. Entra en la purga de cuenta.
 - Prueba: `tests/test_panel_superadmin_v2.py`.
+- **Corrección del despliegue:** el deploy del backend se detuvo porque fallaron 2 pruebas en CI. El script `infra/sql/limpiar_negocios_cliente.sql` no incluía la tabla nueva `actividad_diaria`, y la prueba del panel suponía días de prueba mayores a 0. Por eso la app nueva mostraba el panel sin los datos nuevos (correo, última actividad, ventas, voz). Corregido: 179 pruebas en verde corriendo la suite completa como en CI.
 ## 2. Pipeline backend (`.github/workflows/deploy-caseritoai.yml`)
 
 | # | Cambio | Por qué |

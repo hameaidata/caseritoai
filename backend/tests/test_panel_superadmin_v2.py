@@ -42,7 +42,7 @@ def test_panel_muestra_contacto_plan_consumo_ia_y_uso():
     assert n["ia"]["costo_global_usd"] == 0.0123 and n["ia"]["llamadas"] == 1
     assert n["uso"]["ventas_mes"] == 1 and n["uso"]["ventas_mes_total"] == 10
     assert n["uso"]["minutos_30d"] >= 1 and n["uso"]["ultima_actividad"]
-    assert n["prueba"]["dias"] >= 1 and n["creado"]
+    assert n["prueba"] is not None and "fin" in n["prueba"] and n["creado"]
     assert actividad and actividad[0]["minutos"] >= 1
     assert {"total", "prueba", "activos", "vencidos", "solicitudes", "ia_costo_mes_usd", "activos_7d"} <= set(r["resumen"])
     assert r["resumen"]["solicitudes"] >= 1

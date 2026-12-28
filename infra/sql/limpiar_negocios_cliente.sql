@@ -32,6 +32,7 @@ select (select count(*) from _purgar)                                        as 
        (select string_agg(email, ', ') from usuarios where es_superadmin)   as se_conserva_superadmin;
 
 -- 4. Borrado, de tablas hijas a padres.
+delete from actividad_diaria           where negocio_id in (select id from _purgar);
 delete from reporte_cliente_resumen    where negocio_id in (select id from _purgar);
 delete from reporte_producto_resumen   where negocio_id in (select id from _purgar);
 delete from reporte_ventas_diario      where negocio_id in (select id from _purgar);
