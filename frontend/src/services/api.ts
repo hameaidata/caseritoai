@@ -224,6 +224,8 @@ export const planesAdminApi = {
   crearPlan: (data: any) => api.post('/sistema/planes', data),
   editarPlan: (id: string, data: any) => api.patch(`/sistema/planes/${id}`, data),
   cuentas: () => api.get('/sistema/cuentas-culqi'),
+  // [v2.3] URL del webhook de Culqi (con su clave) para pegarla en CulqiPanel
+  webhookCulqi: () => api.get<{ url: string; evento: string }>('/sistema/webhook-culqi'),
   crearCuenta: (data: any) => api.post('/sistema/cuentas-culqi', data),
   editarCuenta: (id: string, data: any) => api.patch(`/sistema/cuentas-culqi/${id}`, data),
   modelos: () => api.get('/sistema/modelos-ia'),

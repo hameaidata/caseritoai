@@ -617,6 +617,24 @@ Solo en fiados a clientes (`MovimientoScreen.tsx`, lógica en `src/utils/validar
   - Solo escucha esos mensajes mientras el banco está validando.
   - Usa el correo del administrador (nuevo campo `email_cobro` del enlace), que Culqi exige válido; también lo prellena en el formulario.
 - **Landing:** un error de red muestra «No pudimos conectar» con un botón «Reintentar», en lugar de «Este enlace ya no sirve» o el texto técnico. Los precios de respaldo ahora coinciden con los de la BD.
+
+## 1.33 Seguridad del pago web — v2.3
+
+1. **El código del enlace no se filtra.**
+   - `/pagar` lo saca de la barra de direcciones al cargar (`history.replaceState`) y lo guarda solo en la pestaña (`sessionStorage`), por si recarga.
+   - Toda la web envía a terceros solo el dominio como página de origen (`referrer: strict-origin-when-cross-origin`).
+2. **Tiempo de respuesta constante:** `POST /pagos/solicitar-enlace` tarda siempre al menos 2 s (`TIEMPO_MINIMO_RESPUESTA`), exista o no la cuenta. Así no se puede deducir qué correos están registrados.
+3. **Sin cobros dobles:** un cobro en curso bloquea el enlace por 3 minutos (`cobro_en_curso_hasta` y `cobro_culqi_token`, migración **0028**).
+   - Otra pestaña recibe un 409.
+   - El reintento con 3D Secure usa el mismo token de Culqi y sí pasa.
+   - Un rechazo del banco libera el enlace.
+4. **Webhook con clave obligatoria** (`?k=`):
+   - Es `CULQI_WEBHOOK_TOKEN` si está definida; si no, se deriva de `SECRET_KEY`.
+   - El superadmin ve la URL completa en «Planes, Culqi e IA» → Culqi (`GET /sistema/webhook-culqi`).
+5. **Clave secreta de Culqi cifrada en la BD** (`cuentas_culqi.secret_key`, Fernet; `app/core/cifrado.py`):
+   - La clave de cifrado es `CIFRADO_SECRETOS_KEY` o, si no está, se deriva de `SECRET_KEY`.
+   - El código lee la clave en claro (`SecretoCifrado`). Los valores antiguos en texto plano se siguen leyendo y el job diario los cifra (`cifrar_pendientes`).
+   - ⚠ Si cambia `SECRET_KEY`, hay que volver a pegar la clave secreta en el panel.
 ## 2. Pipeline backend (`.github/workflows/deploy-caseritoai.yml`)
 
 | # | Cambio | Por qué |

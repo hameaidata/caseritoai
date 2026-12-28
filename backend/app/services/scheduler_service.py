@@ -94,6 +94,14 @@ async def revisar_suscripciones() -> None:
     hoy = date.today()
 
     async with AsyncSessionLocal() as db:
+        # ── [v2.3] Seguridad: cifrar claves secretas de Culqi guardadas en texto plano ──
+        try:
+            from app.core.cifrado import cifrar_pendientes
+            await cifrar_pendientes(db)
+        except Exception:
+            logger.exception("No se pudieron cifrar las claves secretas pendientes")
+            await db.rollback()
+
         # ── 0. [v2.2] Prueba gratuita: aviso a 2 días y el último día ───────
         await _recordar_pruebas(db, hoy)
 

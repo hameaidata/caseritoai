@@ -11,8 +11,12 @@ credencial: solo permite ver el estado del plan de ESE negocio y pagarlo.
 - POST /pagos/webhook/culqi           → respaldo: Culqi avisa un cargo; se verifica
                                          consultando el cargo a la API de Culqi
 """
+import asyncio
+import hashlib
+import hmac
 import json
 import logging
+import time
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 from uuid import UUID
@@ -35,6 +39,19 @@ from app.services import cobro_culqi, enlace_pago, planes_service, sesion_cache
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/pagos", tags=["Pago web"])
+
+
+def token_webhook() -> str:
+    """Clave que Culqi debe enviar en ?k= al webhook. CULQI_WEBHOOK_TOKEN si está definida;
+    si no, derivada de SECRET_KEY (no hay que configurar nada). La URL completa la ve el
+    superadmin en «Planes, Culqi e IA» → Culqi."""
+    if settings.CULQI_WEBHOOK_TOKEN:
+        return settings.CULQI_WEBHOOK_TOKEN
+    return hmac.new(settings.SECRET_KEY.encode(), b"culqi-webhook-v1", hashlib.sha256).hexdigest()[:40]
+
+
+def url_webhook(base: str) -> str:
+    return f"{base.rstrip('/')}/api/v1/pagos/webhook/culqi?k={token_webhook()}"
 
 
 def _mascara_email(email: Optional[str]) -> Optional[str]:
@@ -90,6 +107,9 @@ class CobrarEnlaceRequest(BaseModel):
     authentication_3DS: Optional[Autenticacion3DS] = None
 
 
+COBRO_EN_CURSO_MIN = 3
+
+
 @router.post("/enlace/{token}/cobrar")
 async def cobrar_enlace(token: str, data: CobrarEnlaceRequest, db: AsyncSession = Depends(get_db)):
     enlace = await enlace_pago.buscar_vigente(db, token)
@@ -103,12 +123,33 @@ async def cobrar_enlace(token: str, data: CobrarEnlaceRequest, db: AsyncSession 
     if admin is None:
         raise HTTPException(status_code=409, detail="Este negocio no tiene un administrador activo. Escríbenos por WhatsApp.")
 
-    res = await cobro_culqi.crear_cargo(
-        plan=plan, negocio_id=enlace.negocio_id, email=admin.email, nombre=admin.nombre,
-        culqi_token=data.culqi_token, device_finger_print_id=data.device_finger_print_id,
-        authentication_3DS=data.authentication_3DS.model_dump(exclude_none=True) if data.authentication_3DS else None,
-        usuario_id=admin.id, metadata_extra={"enlace_id": str(enlace.id), "origen": "web"},
-    )
+    # [v2.3] Un solo cobro a la vez por enlace (dos pestañas = dos cobros). El reintento
+    # con 3D Secure trae el mismo token de Culqi y sí pasa.
+    ahora = datetime.now(timezone.utc)
+    bloqueo = (await db.execute(select(EnlacePago).where(EnlacePago.id == enlace.id).with_for_update())).scalar_one()
+    if (bloqueo.cobro_en_curso_hasta and bloqueo.cobro_en_curso_hasta > ahora
+            and bloqueo.cobro_culqi_token != data.culqi_token):
+        raise HTTPException(status_code=409, detail="Ya hay un pago en curso con este enlace. "
+                                                    "Espera un momento y revisa si tu plan ya se activó.")
+    bloqueo.cobro_en_curso_hasta = ahora + timedelta(minutes=COBRO_EN_CURSO_MIN)
+    bloqueo.cobro_culqi_token = data.culqi_token
+    enlace_id = enlace.id
+    await db.commit()
+
+    try:
+        res = await cobro_culqi.crear_cargo(
+            plan=plan, negocio_id=enlace.negocio_id, email=admin.email, nombre=admin.nombre,
+            culqi_token=data.culqi_token, device_finger_print_id=data.device_finger_print_id,
+            authentication_3DS=data.authentication_3DS.model_dump(exclude_none=True) if data.authentication_3DS else None,
+            usuario_id=admin.id, metadata_extra={"enlace_id": str(enlace_id), "origen": "web"},
+        )
+    except HTTPException:
+        # No se cobró: se libera el enlace para que pueda intentar de nuevo.
+        await db.rollback()
+        libre = (await db.execute(select(EnlacePago).where(EnlacePago.id == enlace_id))).scalar_one()
+        libre.cobro_en_curso_hasta, libre.cobro_culqi_token = None, None
+        await db.commit()
+        raise
     if res["requiere_3ds"]:
         return {"requiere_3ds": True, "mensaje": res["mensaje"]}
     charge = res["charge"]
@@ -119,6 +160,7 @@ async def cobrar_enlace(token: str, data: CobrarEnlaceRequest, db: AsyncSession 
     if enlace.usado_en is None:
         enlace.usado_en = datetime.now(timezone.utc)
         enlace.culqi_charge_id = charge.get("id")
+    enlace.cobro_en_curso_hasta = None
     cerradas = []
     if not await cobro_culqi.pago_ya_registrado(db, charge.get("id")):
         cerradas = await cobro_culqi.activar_plan(db, suscripcion=sus, plan=plan, charge_id=charge.get("id"))
@@ -139,6 +181,9 @@ class SolicitarEnlaceRequest(BaseModel):
 
 
 MAX_ENLACES_WEB_POR_HORA = 3
+# [v2.3] La respuesta tarda siempre al menos esto, exista o no la cuenta: así no se
+# puede saber qué correos están registrados midiendo el tiempo (el envío del correo tarda).
+TIEMPO_MINIMO_RESPUESTA = 2.0
 _RESPUESTA_GENERICA = ("Si ese correo es de un administrador registrado en CaseritoAI, "
                        "te enviamos el enlace de pago. Revisa tu bandeja de entrada y la carpeta de spam.")
 
@@ -149,28 +194,38 @@ async def solicitar_enlace(data: SolicitarEnlaceRequest, db: AsyncSession = Depe
     llega A ESE CORREO (así solo el dueño de la cuenta puede usarlo). La respuesta
     es siempre la misma, exista o no la cuenta, para no revelar qué correos están
     registrados. Máximo 3 enlaces por hora por negocio."""
+    inicio = time.monotonic()
+    try:
+        await _solicitar_enlace(data.email.strip().lower(), db)
+    except Exception:
+        logger.exception("Error al solicitar enlace de pago")
+    espera = TIEMPO_MINIMO_RESPUESTA - (time.monotonic() - inicio)
+    if espera > 0:
+        await asyncio.sleep(espera)
+    return {"mensaje": _RESPUESTA_GENERICA}
+
+
+async def _solicitar_enlace(email: str, db: AsyncSession) -> None:
     from app.services.email_service import enviar_enlace_pago
-    email = data.email.strip().lower()
     usuario = (await db.execute(select(Usuario).where(
         func.lower(Usuario.email) == email, Usuario.es_admin == True, Usuario.activo == True))).scalars().first()  # noqa: E712
     if usuario is None:
-        return {"mensaje": _RESPUESTA_GENERICA}
+        return
     negocio = (await db.execute(select(Negocio).where(Negocio.id == usuario.negocio_id))).scalar_one_or_none()
     if negocio is None or not negocio.activo:
-        return {"mensaje": _RESPUESTA_GENERICA}
+        return
     recientes = (await db.execute(select(func.count()).select_from(EnlacePago).where(
         EnlacePago.negocio_id == negocio.id, EnlacePago.origen == "web",
         EnlacePago.created_at >= datetime.now(timezone.utc) - timedelta(hours=1)))).scalar_one()
     if recientes >= MAX_ENLACES_WEB_POR_HORA:
         logger.warning("Demasiados enlaces web pedidos (negocio_id=%s)", negocio.id)
-        return {"mensaje": _RESPUESTA_GENERICA}
+        return
     _, url, _ = await enlace_pago.crear(db, negocio.id, origen="web")
     await db.commit()
     try:
         await enviar_enlace_pago(usuario.email, usuario.nombre or "", negocio.nombre, url, settings.HORAS_ENLACE_PAGO)
     except Exception:
         logger.exception("No se pudo enviar el enlace de pago (negocio_id=%s)", negocio.id)
-    return {"mensaje": _RESPUESTA_GENERICA}
 
 
 async def _consultar_cargo(db: AsyncSession, charge_id: str) -> Optional[dict]:
@@ -202,7 +257,8 @@ async def webhook_culqi(request: Request, db: AsyncSession = Depends(get_db)):
     """Culqi avisa eventos. No se confía en el cuerpo: solo se usa el id del cargo
     y se consulta el cargo a Culqi con nuestra clave. Responde 200 siempre que
     el aviso se procesó (aunque no aplique) para que Culqi no reintente."""
-    if settings.CULQI_WEBHOOK_TOKEN and request.query_params.get("k") != settings.CULQI_WEBHOOK_TOKEN:
+    # [v2.3] Siempre con clave: evita que cualquiera sature el webhook (y nuestras consultas a Culqi).
+    if not hmac.compare_digest(request.query_params.get("k") or "", token_webhook()):
         raise HTTPException(status_code=401, detail="No autorizado")
     try:
         cuerpo = await request.json()

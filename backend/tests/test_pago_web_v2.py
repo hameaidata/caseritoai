@@ -124,15 +124,20 @@ def test_webhook_verifica_el_cargo_en_culqi_y_activa_una_sola_vez(monkeypatch):
         real = httpx.AsyncClient
         monkeypatch.setattr(mod.httpx, "AsyncClient",
                             lambda **kw: real(**kw) if "transport" in kw else real(transport=httpx.MockTransport(handler), **kw))
+        from app.api.v1.endpoints.pagos_web import token_webhook
+        hook = f"{V}/pagos/webhook/culqi?k={token_webhook()}"
         evento = {"object": "event", "type": "charge.creation.succeeded",
                   # el cuerpo podría venir falsificado: solo se usa el id
                   "data": json.dumps({"id": "chr_hook_1", "amount": 1, "metadata": {"negocio_id": str(uuid.uuid4())}})}
         async with await _cliente() as c:
-            h1 = await c.post(f"{V}/pagos/webhook/culqi", json=evento)
-            h2 = await c.post(f"{V}/pagos/webhook/culqi", json=evento)
-            falso = await c.post(f"{V}/pagos/webhook/culqi", json={"type": "charge.creation.succeeded", "data": {"id": "chr_no_existe"}})
-        return h1, h2, falso, consultas, await _estado(r["negocio_id"])
-    h1, h2, falso, consultas, (estado, _, pagos) = asyncio.run(go())
+            sin_clave = await c.post(f"{V}/pagos/webhook/culqi", json=evento)
+            mala = await c.post(f"{V}/pagos/webhook/culqi?k=otra", json=evento)
+            h1 = await c.post(hook, json=evento)
+            h2 = await c.post(hook, json=evento)
+            falso = await c.post(hook, json={"type": "charge.creation.succeeded", "data": {"id": "chr_no_existe"}})
+        return sin_clave, mala, h1, h2, falso, consultas, await _estado(r["negocio_id"])
+    sin_clave, mala, h1, h2, falso, consultas, (estado, _, pagos) = asyncio.run(go())
+    assert sin_clave.status_code == 401 and mala.status_code == 401, "el webhook exige su clave"
     assert h1.json()["motivo"] == "plan activado" and h2.json()["motivo"] == "ya registrado"
     assert falso.status_code == 200 and falso.json()["motivo"] == "cargo no exitoso"
     assert consultas[0][0] == "GET" and consultas[0][2] == "Bearer sk_test_SIMULADA"
@@ -163,6 +168,8 @@ def test_correos_llevan_el_enlace_de_pago_y_no_mandan_a_pagar_en_la_app(monkeypa
 
 def test_el_cliente_pide_su_enlace_por_correo_sin_revelar_cuentas(monkeypatch):
     from app.services import email_service
+    from app.api.v1.endpoints import pagos_web
+    monkeypatch.setattr(pagos_web, "TIEMPO_MINIMO_RESPUESTA", 0)
     enviados = []
 
     async def falso(to_email, nombre, negocio, url, horas):
@@ -196,3 +203,88 @@ def test_en_lambda_el_cors_lo_pone_solo_la_function_url():
     from fastapi.middleware.cors import CORSMiddleware
     assert os.environ.get("AWS_LAMBDA_FUNCTION_NAME")
     assert not any(m.cls is CORSMiddleware for m in app.user_middleware)
+
+
+
+def test_respuesta_tarda_lo_mismo_exista_o_no_la_cuenta(monkeypatch):
+    import time
+    from app.services import email_service
+    from app.api.v1.endpoints import pagos_web
+    monkeypatch.setattr(pagos_web, "TIEMPO_MINIMO_RESPUESTA", 0.4)
+
+    async def lento(*a, **k):
+        await asyncio.sleep(0.2)                              # enviar un correo real tarda
+    monkeypatch.setattr(email_service, "enviar_enlace_pago", lento)
+
+    async def go():
+        async with await _cliente() as c:
+            correo = _email()
+            await _registrar(c, correo)
+            tiempos = []
+            for e in (correo, "nadie-" + _email()):
+                t = time.monotonic()
+                await c.post(f"{V}/pagos/solicitar-enlace", json={"email": e})
+                tiempos.append(time.monotonic() - t)
+            return tiempos
+    existe, no_existe = asyncio.run(go())
+    assert existe >= 0.4 and no_existe >= 0.4 and abs(existe - no_existe) < 0.15
+
+
+def test_dos_pestanas_no_cobran_dos_veces_y_un_rechazo_libera_el_enlace(culqi):
+    async def go():
+        r = await _negocio_con_clave()
+        token = (await _enlace(r["negocio_id"]))["url"].split("?t=")[1]
+        plan_id = await _plan_id()
+        f = culqi([(402, {"user_message": "Fondos insuficientes"}),          # pestaña 1, tarjeta A: rechazo
+                   (200, {"action_code": "REVIEW"}),                        # pestaña 1, tarjeta B: pide 3DS
+                   (201, {"id": "chr_web_doble", "state": "Exitosa"})])     # reintento 3DS
+        url = f"{V}/pagos/enlace/{token}/cobrar"
+        async with await _cliente() as c:
+            rechazo = await c.post(url, json={"plan_id": plan_id, "culqi_token": "tkn_A"})
+            pide3ds = await c.post(url, json={"plan_id": plan_id, "culqi_token": "tkn_B"})   # el rechazo liberó el enlace
+            otra_pestana = await c.post(url, json={"plan_id": plan_id, "culqi_token": "tkn_C"})
+            reintento = await c.post(url, json={"plan_id": plan_id, "culqi_token": "tkn_B", "authentication_3DS": AUTH3DS})
+        return rechazo, pide3ds, otra_pestana, reintento, f, await _estado(r["negocio_id"])
+    rechazo, pide3ds, otra_pestana, reintento, f, (estado, _, pagos) = asyncio.run(go())
+    assert rechazo.status_code == 402
+    assert pide3ds.status_code == 200 and pide3ds.json()["requiere_3ds"] is True
+    assert otra_pestana.status_code == 409 and "en curso" in otra_pestana.json()["detail"]
+    assert reintento.status_code == 200 and reintento.json()["requiere_3ds"] is False, reintento.text
+    assert len(f.cargos) == 3 and estado == "ACTIVA" and pagos == 1, "la otra pestaña nunca llegó a Culqi"
+
+
+def test_clave_secreta_de_culqi_se_guarda_cifrada(culqi):
+    async def go():
+        from app.core.cifrado import cifrar_pendientes, PREFIJO
+        from app.db.base import AsyncSessionLocal
+        r = await _negocio_con_clave()                              # deja sk_test_SIMULADA en texto plano
+        async with AsyncSessionLocal() as db:
+            n = await cifrar_pendientes(db)
+        crudo = await _sql("select secret_key from cuentas_culqi", fetch=True)
+        f = culqi([(201, {"id": "chr_cifrado", "state": "Exitosa"})])
+        async with await _cliente() as c:
+            res = await c.post(f"{V}/suscripcion/pagar", headers={"Authorization": f"Bearer {r['access_token']}"},
+                               json={"culqi_token": "tkn_test_c", "num_dispositivos": 1})
+        return n, crudo, f, res, PREFIJO
+    n, crudo, f, res, PREFIJO = asyncio.run(go())
+    assert n >= 1 and all(x["secret_key"].startswith(PREFIJO) for x in crudo if x["secret_key"])
+    assert all("SIMULADA" not in (x["secret_key"] or "") for x in crudo), "en la BD no queda en claro"
+    assert res.status_code == 200 and f.cargos[0]["auth"] == "Bearer sk_test_SIMULADA", "en Python se lee en claro"
+
+
+def test_superadmin_ve_la_url_del_webhook_con_su_clave():
+    async def go():
+        from app.api.v1.endpoints.pagos_web import token_webhook
+        async with await _cliente() as c:
+            dev = await _registrar(c, _email())
+            h = {"Authorization": f"Bearer {dev['access_token']}"}
+            normal = await c.get(f"{V}/sistema/webhook-culqi", headers=h)
+            await _sql("update usuarios set es_superadmin=true where id=$1", uuid.UUID(dev["usuario_id"]))
+            try:
+                sa = await c.get(f"{V}/sistema/webhook-culqi", headers=h)
+            finally:
+                await _sql("update usuarios set es_superadmin=false where id=$1", uuid.UUID(dev["usuario_id"]))
+        return normal, sa, token_webhook()
+    normal, sa, k = asyncio.run(go())
+    assert normal.status_code == 403
+    assert sa.status_code == 200 and sa.json()["url"].endswith(f"/api/v1/pagos/webhook/culqi?k={k}") and len(k) >= 32

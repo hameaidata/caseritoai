@@ -15,7 +15,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity, TextInput, Switch,
-  ActivityIndicator, Modal, KeyboardAvoidingView, Platform, Alert,
+  ActivityIndicator, Modal, KeyboardAvoidingView, Platform, Alert, Share,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
@@ -56,6 +56,7 @@ export default function PlanesAdminScreen() {
   const [editCuenta, setEditCuenta] = useState<any | null>(null);
   const [editModelo, setEditModelo] = useState<any | null>(null);
   const [editParametros, setEditParametros] = useState(false);
+  const [webhook, setWebhook] = useState<{ url: string; evento: string } | null>(null);
 
   const cargar = useCallback(async () => {
     try {
@@ -80,6 +81,9 @@ export default function PlanesAdminScreen() {
   }, [tipoCambio]);
 
   useEffect(() => { cargar(); }, [cargar]);
+  useEffect(() => {
+    if (tab === 'culqi' && !webhook) planesAdminApi.webhookCulqi().then((r) => setWebhook(r.data)).catch(() => {});
+  }, [tab]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (tab === 'rentabilidad') cargarConsumo(); }, [tab]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!usuario?.es_superadmin) {
@@ -184,6 +188,17 @@ export default function PlanesAdminScreen() {
               <TouchableOpacity style={s.btn} onPress={() => setEditCuenta({ nombre: '', modo: 'test', public_key: '', secret_key: '', activa: true })}>
                 <Text style={s.btnTexto}>Nueva cuenta Culqi</Text>
               </TouchableOpacity>
+              {/* [v2.3] Webhook: Culqi avisa cada pago y el plan se activa aunque el cliente cierre la página */}
+              {webhook && (
+                <View style={s.card}>
+                  <Text style={s.cardTitulo}>Webhook de Culqi</Text>
+                  <Text style={s.sub}>En CulqiPanel → Eventos, crea uno para «{webhook.evento}» con esta URL (incluye una clave: no la publiques):</Text>
+                  <Text style={[s.sub, { color: Colors.textPrimary }]} selectable>{webhook.url}</Text>
+                  <TouchableOpacity style={s.btn} onPress={() => Share.share({ message: webhook.url })}>
+                    <Text style={s.btnTexto}>Compartir / copiar URL</Text>
+                  </TouchableOpacity>
+                </View>
+              )}
             </>
           )}
 

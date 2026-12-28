@@ -15,13 +15,14 @@ from decimal import Decimal
 from typing import Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.deps import get_current_usuario
+from app.core.config import settings
 from app.db.base import get_db
 from app.models.negocio import Negocio
 from app.models.plan import ConsumoIA, CuentaCulqi, ModeloIA, ParametrosPrecio, Plan
@@ -296,6 +297,15 @@ async def editar_cuenta(cuenta_id: UUID, data: CuentaPatch, u: Usuario = Depends
         setattr(c, k, v)
     await db.commit()
     return _cuenta_out(c)
+
+
+@router.get("/sistema/webhook-culqi")
+async def webhook_culqi_url(request: Request, u: Usuario = Depends(get_current_usuario)):
+    """[v2.3] URL del webhook (con su clave) para pegarla en CulqiPanel → eventos
+    charge.creation.succeeded. Solo el superadmin la ve."""
+    _solo_superadmin(u)
+    from app.api.v1.endpoints.pagos_web import url_webhook
+    return {"url": url_webhook(settings.URL_API_PUBLICA), "evento": "charge.creation.succeeded"}
 
 
 def _validar_modo(modo: str, pk: Optional[str], sk: Optional[str]) -> None:

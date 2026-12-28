@@ -114,4 +114,8 @@ class EnlacePago(Base):
     expira_en: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     usado_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=True)
     culqi_charge_id: Mapped[str] = mapped_column(String(100), nullable=True)
+    # [v2.3] Cobro en curso: evita pagar dos veces el mismo enlace desde dos pestañas.
+    # El reintento con 3D Secure usa el MISMO token de Culqi y sí se permite.
+    cobro_en_curso_hasta: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=True)
+    cobro_culqi_token: Mapped[str] = mapped_column(String(200), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

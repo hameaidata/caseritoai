@@ -19,6 +19,7 @@ from decimal import Decimal
 from sqlalchemy import BigInteger, Boolean, Date, DateTime, ForeignKey, Index, Integer, Numeric, String, Text, func, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
+from app.core.cifrado import SecretoCifrado
 from app.db.base import Base
 
 
@@ -29,7 +30,8 @@ class CuentaCulqi(Base):
     nombre: Mapped[str] = mapped_column(String(100))
     modo: Mapped[str] = mapped_column(String(10), default="test")          # test | live
     public_key: Mapped[str] = mapped_column(String(200), default="")
-    secret_key: Mapped[str] = mapped_column(String(300), nullable=True)    # nunca sale completa por la API
+    # [v2.3] Se guarda CIFRADA en la BD (app/core/cifrado.py); en Python se lee en claro.
+    secret_key: Mapped[str] = mapped_column(SecretoCifrado(300), nullable=True)    # nunca sale completa por la API
     activa: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("true"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
