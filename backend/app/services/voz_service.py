@@ -301,19 +301,37 @@ async def completar_json(ctx: ContextoIA, messages: list[dict], max_tokens: int)
     return r.choices[0].message.content or ""
 
 
+# [v2.2] Precio de respaldo (USD) cuando el modelo no tiene precio en la tabla modelos_ia:
+# antes el costo quedaba en 0 y el panel del superadmin no mostraba el gasto real.
+USD_MINUTO_DEFECTO = Decimal("0.006")          # transcripción (whisper-1 / gpt-4o-transcribe)
+USD_MINUTO_MINI = Decimal("0.003")             # gpt-4o-mini-transcribe
+USD_ENTRADA_MILLON_DEFECTO = Decimal("0.15")   # gpt-4o-mini
+USD_SALIDA_MILLON_DEFECTO = Decimal("0.60")
+
+
+def costo_estimado(segundos: float, modelo_transcripcion: str | None, tokens_in: int, tokens_out: int,
+                   usd_minuto=None, usd_in=None, usd_out=None) -> Decimal:
+    total = Decimal("0")
+    if segundos and modelo_transcripcion:
+        tarifa = usd_minuto if usd_minuto is not None else (
+            USD_MINUTO_MINI if "mini" in modelo_transcripcion.lower() else USD_MINUTO_DEFECTO)
+        total += Decimal(str(segundos)) / 60 * Decimal(str(tarifa))
+    total += Decimal(tokens_in or 0) / 1_000_000 * Decimal(str(usd_in if usd_in is not None else USD_ENTRADA_MILLON_DEFECTO))
+    total += Decimal(tokens_out or 0) / 1_000_000 * Decimal(str(usd_out if usd_out is not None else USD_SALIDA_MILLON_DEFECTO))
+    return total.quantize(Decimal("0.000001"))
+
+
 async def _costo_usd(db: AsyncSession, ctx: ContextoIA) -> Decimal:
     from app.models.plan import ModeloIA
     filas = {m.modelo: m for m in (await db.execute(select(ModeloIA).where(
         ModeloIA.modelo.in_([ctx.modelo_transcripcion, ctx.modelo_texto])))).scalars().all()}
-    total = Decimal("0")
     t = filas.get(ctx.modelo_transcripcion)
-    if ctx.segundos_audio and t is not None and t.usd_por_minuto is not None:
-        total += Decimal(str(ctx.segundos_audio)) / 60 * t.usd_por_minuto
     m = filas.get(ctx.modelo_texto)
-    if m is not None:
-        total += Decimal(ctx.tokens_entrada) / 1_000_000 * (m.usd_entrada_millon or 0)
-        total += Decimal(ctx.tokens_salida) / 1_000_000 * (m.usd_salida_millon or 0)
-    return total.quantize(Decimal("0.000001"))
+    return costo_estimado(ctx.segundos_audio if ctx.transcribio else 0, ctx.modelo_transcripcion,
+                          ctx.tokens_entrada, ctx.tokens_salida,
+                          t.usd_por_minuto if t is not None else None,
+                          m.usd_entrada_millon if m is not None else None,
+                          m.usd_salida_millon if m is not None else None)
 
 
 async def registrar_consumo(db: AsyncSession, usuario, funcion: str, ctx: ContextoIA, exito: bool,

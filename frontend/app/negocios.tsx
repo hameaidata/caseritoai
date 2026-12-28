@@ -69,8 +69,9 @@ interface NegocioItem {
            duracion_dias: number | null; inicio: string | null; vence: string | null; renovacion: boolean } | null;
   prueba?: { inicio: string; fin: string; dias: number; premio_aplicado: boolean } | null;
   ia?: { llamadas: number; minutos_voz: number; tokens_entrada: number; tokens_salida: number; costo_usd: number;
-         costo_global_usd: number; costo_total_usd: number };
-  uso?: { minutos_30d: number; dias_activos_30d: number; ultima_actividad: string | null; ventas_mes: number; ventas_mes_total: number };
+         costo_global_usd: number; costo_total_usd: number; tokens_total_entrada?: number; tokens_total_salida?: number };
+  uso?: { minutos_30d: number; dias_activos_30d: number; ultima_actividad: string | null; ultimo_login?: string | null;
+          medido_desde?: string; ventas_mes: number; ventas_mes_total: number };
 }
 
 interface Resumen { total: number; prueba: number; activos: number; vencidos: number; solicitudes: number;
@@ -486,27 +487,37 @@ export default function NegociosDesarrolladorScreen() {
 
                 {/* Uso e IA (resumen) */}
                 <Text style={styles.seccion}>Uso este mes</Text>
-                <View style={styles.filaInfo}><Text style={styles.infoLabel}>Última actividad</Text><Text style={styles.infoValor}>{hace(uso?.ultima_actividad)}</Text></View>
+                <View style={styles.filaInfo}><Text style={styles.infoLabel}>Última actividad</Text>
+                  <Text style={styles.infoValor}>{uso?.ultima_actividad ? `${hace(uso.ultima_actividad)} (${format(new Date(uso.ultima_actividad), "d MMM, HH:mm", { locale: es })})` : 'nunca'}</Text></View>
+                <View style={styles.filaInfo}><Text style={styles.infoLabel}>Último inicio de sesión</Text>
+                  <Text style={styles.infoValor}>{uso?.ultimo_login ? format(new Date(uso.ultimo_login), "d MMM yyyy, HH:mm", { locale: es }) : '—'}</Text></View>
                 <View style={styles.filaInfo}><Text style={styles.infoLabel}>Tiempo en la app (30 días)</Text>
-                  <Text style={styles.infoValor}>{horas(uso?.minutos_30d || 0)} · {uso?.dias_activos_30d || 0} día(s) activos</Text></View>
+                  <Text style={styles.infoValor}>
+                    {uso?.minutos_30d ? `${horas(uso.minutos_30d)} · ${uso.dias_activos_30d} día(s) activos` : `Aún sin datos (se mide desde ${uso?.medido_desde ? fecha(uso.medido_desde) : 'hoy'})`}
+                  </Text></View>
                 <View style={styles.filaInfo}><Text style={styles.infoLabel}>Ventas del mes</Text>
                   <Text style={styles.infoValor}>{uso?.ventas_mes || 0} · S/{(uso?.ventas_mes_total || 0).toFixed(2)}</Text></View>
-                <View style={styles.filaInfo}><Text style={styles.infoLabel}>Voz con IA (mes)</Text>
-                  <Text style={styles.infoValor}>{ia?.minutos_voz || 0} min · {ia?.llamadas || 0} usos · {usd(ia?.costo_usd || 0)}</Text></View>
+                <Text style={styles.seccion}>Inteligencia artificial</Text>
+                <View style={styles.filaInfo}><Text style={styles.infoLabel}>Voz este mes</Text>
+                  <Text style={styles.infoValor}>{ia?.minutos_voz || 0} min · {ia?.llamadas || 0} usos</Text></View>
+                <View style={styles.filaInfo}><Text style={styles.infoLabel}>Tokens este mes</Text>
+                  <Text style={styles.infoValor}>
+                    {miles((ia?.tokens_entrada || 0) + (ia?.tokens_salida || 0))} ({miles(ia?.tokens_entrada || 0)} entrada + {miles(ia?.tokens_salida || 0)} salida)
+                  </Text></View>
+                <View style={styles.filaInfo}><Text style={styles.infoLabel}>Costo este mes</Text>
+                  <Text style={styles.infoValor}>{usd(ia?.costo_usd || 0)}{ia?.costo_global_usd ? ` · ${usd(ia.costo_global_usd)} con tu clave` : ''}</Text></View>
+                <View style={styles.filaInfo}><Text style={styles.infoLabel}>Costo total (desde el inicio)</Text>
+                  <Text style={[styles.infoValor, { fontWeight: '700' }]}>{usd(ia?.costo_total_usd || 0)}</Text></View>
 
                 <TouchableOpacity onPress={() => setAbiertos((a) => ({ ...a, [n.negocio_id]: !abierto }))}>
-                  <Text style={[styles.enlace, { marginTop: 6 }]}>{abierto ? '▲ Menos detalle' : '▼ Más detalle (tokens, clave de IA, documentos)'}</Text>
+                  <Text style={[styles.enlace, { marginTop: 6 }]}>{abierto ? '▲ Menos detalle' : '▼ Más detalle (clave de IA, dispositivos, documentos)'}</Text>
                 </TouchableOpacity>
                 {abierto && (
                   <>
                     <View style={styles.filaInfo}><Text style={styles.infoLabel}>Clave de IA que usa</Text>
                       <Text style={styles.infoValor}>{n.openai_api_key_configurada ? 'Propia del negocio' : 'Global de CaseritoAI (tuya)'}</Text></View>
-                    <View style={styles.filaInfo}><Text style={styles.infoLabel}>Tokens del mes</Text>
-                      <Text style={styles.infoValor}>{miles(ia?.tokens_entrada || 0)} entrada · {miles(ia?.tokens_salida || 0)} salida</Text></View>
-                    <View style={styles.filaInfo}><Text style={styles.infoLabel}>Costo con tu clave (mes)</Text>
-                      <Text style={styles.infoValor}>{usd(ia?.costo_global_usd || 0)}</Text></View>
-                    <View style={styles.filaInfo}><Text style={styles.infoLabel}>Costo de IA histórico</Text>
-                      <Text style={styles.infoValor}>{usd(ia?.costo_total_usd || 0)}</Text></View>
+                    <View style={styles.filaInfo}><Text style={styles.infoLabel}>Tokens y costo históricos</Text>
+                      <Text style={styles.infoValor}>{miles((ia?.tokens_total_entrada || 0) + (ia?.tokens_total_salida || 0))} tokens · {usd(ia?.costo_total_usd || 0)}</Text></View>
                     <View style={styles.filaInfo}><Text style={styles.infoLabel}>Dispositivos permitidos</Text>
                       <Text style={styles.infoValor}>{n.max_dispositivos}</Text></View>
                     <View style={styles.filaInfo}><Text style={styles.infoLabel}>Lectura de documentos</Text>

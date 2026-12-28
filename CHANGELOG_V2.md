@@ -541,6 +541,22 @@ Solo en fiados a clientes (`MovimientoScreen.tsx`, lógica en `src/utils/validar
   - **Tiempo de uso:** tabla `actividad_diaria` (minutos por usuario y día, hora de Lima), anotada en `get_current_usuario` como máximo 1 vez por minuto (`services/actividad.py`). Es una estimación desde este despliegue. Entra en la purga de cuenta.
 - Prueba: `tests/test_panel_superadmin_v2.py`.
 - **Corrección del despliegue:** el deploy del backend se detuvo porque fallaron 2 pruebas en CI. El script `infra/sql/limpiar_negocios_cliente.sql` no incluía la tabla nueva `actividad_diaria`, y la prueba del panel suponía días de prueba mayores a 0. Por eso la app nueva mostraba el panel sin los datos nuevos (correo, última actividad, ventas, voz). Corregido: 179 pruebas en verde corriendo la suite completa como en CI.
+
+## 1.29 Panel del superadmin: última actividad, tiempo de uso y costo de IA reales — v2.2
+
+- **Última actividad:** es lo más reciente entre el uso medido, el **último inicio de sesión** (`sesiones_usuario`, con historia de antes) y la **última venta**. Se muestra con fecha y hora.
+  - Nueva fila «Último inicio de sesión».
+  - El uso también se anota para el superadmin.
+  - Si falla al anotar, queda en CloudWatch como error.
+- **Tiempo en la app:** si todavía no hay datos, dice «Aún sin datos (se mide desde …)» en lugar de «0 min».
+- **IA:** sección visible, no escondida en «Más detalle»:
+  - Voz del mes.
+  - Tokens del mes con su total (entrada + salida).
+  - Costo del mes y la parte con tu clave.
+  - **Costo total desde el inicio**. El histórico incluye también los tokens totales.
+- **Costo en 0:** si el modelo no tenía precio en `modelos_ia`, el costo se guardaba en 0.
+  - Ahora se usa un precio de respaldo (`voz_service.costo_estimado`): transcripción 0.006 USD/min (0.003 los modelos «mini»), texto 0.15 y 0.60 USD por millón de tokens.
+  - La migración **0026** recalcula los consumos antiguos guardados en 0.
 ## 2. Pipeline backend (`.github/workflows/deploy-caseritoai.yml`)
 
 | # | Cambio | Por qué |

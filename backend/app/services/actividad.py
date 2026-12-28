@@ -47,4 +47,4 @@ async def anotar(usuario_id, negocio_id) -> None:
             await db.execute(_SQL, {"u": usuario_id, "n": negocio_id, "f": datetime.now(_TZ).date()})
             await db.commit()
     except Exception:  # la estadística nunca rompe la app
-        logger.warning("No se pudo anotar la actividad", exc_info=True)
+        logger.error("No se pudo anotar la actividad (usuario=%s)", usuario_id, exc_info=True)

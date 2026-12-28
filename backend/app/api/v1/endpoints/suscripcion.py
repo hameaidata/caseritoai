@@ -661,14 +661,23 @@ async def listar_negocios_admin(
                func.coalesce(func.sum(ConsumoIA.costo_usd), 0).label("costo"),
                func.coalesce(func.sum(ConsumoIA.costo_usd).filter(ConsumoIA.clave_propia == False), 0).label("global_"))  # noqa: E712
         .where(ConsumoIA.created_at >= inicio_mes).group_by(ConsumoIA.negocio_id))).all()}
-    ia_total = {r[0]: float(r[1] or 0) for r in (await db.execute(
-        select(ConsumoIA.negocio_id, func.sum(ConsumoIA.costo_usd)).group_by(ConsumoIA.negocio_id))).all()}
+    ia_hist = {r[0]: r for r in (await db.execute(
+        select(ConsumoIA.negocio_id, func.coalesce(func.sum(ConsumoIA.costo_usd), 0),
+               func.coalesce(func.sum(ConsumoIA.tokens_entrada), 0), func.coalesce(func.sum(ConsumoIA.tokens_salida), 0))
+        .group_by(ConsumoIA.negocio_id))).all()}
+    ia_total = {k: float(v[1] or 0) for k, v in ia_hist.items()}
     # Uso de la app (últimos 30 días) y ventas del mes
     uso = {r.negocio_id: r for r in (await db.execute(
         select(ActividadDiaria.negocio_id, func.coalesce(func.sum(ActividadDiaria.minutos), 0).label("minutos"),
                func.count(func.distinct(ActividadDiaria.fecha)).label("dias"),
                func.max(ActividadDiaria.ultimo_ts).label("ultima"))
         .where(ActividadDiaria.fecha >= hoy_lima - timedelta(days=29)).group_by(ActividadDiaria.negocio_id))).all()}
+    # Último inicio de sesión (sesiones_usuario.created_at): hay historia desde antes del panel
+    from app.models.configuracion import SesionUsuario
+    logins = {r[0]: r[1] for r in (await db.execute(
+        select(SesionUsuario.negocio_id, func.max(SesionUsuario.created_at)).group_by(SesionUsuario.negocio_id))).all()}
+    ultima_venta = {r[0]: r[1] for r in (await db.execute(
+        select(Venta.negocio_id, func.max(Venta.created_at)).group_by(Venta.negocio_id))).all()}
     ventas = {r.negocio_id: r for r in (await db.execute(
         select(Venta.negocio_id, func.count().label("n"), func.coalesce(func.sum(Venta.total), 0).label("total"))
         .where(Venta.estado == EstadoVenta.ACTIVA, Venta.created_at >= inicio_mes).group_by(Venta.negocio_id))).all()}
@@ -710,10 +719,17 @@ async def listar_negocios_admin(
         ia = {"llamadas": int(m.llamadas) if m else 0, "minutos_voz": round(float(m.seg) / 60, 1) if m else 0,
               "tokens_entrada": int(m.tin) if m else 0, "tokens_salida": int(m.tout) if m else 0,
               "costo_usd": round(float(m.costo), 4) if m else 0, "costo_global_usd": round(float(m.global_), 4) if m else 0,
-              "costo_total_usd": round(ia_total.get(negocio.id, 0), 4)}
+              "costo_total_usd": round(ia_total.get(negocio.id, 0), 4),
+              "tokens_total_entrada": int(ia_hist[negocio.id][2]) if negocio.id in ia_hist else 0,
+              "tokens_total_salida": int(ia_hist[negocio.id][3]) if negocio.id in ia_hist else 0}
         a, v = uso.get(negocio.id), ventas.get(negocio.id)
+        login = logins.get(negocio.id)
+        # Última actividad = lo más reciente entre el uso medido, el último inicio de sesión y la última venta
+        marcas = [x for x in (a.ultima if a else None, login, ultima_venta.get(negocio.id)) if x]
         uso_d = {"minutos_30d": int(a.minutos) if a else 0, "dias_activos_30d": int(a.dias) if a else 0,
-                 "ultima_actividad": a.ultima.isoformat() if a and a.ultima else None,
+                 "ultima_actividad": max(marcas).isoformat() if marcas else None,
+                 "ultimo_login": login.isoformat() if login else None,
+                 "medido_desde": "2026-12-28",
                  "ventas_mes": int(v.n) if v else 0, "ventas_mes_total": round(float(v.total), 2) if v else 0}
         adm = admins.get(negocio.id)
 

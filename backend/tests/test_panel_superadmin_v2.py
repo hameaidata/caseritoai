@@ -40,9 +40,19 @@ def test_panel_muestra_contacto_plan_consumo_ia_y_uso():
     assert n["lectura_documentos_mensaje"] == "Quiero leer mis facturas en PDF"
     assert n["ia"]["minutos_voz"] == 1.5 and n["ia"]["tokens_entrada"] == 1200 and n["ia"]["tokens_salida"] == 300
     assert n["ia"]["costo_global_usd"] == 0.0123 and n["ia"]["llamadas"] == 1
+    assert n["ia"]["tokens_total_entrada"] == 1200 and n["ia"]["tokens_total_salida"] == 300 and n["ia"]["costo_total_usd"] == 0.0123
     assert n["uso"]["ventas_mes"] == 1 and n["uso"]["ventas_mes_total"] == 10
     assert n["uso"]["minutos_30d"] >= 1 and n["uso"]["ultima_actividad"]
+    assert n["uso"]["ultimo_login"]                     # el registro abre una sesión
     assert n["prueba"] is not None and "fin" in n["prueba"] and n["creado"]
     assert actividad and actividad[0]["minutos"] >= 1
     assert {"total", "prueba", "activos", "vencidos", "solicitudes", "ia_costo_mes_usd", "activos_7d"} <= set(r["resumen"])
     assert r["resumen"]["solicitudes"] >= 1
+
+
+def test_costo_ia_con_precio_de_respaldo_si_el_modelo_no_tiene_precio():
+    from app.services.voz_service import costo_estimado
+    # 1 min de audio (0.006) + 1M tokens de entrada (0.15) + 1M de salida (0.60)
+    assert float(costo_estimado(60, "whisper-1", 1_000_000, 1_000_000)) == 0.756
+    assert float(costo_estimado(60, "gpt-4o-mini-transcribe", 0, 0)) == 0.003
+    assert float(costo_estimado(0, None, 2000, 500, usd_in=1, usd_out=2)) == 0.003
