@@ -71,6 +71,9 @@ async def ver_enlace(token: str, db: AsyncSession = Depends(get_db)):
     return {
         "negocio": negocio.nombre,
         "email": _mascara_email(admin.email if admin else None),
+        # Culqi (formulario y 3D Secure) exige un correo válido: el del administrador,
+        # al mismo al que se envía el comprobante. El enlace es personal de ese negocio.
+        "email_cobro": admin.email if admin else None,
         "estado": sus.estado.value if sus else None,
         "plan_actual": sus.plan_nombre if sus else None,
         "vence": sus.fecha_vencimiento.isoformat() if sus and sus.fecha_vencimiento else None,

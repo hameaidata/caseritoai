@@ -57,7 +57,8 @@ def test_superadmin_genera_enlace_y_la_pagina_ve_solo_lo_necesario(culqi):
     d = ver.json()
     assert d["estado"] == "TRIAL" and "•" in d["email"] and d["planes"]
     assert any(p["precio_cents"] == 3990 and p["culqi_public_key"] == "pk_test_SIMULADA" for p in d["planes"])
-    assert set(d) == {"negocio", "email", "estado", "plan_actual", "vence", "enlace_expira", "plan_sugerido_id", "planes"}
+    assert set(d) == {"negocio", "email", "email_cobro", "estado", "plan_actual", "vence", "enlace_expira", "plan_sugerido_id", "planes"}
+    assert "@" in d["email_cobro"] and "•" not in d["email_cobro"]
     assert malo.status_code == 404
     assert hash_guardado[0]["token_hash"] != token and len(hash_guardado[0]["token_hash"]) == 64   # solo el hash
 

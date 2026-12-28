@@ -612,6 +612,10 @@ Solo en fiados a clientes (`MovimientoScreen.tsx`, lógica en `src/utils/validar
   - Por eso la web mostraba los precios de respaldo y no los de la BD.
   - La app móvil no usa CORS, por eso nunca falló.
 - **Arreglo:** en Lambda, el CORS lo pone solo la Function URL; FastAPI lo agrega únicamente fuera de Lambda (local o docker). Prueba nueva.
+- **Culqi3DS:** el script avisa por `postMessage` también al generar la huella del dispositivo. La página tomaba esos avisos como un error del pago («Falta configurar el objeto 'settings'»).
+  - Ahora configura `Culqi3DS.settings` antes de `generateDevice()`.
+  - Solo escucha esos mensajes mientras el banco está validando.
+  - Usa el correo del administrador (nuevo campo `email_cobro` del enlace), que Culqi exige válido; también lo prellena en el formulario.
 - **Landing:** un error de red muestra «No pudimos conectar» con un botón «Reintentar», en lugar de «Este enlace ya no sirve» o el texto técnico. Los precios de respaldo ahora coinciden con los de la BD.
 ## 2. Pipeline backend (`.github/workflows/deploy-caseritoai.yml`)
 
