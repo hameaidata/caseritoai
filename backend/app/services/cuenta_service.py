@@ -54,6 +54,7 @@ CONSERVAR_ANONIMIZADO: dict[str, str] = {
 }
 
 ORDEN_PURGA: list[tuple[str, str]] = [
+    ("enlaces_pago", "negocio_id = :n"),              # [v2.3] enlaces de pago fuera de la app
     ("actividad_diaria", "negocio_id = :n"),          # [v2.2] minutos de uso (estadística)
     ("reporte_cliente_resumen", "negocio_id = :n"),
     ("reporte_producto_resumen", "negocio_id = :n"),

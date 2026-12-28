@@ -312,6 +312,10 @@ export const comprasApi = {
 // -- Panel de desarrollador (solo es_superadmin) -----------------------------------
 export const adminNegociosApi = {
   listar: () => api.get('/suscripcion/admin/negocios'),
+  // [v2.3] Enlace de pago fuera de la app (página /pagar de la landing), para WhatsApp o correo
+  enlacePago: (negocioId: string) =>
+    api.post<{ url: string; expira_en: string; celular?: string | null; mensaje_whatsapp: string }>(
+      `/suscripcion/admin/negocios/${negocioId}/enlace-pago`),
   confirmarPago: (negocioId: string, data: { dispositivos: number; monto_cents: number; dias?: number }) =>
     api.post(`/suscripcion/admin/negocios/${negocioId}/confirmar-pago`, data),
   actualizarOpenaiKey: (negocioId: string, data: { openai_api_key?: string | null }) =>

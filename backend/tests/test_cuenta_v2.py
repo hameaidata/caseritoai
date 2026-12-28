@@ -84,7 +84,8 @@ async def _sembrar_todo(negocio_id: uuid.UUID) -> None:
                     continue
             valores[n] = (uuid.uuid4() if udt == "uuid" else 1 if dt in ("integer", "smallint", "bigint", "numeric", "double precision", "real")
                           else False if dt == "boolean" else date.today() if dt == "date"
-                          else datetime.now(timezone.utc) if "timestamp" in dt else enums.get(udt, "x") if dt == "USER-DEFINED" else "x")
+                          else datetime.now(timezone.utc) if "timestamp" in dt else enums.get(udt, "x") if dt == "USER-DEFINED"
+                          else uuid.uuid4().hex if n.endswith("_hash") else "x")   # [v2.3] hash único (enlaces_pago)
         ks = list(valores)
         casts = ["$%d::%s" % (i + 1, next(c for c in cols if c["table_name"] == tabla and c["column_name"] == k)["udt_name"]) for i, k in enumerate(ks)]
         fila = await _sql(f"insert into {tabla} ({','.join(ks)}) values ({','.join(casts)}) returning *", *[valores[k] for k in ks], fetch=True)

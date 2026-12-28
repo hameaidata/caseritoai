@@ -26,6 +26,18 @@ from app.services.email_service import enviar_recordatorio_vencimiento, enviar_a
 
 logger = logging.getLogger(__name__)
 
+
+async def _url_pago(db, negocio_id, origen: str = "correo"):
+    """[v2.3] Enlace de pago seguro (página /pagar de la landing) para el correo.
+    Si falla, el correo sale igual con el WhatsApp de soporte."""
+    try:
+        from app.services import enlace_pago
+        _, url, _ = await enlace_pago.crear(db, negocio_id, origen=origen)
+        return url
+    except Exception:
+        logger.exception("No se pudo crear el enlace de pago (negocio_id=%s)", negocio_id)
+        return None
+
 # Hora local (aprox.) a la que corre el job cada día. No es crítico que sea
 # exacta — lo importante es que corra una vez al día.
 HORA_EJECUCION = 9  # 9:00 am
@@ -64,10 +76,11 @@ async def _recordar_pruebas(db, hoy: date) -> None:
         else:
             continue
         premio = await planes_service.progreso_premio(db, sus)
+        url_pago = await _url_pago(db, sus.negocio_id)
         for admin in await _admins_del_negocio(db, sus.negocio_id):
             try:
                 await enviar_recordatorio_prueba(to_email=admin.email, nombre=admin.nombre, dias_restantes=restantes,
-                                                 fecha_fin=fin, premio=premio)
+                                                 fecha_fin=fin, premio=premio, url_pago=url_pago)
             except Exception:
                 logger.exception("Error enviando recordatorio de prueba (negocio_id=%s)", sus.negocio_id)
         setattr(sus, campo, True)
@@ -96,12 +109,13 @@ async def revisar_suscripciones() -> None:
         )
         for suscripcion in result.scalars().all():
             admins = await _admins_del_negocio(db, suscripcion.negocio_id)
+            url_pago = await _url_pago(db, suscripcion.negocio_id)
             for admin in admins:
                 try:
                     await enviar_recordatorio_vencimiento(
                         to_email=admin.email, nombre=admin.nombre, dias_restantes=2,
                         fecha_vencimiento=suscripcion.fecha_vencimiento,
-                        nombre_plan=suscripcion.plan_nombre or "CaseritoAI",
+                        nombre_plan=suscripcion.plan_nombre or "CaseritoAI", url_pago=url_pago,
                     )
                 except Exception:
                     logger.exception("Error enviando recordatorio 2d (negocio_id=%s)", suscripcion.negocio_id)
@@ -119,12 +133,13 @@ async def revisar_suscripciones() -> None:
         )
         for suscripcion in result.scalars().all():
             admins = await _admins_del_negocio(db, suscripcion.negocio_id)
+            url_pago = await _url_pago(db, suscripcion.negocio_id)
             for admin in admins:
                 try:
                     await enviar_recordatorio_vencimiento(
                         to_email=admin.email, nombre=admin.nombre, dias_restantes=1,
                         fecha_vencimiento=suscripcion.fecha_vencimiento,
-                        nombre_plan=suscripcion.plan_nombre or "CaseritoAI",
+                        nombre_plan=suscripcion.plan_nombre or "CaseritoAI", url_pago=url_pago,
                     )
                 except Exception:
                     logger.exception("Error enviando recordatorio 1d (negocio_id=%s)", suscripcion.negocio_id)
@@ -142,11 +157,12 @@ async def revisar_suscripciones() -> None:
         for suscripcion in result.scalars().all():
             suscripcion.estado = EstadoSuscripcion.VENCIDA
             admins = await _admins_del_negocio(db, suscripcion.negocio_id)
+            url_pago = await _url_pago(db, suscripcion.negocio_id)
             for admin in admins:
                 try:
                     await enviar_aviso_plan_vencido(
                         to_email=admin.email, nombre=admin.nombre,
-                        nombre_plan=suscripcion.plan_nombre or "CaseritoAI",
+                        nombre_plan=suscripcion.plan_nombre or "CaseritoAI", url_pago=url_pago,
                     )
                 except Exception:
                     logger.exception("Error enviando aviso de vencimiento (negocio_id=%s)", suscripcion.negocio_id)

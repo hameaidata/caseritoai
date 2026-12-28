@@ -32,7 +32,7 @@ from app.models.negocio import Negocio
 from app.api.v1.deps import get_current_usuario
 from app.core.config import settings
 from app.services.email_service import enviar_email
-from app.services import dispositivos, planes_service, sesion_cache
+from app.services import dispositivos, planes_service, sesion_cache, cobro_culqi, enlace_pago
 from app.core.security import hash_token
 from app.services.realtime_service import notificar_negocio
 
@@ -325,21 +325,8 @@ async def verificar_limite(
 
 
 def _extraer_mensaje_error_culqi(response: httpx.Response) -> str:
-    """
-    Culqi devuelve, en caso de error, un JSON con 'user_message' (ya en
-    español, apto para mostrar tal cual) y 'merchant_message' (técnico, solo
-    para logs). Si el cuerpo no es JSON válido (ej. error de gateway/proxy),
-    devolvemos un mensaje genérico en vez de reventar parseando.
-    """
-    try:
-        body = response.json()
-    except ValueError:
-        return "No se pudo procesar el pago. Intenta de nuevo en unos minutos."
-    return (
-        body.get("user_message")
-        or body.get("merchant_message")
-        or "El banco rechazó el pago. Verifica los datos de tu tarjeta o intenta con otra."
-    )
+    """Compatibilidad: la lógica vive en app/services/cobro_culqi.py."""
+    return cobro_culqi.extraer_mensaje_error(response)
 
 
 @router.post("/pagar")
@@ -350,18 +337,14 @@ async def pagar_suscripcion(
     db: AsyncSession = Depends(get_db),
 ):
     """
-    Cobra con Culqi usando el token generado en el frontend (Culqi Checkout
-    Custom vía WebView — los datos de tarjeta nunca pasan por nuestro backend
-    ni por nuestro código, solo el token de un solo uso que Culqi genera).
-    Si el cargo es exitoso, activa la suscripción por 30 días.
+    Cobra con Culqi usando el token generado en el frontend y, si el cargo es
+    exitoso, activa el plan. [v2.3] La app nueva ya no cobra dentro de la app
+    (política de pagos de Google Play): este endpoint queda para la app anterior.
+    El cobro y la activación viven en app/services/cobro_culqi.py, compartidos
+    con la página /pagar de la landing y el webhook de Culqi.
 
-    Seguridad:
-    - El monto se calcula 100% en el servidor a partir del plan elegido
-      (nunca se confía en un monto enviado por el cliente).
-    - El token de Culqi es de un solo uso: reintentar con el mismo token tras
-      un cobro exitoso falla del lado de Culqi, lo que previene cobros
-      duplicados por reintentos de red o doble-tap accidental.
-    - La clave secreta de Culqi nunca sale del backend.
+    Seguridad: el monto sale del plan en el servidor, el token de Culqi es de un
+    solo uso y la clave secreta nunca sale del backend.
     """
     if not data.culqi_token or not data.culqi_token.strip():
         raise HTTPException(status_code=400, detail="Falta el token de pago")
@@ -371,178 +354,34 @@ async def pagar_suscripcion(
     if not suscripcion:
         raise HTTPException(status_code=404, detail="Sin suscripción")
 
-    # [v2.1] Precio, días, dispositivos, minutos de voz y cuenta Culqi salen de
-    # la tabla `planes`: el monto nunca lo manda el celular.
     plan = await _plan_elegido(db, data.plan_id, data.num_dispositivos)
-    precio_cents = plan.precio_cents
-    nombre_plan = f"{plan.nombre} ({plan.dispositivos} disp.)"
-
-    _, secret_key = planes_service.claves_culqi(plan.cuenta_culqi)
-    if not secret_key or secret_key == _CULQI_PLACEHOLDER_SK or not secret_key.startswith(("sk_test_", "sk_live_")):
-        logger.error("Intento de cobro sin clave secreta de Culqi válida (negocio_id=%s, cuenta=%s)",
-                     current_user.negocio_id, plan.cuenta_culqi_id)
-        raise HTTPException(status_code=503, detail="Los pagos no están disponibles en este momento. Contáctanos por WhatsApp.")
-
-    # Datos best-effort para el motor antifraude de Culqi (reduce denegaciones
-    # injustificadas). Ninguno es obligatorio, se envían si están disponibles.
-    partes_nombre = (current_user.nombre or "").strip().split(" ", 1)
-    first_name = partes_nombre[0] if partes_nombre else None
-    last_name = partes_nombre[1] if len(partes_nombre) > 1 else None
-
-    payload = {
-        "amount": precio_cents,
-        "currency_code": "PEN",
-        "email": current_user.email,
-        "source_id": data.culqi_token,
-        "description": f"CaseritoAI - {nombre_plan}",
-        "capture": True,
-        "metadata": {
-            "negocio_id": str(current_user.negocio_id),
-            "usuario_id": str(current_user.id),
-            "plan": nombre_plan,
-            "plan_id": str(plan.id),
-            "dispositivos": plan.dispositivos,
-        },
-        "antifraud_details": {
-            "email": current_user.email,
-            "first_name": first_name,
-            "last_name": last_name,
-            "country_code": "PE",
-        },
-    }
-    # [v2.1] 3D Secure: la huella del dispositivo va en TODOS los intentos (Culqi
-    # exige que sea la misma en el reintento) y authentication_3DS solo en el
-    # reintento, después de que el titular se validó con su banco.
-    if data.device_finger_print_id:
-        payload["antifraud_details"]["device_finger_print_id"] = data.device_finger_print_id
-    if data.authentication_3DS:
-        payload["authentication_3DS"] = data.authentication_3DS.model_dump(exclude_none=True)
-
-    # Cargo con Culqi — con timeout explícito y manejo de errores de red,
-    # para no dejar la request colgada indefinidamente ni reventar con un
-    # error 500 crudo si Culqi no responde.
-    try:
-        async with httpx.AsyncClient(timeout=20.0) as client:
-            response = await client.post(
-                "https://api.culqi.com/v2/charges",
-                headers={
-                    "Authorization": f"Bearer {secret_key}",
-                    "Content-Type": "application/json",
-                },
-                json=payload,
-            )
-    except httpx.TimeoutException:
-        logger.error("Timeout al conectar con Culqi (negocio_id=%s)", current_user.negocio_id)
-        raise HTTPException(status_code=504, detail="El pago está tardando demasiado. Intenta de nuevo en unos minutos.")
-    except httpx.RequestError as e:
-        logger.error("Error de red al conectar con Culqi (negocio_id=%s): %s", current_user.negocio_id, e)
-        raise HTTPException(status_code=502, detail="No pudimos conectar con la pasarela de pago. Intenta de nuevo.")
-
-    # [v2.1] HTTP 200 = Culqi NO cobró todavía: el banco exige 3D Secure. Antes
-    # esto se trataba como rechazo (402) y fallaba toda tarjeta que pidiera 3DS.
-    # Ahora se le pide a la app que muestre la validación del banco (Culqi3DS)
-    # y reintente con authentication_3DS. No se activa nada todavía.
-    if response.status_code == 200 and not data.authentication_3DS:
-        logger.info("Culqi pide 3DS (negocio_id=%s): %s", current_user.negocio_id, response.text[:300])
-        return {
-            "requiere_3ds": True,
-            "mensaje": "Tu banco necesita confirmar que eres tú. Sigue las instrucciones en pantalla.",
-        }
-
-    if response.status_code != 201:
-        mensaje = _extraer_mensaje_error_culqi(response)
-        logger.warning(
-            "Cobro rechazado por Culqi (negocio_id=%s, status=%s): %s",
-            current_user.negocio_id, response.status_code, response.text[:500],
-        )
-        raise HTTPException(status_code=402, detail=mensaje)
-
-    charge = response.json()
-
-    # Defensa adicional: un 201 debería implicar éxito, pero verificamos el
-    # estado explícito de Culqi antes de activar el plan.
-    if charge.get("state") and charge["state"] not in ("Exitosa", "exitosa"):
-        logger.warning("Cargo Culqi con state inesperado (negocio_id=%s): %s", current_user.negocio_id, charge.get("state"))
-        raise HTTPException(status_code=402, detail=charge.get("user_message") or "El pago no pudo confirmarse. Intenta de nuevo.")
-
-    # Activar suscripción — 30 días exactos desde el día del pago, y se
-    # reinician los avisos de vencimiento para que el nuevo ciclo mande los
-    # suyos propios (2 días antes / 1 día antes) en vez de saltárselos.
-    hoy = date.today()
-    # [v2.1] Renovación anticipada: si el plan sigue vigente, los 30 días se suman
-    # al vencimiento actual (antes se contaban desde hoy y el cliente perdía los
-    # días que le quedaban por pagar antes).
-    desde = hoy
-    if (suscripcion.estado == EstadoSuscripcion.ACTIVA and suscripcion.fecha_vencimiento
-            and suscripcion.fecha_vencimiento > hoy):
-        desde = suscripcion.fecha_vencimiento
-    suscripcion.estado = EstadoSuscripcion.ACTIVA
-    suscripcion.plan_nombre = nombre_plan
-    suscripcion.plan_precio_cents = precio_cents
-    if desde == hoy:
-        suscripcion.fecha_inicio_plan = hoy
-    suscripcion.fecha_vencimiento = desde + timedelta(days=plan.duracion_dias)
-    suscripcion.plan_id = plan.id
-    suscripcion.minutos_voz_mes = plan.minutos_voz_mes
-    suscripcion.recordatorio_2d_enviado = False
-    suscripcion.recordatorio_1d_enviado = False
-    # Ya se pagó — la solicitud manual (si la había) queda resuelta.
-    suscripcion.solicitud_contacto_fecha = None
-    suscripcion.solicitud_contacto_dispositivos = None
-
-    pago = PagoSuscripcion(
-        suscripcion_id=suscripcion.id,
-        monto_cents=precio_cents,
-        moneda="PEN",
-        culqi_charge_id=charge.get("id"),
-        estado="exitoso",
-        periodo_inicio=desde,
-        periodo_fin=desde + timedelta(days=plan.duracion_dias),
-        plan_id=plan.id,
-        cuenta_culqi_id=plan.cuenta_culqi_id,  # [v2.1] a qué cuenta Culqi entró el dinero
+    res = await cobro_culqi.crear_cargo(
+        plan=plan, negocio_id=current_user.negocio_id, email=current_user.email, nombre=current_user.nombre,
+        culqi_token=data.culqi_token, device_finger_print_id=data.device_finger_print_id,
+        authentication_3DS=data.authentication_3DS.model_dump(exclude_none=True) if data.authentication_3DS else None,
+        usuario_id=current_user.id,
     )
-    db.add(pago)
+    if res["requiere_3ds"]:
+        return {"requiere_3ds": True, "mensaje": res["mensaje"]}
+    charge = res["charge"]
 
-    # Actualizar límite de dispositivos del negocio
-    r_conf = await db.execute(
-        select(ConfiguracionNegocio).where(ConfiguracionNegocio.negocio_id == current_user.negocio_id)
-    )
-    conf_negocio = r_conf.scalar_one_or_none()
-    if conf_negocio:
-        conf_negocio.max_dispositivos = plan.dispositivos
-    else:
-        db.add(ConfiguracionNegocio(negocio_id=current_user.negocio_id, max_dispositivos=plan.dispositivos))
-
-    # [v2.1] Si el plan nuevo tiene MENOS dispositivos que los conectados, se
-    # quedan los más recientes (siempre el que pagó) y el resto se desconecta.
     token_actual = (request.headers.get("Authorization") or "").removeprefix("Bearer ").strip()
-    cerradas = await dispositivos.ajustar_al_limite(
-        db, current_user.negocio_id, plan.dispositivos, hash_token(token_actual) if token_actual else None)
-
+    cerradas = await cobro_culqi.activar_plan(
+        db, suscripcion=suscripcion, plan=plan, charge_id=charge.get("id"),
+        token_hash_actual=hash_token(token_actual) if token_actual else None)
     await db.commit()
     await sesion_cache.revocar(cerradas)
 
-    logger.info(
-        "Pago exitoso — negocio_id=%s plan=%s charge_id=%s monto_cents=%s",
-        current_user.negocio_id, nombre_plan, charge.get("id"), precio_cents,
-    )
-
-    r_negocio = await db.execute(select(Negocio).where(Negocio.id == current_user.negocio_id))
-    negocio_pagador = r_negocio.scalar_one_or_none()
-    for negocio_id_dev in await _negocios_superadmin_ids(db):
-        await notificar_negocio(negocio_id_dev, "pago_recibido", {
-            "negocio_id": str(current_user.negocio_id),
-            "negocio_nombre": negocio_pagador.nombre if negocio_pagador else "-",
-            "monto_soles": precio_cents / 100,
-            "plan": nombre_plan,
-        })
+    logger.info("Pago exitoso — negocio_id=%s plan=%s charge_id=%s monto_cents=%s",
+                current_user.negocio_id, cobro_culqi.nombre_plan(plan), charge.get("id"), plan.precio_cents)
+    await cobro_culqi.notificar_pago(db, current_user.negocio_id, plan)
 
     return {
         "requiere_3ds": False,  # [v2.1]
-        "mensaje": f"Pago exitoso. {nombre_plan} activado por {plan.duracion_dias} días.",
+        "mensaje": f"Pago exitoso. {cobro_culqi.nombre_plan(plan)} activado por {plan.duracion_dias} días.",
         "vencimiento": suscripcion.fecha_vencimiento,
         "dispositivos": plan.dispositivos,
-        "precio_soles": precio_cents / 100,
+        "precio_soles": plan.precio_cents / 100,
     }
 
 
@@ -840,6 +679,26 @@ async def corregir_identificacion(
         raise HTTPException(status_code=409, detail="Ese número ya está registrado en otro negocio") from None
     return {"negocio_id": str(negocio.id), "pais": negocio.pais, "ruc": negocio.ruc,
             "etiqueta_id": etiqueta(negocio.pais), "datos_pendientes": datos_pendientes(negocio.ruc, negocio.pais)}
+
+
+@router.post("/admin/negocios/{negocio_id}/enlace-pago")
+async def crear_enlace_pago(
+    negocio_id: UUID,
+    current_user: Usuario = Depends(get_current_usuario),
+    db: AsyncSession = Depends(get_db),
+):
+    """[v2.3] Enlace de pago (página /pagar de la landing) para enviarlo por WhatsApp
+    o correo. Vence en HORAS_ENLACE_PAGO horas y sirve para un solo pago."""
+    _solo_superadmin(current_user)
+    negocio = (await db.execute(select(Negocio).where(Negocio.id == negocio_id))).scalar_one_or_none()
+    if negocio is None:
+        raise HTTPException(status_code=404, detail="Negocio no encontrado")
+    _, url, expira = await enlace_pago.crear(db, negocio_id, origen="panel")
+    await db.commit()
+    mensaje = (f"Hola, te escribimos de CaseritoAI. Este es tu enlace seguro para pagar el plan de "
+               f"{negocio.nombre}:\n{url}\n\nEl pago se hace con Culqi y tu plan se activa al instante. "
+               f"El enlace vence en {settings.HORAS_ENLACE_PAGO} horas.")
+    return {"url": url, "expira_en": expira.isoformat(), "celular": negocio.celular, "mensaje_whatsapp": mensaje}
 
 
 @router.post("/admin/negocios/{negocio_id}/confirmar-pago")

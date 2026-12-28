@@ -80,6 +80,11 @@ class Settings(BaseSettings):
     # Culqi
     CULQI_PUBLIC_KEY: str = ""
     CULQI_SECRET_KEY: str = ""
+    # [v2.3] Pago fuera de la app: página /pagar de la landing (enlace firmado por correo/WhatsApp)
+    URL_PAGO_WEB: str = "https://caserito.hameraidata.com/pagar"
+    HORAS_ENLACE_PAGO: int = 72
+    # Opcional: si se define, el webhook de Culqi debe llamarse con ?k=<este valor>
+    CULQI_WEBHOOK_TOKEN: str = ""
 
     # Suscripciones - Trial
     TRIAL_DAYS: int = 7

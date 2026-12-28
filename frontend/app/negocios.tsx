@@ -14,7 +14,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity,
-  ActivityIndicator, TextInput, Modal, RefreshControl, Switch, Linking,
+  ActivityIndicator, TextInput, Modal, RefreshControl, Switch, Linking, Share,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
@@ -288,6 +288,18 @@ export default function NegociosDesarrolladorScreen() {
     const d = (cel || '').replace(/\D/g, '');
     if (d) abrirEnlace(`https://wa.me/${d.length === 9 ? '51' + d : d}`);
   };
+  // [v2.3] Enlace de pago seguro (landing /pagar): se abre WhatsApp con el mensaje listo
+  // o, sin celular, el menú de compartir.
+  const enviarEnlacePago = async (n: NegocioItem) => {
+    try {
+      const { data } = await adminNegociosApi.enlacePago(n.negocio_id);
+      const d = (data.celular || n.celular || '').replace(/\D/g, '');
+      if (d) abrirEnlace(`https://wa.me/${d.length === 9 ? '51' + d : d}?text=${encodeURIComponent(data.mensaje_whatsapp)}`);
+      else await Share.share({ message: data.mensaje_whatsapp });
+    } catch (e: any) {
+      Toast.show({ type: 'error', text1: 'No se pudo crear el enlace de pago', text2: mensajeErrorApi(e, '') });
+    }
+  };
   const correo = (email?: string | null, asunto = 'CaseritoAI') => email && abrirEnlace(`mailto:${email}?subject=${encodeURIComponent(asunto)}`);
   const ubicar = (n: NegocioItem) =>
     abrirEnlace(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(n.direccion ? `${n.direccion}, Perú` : `${n.nombre} Perú`)}`);
@@ -427,6 +439,11 @@ export default function NegociosDesarrolladorScreen() {
                   </TouchableOpacity>
                 </View>
                 {n.direccion ? <Text style={styles.sub}>📍 {n.direccion}</Text> : null}
+                <TouchableOpacity style={[styles.contactoBtn, { alignSelf: 'flex-start', marginTop: Spacing.xs }]}
+                  onPress={() => enviarEnlacePago(n)}>
+                  <Ionicons name="card-outline" size={moderateScale(16)} color={Colors.secondary} />
+                  <Text style={styles.contactoTxt}>Enviar enlace de pago</Text>
+                </TouchableOpacity>
 
                 {/* Solicitudes */}
                 {n.solicitud_pendiente && (

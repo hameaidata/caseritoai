@@ -204,8 +204,34 @@ def _formatear_fecha(f: date) -> str:
     return f"{f.day} de {meses[f.month - 1]}"
 
 
+_WHATSAPP_SOPORTE = "+51 975 682 160"
+
+
+def _pago_texto(url_pago: str | None) -> str:
+    """[v2.3] Cómo pagar: el enlace seguro (página /pagar) o, sin enlace, WhatsApp.
+    Nunca "desde la app": la app no cobra (política de pagos de Google Play)."""
+    if url_pago:
+        return f"Paga tu plan con este enlace seguro (Culqi):\n{url_pago}\nTu plan se activa al instante."
+    return f"Para pagar tu plan, escríbenos por WhatsApp: {_WHATSAPP_SOPORTE}"
+
+
+def _pago_html(url_pago: str | None, texto_boton: str = "Pagar mi plan") -> str:
+    if url_pago:
+        return f"""
+    <div style="text-align:center;margin:0 0 20px;">
+      <a href="{url_pago}" style="display:inline-block;background:#2C4257;color:#FFFFFF;text-decoration:none;
+         font-weight:700;font-size:15px;padding:14px 28px;border-radius:10px;">{texto_boton}</a>
+      <p style="margin:10px 0 0;color:#64748B;font-size:12px;">Pago seguro con Culqi · tu plan se activa al instante</p>
+    </div>"""
+    return f"""
+    <p style="margin:0 0 20px;color:#475569;font-size:14px;">
+      Para pagar tu plan, escríbenos por WhatsApp: <strong>{_WHATSAPP_SOPORTE}</strong>
+    </p>"""
+
+
 async def enviar_recordatorio_vencimiento(
     to_email: str, nombre: str, dias_restantes: int, fecha_vencimiento: date, nombre_plan: str,
+    url_pago: str | None = None,
 ) -> None:
     """
     dias_restantes: 2 o 1. El asunto y el tono cambian ligeramente para que
@@ -219,8 +245,8 @@ async def enviar_recordatorio_vencimiento(
 
 Tu plan {nombre_plan} de CaseritoAI vence {palabra_dia} ({fecha_txt}).
 
-Para seguir usando la app sin interrupciones, renueva tu plan antes de esa fecha
-desde la sección "Suscripción" en la app.
+Para seguir usando la app sin interrupciones, renueva tu plan antes de esa fecha.
+{_pago_texto(url_pago)}
 
 Si tu plan vence, no perderás ningún dato — solo se bloqueará el acceso hasta
 que renueves.
@@ -236,9 +262,10 @@ que renueves.
       <p style="margin:0;color:{color};font-size:22px;font-weight:800;">{fecha_txt}</p>
     </div>
     <p style="margin:0 0 20px;color:#475569;font-size:15px;line-height:1.6;">
-      Tu plan <strong>{nombre_plan}</strong> está por vencer. Renueva desde la sección
-      "Suscripción" en la app para seguir registrando ventas, fiados y compras sin interrupciones.
+      Tu plan <strong>{nombre_plan}</strong> está por vencer. Renuévalo para seguir registrando
+      ventas, fiados y compras sin interrupciones.
     </p>
+    {_pago_html(url_pago, "Renovar mi plan")}
     <p style="margin:0;color:#64748B;font-size:13px;line-height:1.5;">
       Si el plan vence, no se elimina ningún dato — solo se bloquea el acceso hasta que renueves.
     </p>
@@ -249,7 +276,7 @@ que renueves.
 
 
 async def enviar_recordatorio_prueba(to_email: str, nombre: str, dias_restantes: int, fecha_fin: date,
-                                     premio: dict | None = None) -> None:
+                                     premio: dict | None = None, url_pago: str | None = None) -> None:
     """[v2.2] La prueba gratuita termina en 2 días o mañana. Si aún puede ganar los
     días extra, se lo recuerda con lo que le falta."""
     fecha_txt = _formatear_fecha(fecha_fin)
@@ -269,7 +296,8 @@ async def enviar_recordatorio_prueba(to_email: str, nombre: str, dias_restantes:
 Tu prueba gratuita de CaseritoAI termina {palabra_dia} ({fecha_txt}).
 {extra}
 
-Para seguir usando la app, elige tu plan desde la sección "Suscripción".
+Para seguir usando la app cuando termine la prueba, elige tu plan.
+{_pago_texto(url_pago)}
 Tus datos no se borran: si la prueba termina, solo se bloquea el acceso hasta que elijas un plan.
 
 — CaseritoAI
@@ -286,8 +314,9 @@ Tus datos no se borran: si la prueba termina, solo se bloquea el acceso hasta qu
     </div>
     {bloque_extra}
     <p style="margin:0 0 20px;color:#475569;font-size:15px;line-height:1.6;">
-      Para seguir registrando ventas, fiados y compras, elige tu plan desde la sección "Suscripción" en la app.
+      Para seguir registrando ventas, fiados y compras cuando termine la prueba, elige tu plan.
     </p>
+    {_pago_html(url_pago, "Elegir y pagar mi plan")}
     <p style="margin:0;color:#64748B;font-size:13px;line-height:1.5;">
       Tus datos no se borran: si la prueba termina, solo se bloquea el acceso hasta que elijas un plan.
     </p>
@@ -298,7 +327,7 @@ Tus datos no se borran: si la prueba termina, solo se bloquea el acceso hasta qu
     await enviar_email(to_email, asunto, html_body, text_body)
 
 
-async def enviar_aviso_plan_vencido(to_email: str, nombre: str, nombre_plan: str) -> None:
+async def enviar_aviso_plan_vencido(to_email: str, nombre: str, nombre_plan: str, url_pago: str | None = None) -> None:
     """Se envía cuando el plan efectivamente vence y se corta el acceso."""
     text_body = f"""Hola {nombre},
 
@@ -308,11 +337,11 @@ Ningún dato se eliminó: tus ventas, fiados, proveedores e inventario siguen
 guardados tal cual los dejaste. Apenas renueves tu plan, vuelves a tener acceso
 completo de inmediato.
 
-Para renovar, contáctanos por WhatsApp: +51 975 682 160
+{_pago_texto(url_pago)}
 
 — CaseritoAI
 """
-    contenido = """
+    contenido = f"""
     <p style="margin:0 0 16px;color:#475569;font-size:15px;line-height:1.6;">
       Tu plan venció y el acceso a CaseritoAI quedó bloqueado.
     </p>
@@ -322,9 +351,7 @@ Para renovar, contáctanos por WhatsApp: +51 975 682 160
         guardados tal cual. Apenas renueves, recuperas el acceso completo de inmediato.
       </p>
     </div>
-    <p style="margin:0;color:#475569;font-size:14px;">
-      Para renovar, escríbenos por WhatsApp: <strong>+51 975 682 160</strong>
-    </p>
+    {_pago_html(url_pago, "Renovar mi plan")}
     """
     html_body = _envoltorio_html("Plan vencido", contenido)
     await enviar_email(to_email, "Tu plan venció — CaseritoAI", html_body, text_body)

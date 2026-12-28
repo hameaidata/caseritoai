@@ -574,6 +574,27 @@ Solo en fiados a clientes (`MovimientoScreen.tsx`, lógica en `src/utils/validar
   - Ayuda de Suscripción.
   - Términos en Acerca de: sin precios viejos ni mención del procesador de pagos.
 - La activación manual del plan desde el panel del superadmin sigue igual.
+
+## 1.31 Pago del plan fuera de la app: enlace seguro + página /pagar + webhook de Culqi — v2.3
+
+- **Enlace de pago** (`enlaces_pago`, migración **0027**):
+  - El token aleatorio solo viaja en el enlace; en la BD se guarda su SHA-256.
+  - Vence en 72 h (`HORAS_ENLACE_PAGO`), sirve para un solo pago y solo para el plan de ese negocio.
+  - Incluido en `ORDEN_PURGA` y en `limpiar_negocios_cliente.sql`.
+- **Endpoints públicos** (`/api/v1/pagos`, sin bloqueo):
+  - `GET /enlace/{token}`: nombre del negocio, correo enmascarado, estado y planes con la clave pública.
+  - `POST /enlace/{token}/cobrar`: monto del servidor, 3D Secure, activa el plan y marca el enlace como usado.
+  - `POST /webhook/culqi`: del aviso solo toma el id del cargo, lo consulta a Culqi con cada clave secreta activa, verifica monto y moneda, y activa una sola vez por cargo. Opcional: `?k=` con `CULQI_WEBHOOK_TOKEN`.
+- **Cobro y activación** pasan a `services/cobro_culqi.py`, compartidos con `/suscripcion/pagar` (mismo comportamiento, mismas pruebas).
+- **Panel del superadmin:**
+  - Botón «Enviar enlace de pago»: abre WhatsApp con el mensaje y el enlace listos.
+  - Endpoint `POST /suscripcion/admin/negocios/{id}/enlace-pago`.
+- **Correos:** recordatorios de prueba y de vencimiento y aviso de plan vencido llevan el botón con el enlace de pago. Ya no dicen «desde la app». Si no se pudo crear el enlace, dan el WhatsApp de soporte.
+- **Landing** (repo `web-caseritoai`):
+  - Nueva página `/pagar` con el formulario oficial de Culqi y 3D Secure.
+  - Se eliminó la ruta `/api/checkout` (no corría en GitHub Pages y cobraba el monto enviado por el navegador).
+  - Precios leídos de la API.
+  - Términos y reembolsos sin «renovación automática».
 ## 2. Pipeline backend (`.github/workflows/deploy-caseritoai.yml`)
 
 | # | Cambio | Por qué |

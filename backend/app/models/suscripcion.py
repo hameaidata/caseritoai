@@ -96,3 +96,22 @@ class OperacionDiaria(Base):
     negocio_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("negocios.id"), index=True)
     fecha: Mapped[date] = mapped_column(Date, index=True)
     cantidad: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class EnlacePago(Base):
+    """[v2.3] Enlace de pago fuera de la app (correo / WhatsApp → página /pagar de la landing).
+
+    El token va solo en el enlace: aquí se guarda su hash SHA-256. Vence (expira_en)
+    y es de un solo uso (usado_en se llena con el pago exitoso). Solo sirve para
+    pagar el plan de ESE negocio: no da acceso a sus datos.
+    """
+    __tablename__ = "enlaces_pago"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    negocio_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("negocios.id"), index=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    origen: Mapped[str] = mapped_column(String(20), default="panel")      # panel | correo
+    expira_en: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    usado_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=True)
+    culqi_charge_id: Mapped[str] = mapped_column(String(100), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
