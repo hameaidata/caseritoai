@@ -2,6 +2,7 @@ import uuid
 from datetime import datetime
 from sqlalchemy import String, DateTime, Date, Integer, Boolean, Text, ForeignKey, func, text, Index
 from sqlalchemy.orm import Mapped, mapped_column, relationship
+from app.core.cifrado import SecretoCifrado
 from app.db.base import Base
 
 
@@ -17,7 +18,7 @@ class ConfiguracionSistema(Base):
 
     # Culqi — claves del dueño del sistema (Hamer)
     culqi_public_key: Mapped[str] = mapped_column(String(200), default="pk_test_...")
-    culqi_secret_key: Mapped[str] = mapped_column(String(200), default="sk_test_...")
+    culqi_secret_key: Mapped[str] = mapped_column(SecretoCifrado(600), default="sk_test_...")   # [v2.3] cifrada en la BD
 
     # Trial por negocio
     trial_days: Mapped[int] = mapped_column(Integer, default=7)
@@ -31,7 +32,7 @@ class ConfiguracionSistema(Base):
     max_dispositivos_por_negocio: Mapped[int] = mapped_column(Integer, default=3)
 
     # OpenAI — clave global de Hamer (fallback si el negocio no pone la suya)
-    openai_api_key: Mapped[str] = mapped_column(String(200), default="")
+    openai_api_key: Mapped[str] = mapped_column(SecretoCifrado(600), default="")   # [v2.3] cifrada en la BD
 
     # Planes por cantidad de dispositivos (precio en céntimos de sol).
     # Calibrados según el mercado objetivo real (bodegas/tiendas familiares como
@@ -77,7 +78,7 @@ class ConfiguracionNegocio(Base):
     negocio_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("negocios.id"), unique=True, index=True)
 
     # Clave OpenAI propia del negocio (requerida para usar voz/IA)
-    openai_api_key: Mapped[str] = mapped_column(String(200), nullable=True)
+    openai_api_key: Mapped[str] = mapped_column(SecretoCifrado(600), nullable=True)   # [v2.3] cifrada en la BD
 
     # Cuántos dispositivos pueden usar la cuenta al mismo tiempo
     # None = usar el default de ConfiguracionSistema.max_dispositivos_por_negocio

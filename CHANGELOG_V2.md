@@ -635,6 +635,9 @@ Solo en fiados a clientes (`MovimientoScreen.tsx`, lógica en `src/utils/validar
    - La clave de cifrado es `CIFRADO_SECRETOS_KEY` o, si no está, se deriva de `SECRET_KEY`.
    - El código lee la clave en claro (`SecretoCifrado`). Los valores antiguos en texto plano se siguen leyendo y el job diario los cifra (`cifrar_pendientes`).
    - ⚠ Si cambia `SECRET_KEY`, hay que volver a pegar la clave secreta en el panel.
+6. **Todos los secretos de la BD cifrados** (`COLUMNAS_SECRETAS`): `cuentas_culqi.secret_key`, `configuracion_sistema.culqi_secret_key`, `configuracion_sistema.openai_api_key` y `configuracion_negocio.openai_api_key`.
+   - La migración **0029** amplía esas columnas a `varchar(600)`, porque el texto cifrado de una clave de OpenAI no cabía en 200.
+   - El job diario cifra lo que aún esté en texto plano, incluido lo pegado a mano por SQL.
 ## 2. Pipeline backend (`.github/workflows/deploy-caseritoai.yml`)
 
 | # | Cambio | Por qué |

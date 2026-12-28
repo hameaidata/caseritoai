@@ -438,3 +438,36 @@ def test_sin_usar_la_app_la_prueba_termina_y_avisos_por_correo(monkeypatch):
     assert sorted((x["to_email"], x["dias_restantes"]) for x in mios) == sorted([(e2, 2), (e1, 1)])
     assert all(x["premio"]["dias"] == 7 and not x["premio"]["aplicado"] for x in mios)
     assert vencida.status_code == 402, "7 días sin usar la app: se bloquea"
+
+
+def test_claves_de_openai_y_culqi_quedan_cifradas_en_la_bd(openai_falso):
+    """[v2.3] Lo que se guarda por el panel queda cifrado; lo antiguo en texto plano
+    lo cifra el job diario. La app sigue leyendo las claves en claro."""
+    async def go():
+        from app.core.cifrado import cifrar_pendientes, PREFIJO
+        from app.db.base import AsyncSessionLocal
+        from app.services.voz_service import get_openai_api_key
+        sa = await _base()
+        clave = "sk-proj-" + "Q" * 150 + "Z9Z9"                       # largo real de una clave de OpenAI
+        async with await _cliente() as c:
+            p = await c.patch(f"{V}/admin/sistema", headers=_h(sa), json={"openai_api_key": clave})
+            leido = (await c.get(f"{V}/admin/sistema", headers=_h(sa))).json()
+            sk_nueva = await c.post(f"{V}/sistema/cuentas-culqi", headers=_h(sa), json={
+                "nombre": "Cuenta cifrada", "modo": "test", "public_key": "pk_test_CIF", "secret_key": "sk_test_CIFRADA123"})
+        crudo_sis = (await _sql("select openai_api_key k from configuracion_sistema where id=1", fetch=True))[0]["k"]
+        crudo_cta = (await _sql("select secret_key k from cuentas_culqi where public_key='pk_test_CIF'", fetch=True))[0]["k"]
+        # una clave propia de negocio pegada a mano por SQL (texto plano) → el job la cifra
+        neg = (await _sql("select negocio_id from configuracion_negocio limit 1", fetch=True))[0]["negocio_id"]
+        await _sql("update configuracion_negocio set openai_api_key='sk-propia-PLANA' where negocio_id=$1", neg)
+        async with AsyncSessionLocal() as db:
+            await cifrar_pendientes(db)
+            en_claro = await get_openai_api_key(neg, db)
+        crudo_neg = (await _sql("select openai_api_key k from configuracion_negocio where negocio_id=$1", neg, fetch=True))[0]["k"]
+        await _sql("update configuracion_negocio set openai_api_key=null where negocio_id=$1", neg)
+        return p, leido, sk_nueva, crudo_sis, crudo_cta, crudo_neg, en_claro, PREFIJO
+    p, leido, sk_nueva, crudo_sis, crudo_cta, crudo_neg, en_claro, PREFIJO = asyncio.run(go())
+    assert p.status_code == 200 and sk_nueva.status_code == 201, (p.text, sk_nueva.text)
+    assert crudo_sis.startswith(PREFIJO) and "QQQQ" not in crudo_sis
+    assert crudo_cta.startswith(PREFIJO) and "CIFRADA" not in crudo_cta
+    assert crudo_neg.startswith(PREFIJO) and en_claro == "sk-propia-PLANA"
+    assert leido["openai_api_key"].endswith("Z9Z9") and "QQQQQQQQ" not in leido["openai_api_key"]

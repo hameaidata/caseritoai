@@ -1,6 +1,6 @@
 """
-[v2.3] Cifrado de secretos guardados en la base de datos (hoy: la clave secreta de
-cada cuenta Culqi, `cuentas_culqi.secret_key`).
+[v2.3] Cifrado de secretos guardados en la base de datos: claves secretas de Culqi
+y claves de OpenAI (lista en COLUMNAS_SECRETAS).
 
 Por qué: si alguien obtuviera una copia de la base (Neon), con la clave secreta
 podría cobrar o reembolsar en la cuenta Culqi. Cifrada, la copia no sirve sin la
@@ -74,17 +74,28 @@ class SecretoCifrado(TypeDecorator):
         return descifrar(value)
 
 
+# Columnas con secretos (tabla, columna). Todas usan SecretoCifrado en los modelos.
+COLUMNAS_SECRETAS = [
+    ("cuentas_culqi", "secret_key"),                 # clave secreta de cada cuenta Culqi
+    ("configuracion_sistema", "culqi_secret_key"),   # clave Culqi antigua (respaldo)
+    ("configuracion_sistema", "openai_api_key"),     # clave global de OpenAI
+    ("configuracion_negocio", "openai_api_key"),     # clave propia de OpenAI de un negocio
+]
+
+
 async def cifrar_pendientes(db) -> int:
-    """Cifra las claves secretas de Culqi que aún están en texto plano (de antes de v2.3).
-    Lo corre el job diario; es idempotente. Devuelve cuántas cifró."""
+    """Cifra los secretos que aún están en texto plano (de antes de v2.3, o pegados a
+    mano por SQL). Lo corre el job diario; es idempotente. Devuelve cuántos cifró."""
     from sqlalchemy import text
-    filas = (await db.execute(text(
-        "select id, secret_key from cuentas_culqi where secret_key is not null and secret_key <> '' "
-        "and secret_key not like 'enc:v1:%'"))).all()
-    for fila in filas:
-        await db.execute(text("update cuentas_culqi set secret_key = :v where id = :i"),
-                         {"v": cifrar(fila.secret_key), "i": fila.id})
-    if filas:
+    total = 0
+    for tabla, col in COLUMNAS_SECRETAS:
+        filas = (await db.execute(text(
+            f"select id, {col} as v from {tabla} where {col} is not null and {col} <> '' "
+            f"and {col} not like 'enc:v1:%'"))).all()
+        for fila in filas:
+            await db.execute(text(f"update {tabla} set {col} = :v where id = :i"), {"v": cifrar(fila.v), "i": fila.id})
+        total += len(filas)
+    if total:
         await db.commit()
-        logger.info("Claves secretas de Culqi cifradas: %s", len(filas))
-    return len(filas)
+        logger.info("Secretos cifrados en la BD: %s", total)
+    return total
