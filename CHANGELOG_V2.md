@@ -590,10 +590,20 @@ Solo en fiados a clientes (`MovimientoScreen.tsx`, lógica en `src/utils/validar
   - Botón «Enviar enlace de pago»: abre WhatsApp con el mensaje y el enlace listos.
   - Endpoint `POST /suscripcion/admin/negocios/{id}/enlace-pago`.
 - **Correos:** recordatorios de prueba y de vencimiento y aviso de plan vencido llevan el botón con el enlace de pago. Ya no dicen «desde la app». Si no se pudo crear el enlace, dan el WhatsApp de soporte.
+- **Autoservicio:** `POST /pagos/solicitar-enlace` con el correo del administrador.
+  - El enlace llega solo a ese correo (`enviar_enlace_pago`).
+  - Responde siempre lo mismo, exista o no la cuenta.
+  - Máximo 3 enlaces por hora por negocio.
 - **Landing** (repo `web-caseritoai`):
   - Nueva página `/pagar` con el formulario oficial de Culqi y 3D Secure.
   - Se eliminó la ruta `/api/checkout` (no corría en GitHub Pages y cobraba el monto enviado por el navegador).
-  - Precios leídos de la API.
+  - `/pagar` sin enlace: el cliente escribe su correo y recibe su enlace.
+  - `/pagar` con enlace: pasos «Elige tu plan → Paga → Listo», resumen con «Activo hasta» y total, y botón fijo en el celular.
+  - Enlace vencido o usado: pide uno nuevo ahí mismo.
+  - Botón «Pagar mi plan» en el menú y bajo los precios.
+  - Planes (nombre, celulares, minutos de voz, precio, descripción, «Más elegido») leídos de la BD (`lib/planes.ts`).
+  - `/checkout` muestra «Empieza en 3 pasos».
+  - La prueba gratis dice 7 días en todo el sitio (antes decía 14).
   - Términos y reembolsos sin «renovación automática».
 ## 2. Pipeline backend (`.github/workflows/deploy-caseritoai.yml`)
 

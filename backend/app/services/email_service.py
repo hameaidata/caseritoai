@@ -357,6 +357,37 @@ completo de inmediato.
     await enviar_email(to_email, "Tu plan venció — CaseritoAI", html_body, text_body)
 
 
+async def enviar_enlace_pago(to_email: str, nombre: str, negocio: str, url_pago: str, horas: int) -> None:
+    """[v2.3] El cliente pidió su enlace de pago desde la web (caserito.hameraidata.com/pagar)."""
+    from html import escape
+    text_body = f"""Hola {nombre},
+
+Pediste el enlace para pagar el plan de {negocio} en CaseritoAI:
+
+{url_pago}
+
+Pago seguro con Culqi · tu plan se activa al instante.
+El enlace vence en {horas} horas y sirve para un solo pago.
+
+Si no lo pediste tú, ignora este correo: nadie puede ver tus datos con él.
+
+— CaseritoAI
+"""
+    contenido = f"""
+    <p style="margin:0 0 8px;color:#64748B;font-size:14px;">Hola, <strong style="color:#0F172A;">{escape(nombre)}</strong></p>
+    <p style="margin:0 0 20px;color:#475569;font-size:15px;line-height:1.6;">
+      Aquí está el enlace para pagar el plan de <strong>{escape(negocio)}</strong>.
+    </p>
+    {_pago_html(url_pago, "Pagar mi plan")}
+    <p style="margin:0;color:#64748B;font-size:13px;line-height:1.5;text-align:center;">
+      Vence en {horas} horas y sirve para un solo pago.<br>
+      Si no lo pediste tú, ignora este correo: nadie puede ver tus datos con él.
+    </p>
+    """
+    html_body = _envoltorio_html("Tu enlace de pago", contenido)
+    await enviar_email(to_email, "Tu enlace para pagar CaseritoAI", html_body, text_body)
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # [v2.1] Alerta: un dispositivo más del que permite el plan intentó ingresar
 # ─────────────────────────────────────────────────────────────────────────────

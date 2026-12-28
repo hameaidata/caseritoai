@@ -158,3 +158,30 @@ def test_correos_llevan_el_enlace_de_pago_y_no_mandan_a_pagar_en_la_app(monkeypa
     for asunto, html, texto in enviados:
         assert "en la app" not in texto.replace("usando la app", ""), asunto
     assert "WhatsApp" in enviados[3][2] and url not in enviados[3][2]
+
+
+def test_el_cliente_pide_su_enlace_por_correo_sin_revelar_cuentas(monkeypatch):
+    from app.services import email_service
+    enviados = []
+
+    async def falso(to_email, nombre, negocio, url, horas):
+        enviados.append((to_email, url))
+    monkeypatch.setattr(email_service, "enviar_enlace_pago", falso)
+
+    async def go():
+        async with await _cliente() as c:
+            correo = _email()
+            r = await _registrar(c, correo)
+            ok = await c.post(f"{V}/pagos/solicitar-enlace", json={"email": correo.upper()})
+            nadie = await c.post(f"{V}/pagos/solicitar-enlace", json={"email": "nadie-" + _email()})
+            for _ in range(4):                                     # tope: 3 por hora
+                await c.post(f"{V}/pagos/solicitar-enlace", json={"email": correo})
+            ver = await c.get(f"{V}/pagos/enlace/{enviados[0][1].split('?t=')[1]}")
+            n = await _sql("select count(*) n from enlaces_pago where negocio_id=$1 and origen='web'",
+                           uuid.UUID(r["negocio_id"]), fetch=True)
+            return correo, ok, nadie, ver, n[0]["n"]
+    correo, ok, nadie, ver, n = asyncio.run(go())
+    assert ok.status_code == 200 and nadie.status_code == 200 and ok.json() == nadie.json()   # misma respuesta
+    assert enviados[0][0] == correo and "/pagar?t=" in enviados[0][1]
+    assert ver.status_code == 200
+    assert n == 3 and len(enviados) == 3

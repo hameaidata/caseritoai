@@ -7,19 +7,20 @@ credencial: solo permite ver el estado del plan de ESE negocio y pagarlo.
 
 - GET  /pagos/enlace/{token}          → negocio, estado del plan y planes a la venta
 - POST /pagos/enlace/{token}/cobrar   → cobra con Culqi (3DS incluido) y activa el plan
+- POST /pagos/solicitar-enlace        → el cliente pide su enlace con su correo (llega por correo)
 - POST /pagos/webhook/culqi           → respaldo: Culqi avisa un cargo; se verifica
                                          consultando el cargo a la API de Culqi
 """
 import json
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 from uuid import UUID
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, Field
-from sqlalchemy import select
+from pydantic import BaseModel, EmailStr, Field
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -128,6 +129,45 @@ async def cobrar_enlace(token: str, data: CobrarEnlaceRequest, db: AsyncSession 
         "vencimiento": sus.fecha_vencimiento.isoformat() if sus.fecha_vencimiento else None,
         "plan": plan.nombre,
     }
+
+
+class SolicitarEnlaceRequest(BaseModel):
+    email: EmailStr
+
+
+MAX_ENLACES_WEB_POR_HORA = 3
+_RESPUESTA_GENERICA = ("Si ese correo es de un administrador registrado en CaseritoAI, "
+                       "te enviamos el enlace de pago. Revisa tu bandeja de entrada y la carpeta de spam.")
+
+
+@router.post("/solicitar-enlace")
+async def solicitar_enlace(data: SolicitarEnlaceRequest, db: AsyncSession = Depends(get_db)):
+    """Autoservicio desde la web: el administrador escribe su correo y el enlace le
+    llega A ESE CORREO (así solo el dueño de la cuenta puede usarlo). La respuesta
+    es siempre la misma, exista o no la cuenta, para no revelar qué correos están
+    registrados. Máximo 3 enlaces por hora por negocio."""
+    from app.services.email_service import enviar_enlace_pago
+    email = data.email.strip().lower()
+    usuario = (await db.execute(select(Usuario).where(
+        func.lower(Usuario.email) == email, Usuario.es_admin == True, Usuario.activo == True))).scalars().first()  # noqa: E712
+    if usuario is None:
+        return {"mensaje": _RESPUESTA_GENERICA}
+    negocio = (await db.execute(select(Negocio).where(Negocio.id == usuario.negocio_id))).scalar_one_or_none()
+    if negocio is None or not negocio.activo:
+        return {"mensaje": _RESPUESTA_GENERICA}
+    recientes = (await db.execute(select(func.count()).select_from(EnlacePago).where(
+        EnlacePago.negocio_id == negocio.id, EnlacePago.origen == "web",
+        EnlacePago.created_at >= datetime.now(timezone.utc) - timedelta(hours=1)))).scalar_one()
+    if recientes >= MAX_ENLACES_WEB_POR_HORA:
+        logger.warning("Demasiados enlaces web pedidos (negocio_id=%s)", negocio.id)
+        return {"mensaje": _RESPUESTA_GENERICA}
+    _, url, _ = await enlace_pago.crear(db, negocio.id, origen="web")
+    await db.commit()
+    try:
+        await enviar_enlace_pago(usuario.email, usuario.nombre or "", negocio.nombre, url, settings.HORAS_ENLACE_PAGO)
+    except Exception:
+        logger.exception("No se pudo enviar el enlace de pago (negocio_id=%s)", negocio.id)
+    return {"mensaje": _RESPUESTA_GENERICA}
 
 
 async def _consultar_cargo(db: AsyncSession, charge_id: str) -> Optional[dict]:
