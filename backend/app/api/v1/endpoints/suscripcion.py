@@ -157,6 +157,8 @@ async def solicitar_contacto_suscripcion(
     if suscripcion:
         suscripcion.solicitud_contacto_fecha = datetime.now(timezone.utc)
         suscripcion.solicitud_contacto_dispositivos = plan_sol.dispositivos
+        suscripcion.solicitud_contacto_email = (current_user.email or "")[:200] or None   # [v2.2]
+        suscripcion.solicitud_contacto_plan_id = plan_sol.id
         await db.commit()
 
     # Avisa en tiempo real al desarrollador (dueño de la plataforma), no al
@@ -612,53 +614,108 @@ async def listar_negocios_admin(
     db: AsyncSession = Depends(get_db),
 ):
     """
-    Panel de desarrollador: cada negocio con su estado de plan, solicitudes
-    de pago pendientes (mientras Culqi esta pausado) y si tiene una clave
-    OpenAI propia configurada. Solo para es_superadmin.
+    Panel del superadmin: cada negocio con su plan detallado, contacto del
+    administrador, solicitudes (plan y lectura de documentos), consumo de IA del
+    mes (con la clave global o la propia) y minutos de uso de la app.
+    [v2.2] Todo con consultas agrupadas (no una por negocio).
     """
     _solo_superadmin(current_user)
+    from zoneinfo import ZoneInfo
     from app.services.identidad_fiscal import datos_pendientes, etiqueta
     from app.services.compras_ia import usados_mes
+    from app.models.configuracion import ActividadDiaria
+    from app.models.plan import ConsumoIA, Plan
+    from app.models.venta import Venta, EstadoVenta
 
-    r = await db.execute(
+    lima = ZoneInfo("America/Lima")
+    hoy_lima = datetime.now(lima).date()
+    inicio_mes = datetime.combine(hoy_lima.replace(day=1), datetime.min.time(), tzinfo=lima)
+
+    filas = (await db.execute(
         select(Negocio, Suscripcion, ConfiguracionNegocio, ConfiguracionSistema)
         .join(Suscripcion, Suscripcion.negocio_id == Negocio.id, isouter=True)
         .join(ConfiguracionNegocio, ConfiguracionNegocio.negocio_id == Negocio.id, isouter=True)
         .join(ConfiguracionSistema, ConfiguracionSistema.id == 1, isouter=True)
         .order_by(Negocio.created_at.desc())
-    )
-    filas = r.all()
+    )).all()
 
-    # Escala esperada (early-stage SaaS): un query aparte por negocio para
-    # el último pago es aceptable, no vale la pena una subquery compleja
-    # todavía. Si esto crece a cientos de negocios, optimizar con un
-    # DISTINCT ON o una subquery correlacionada.
+    # Administrador principal (el más antiguo) y número de usuarios activos por negocio
+    admins: dict = {}
+    usuarios_n: dict = {}
+    for u in (await db.execute(select(Usuario).where(Usuario.activo == True)  # noqa: E712
+                               .order_by(Usuario.created_at))).scalars().all():
+        usuarios_n[u.negocio_id] = usuarios_n.get(u.negocio_id, 0) + 1
+        if u.es_admin and u.negocio_id not in admins:
+            admins[u.negocio_id] = u
+    # Último pago por suscripción
+    ultimos: dict = {}
+    for p in (await db.execute(select(PagoSuscripcion).order_by(PagoSuscripcion.created_at.desc()))).scalars().all():
+        ultimos.setdefault(p.suscripcion_id, p)
+    planes = {p.id: p for p in (await db.execute(select(Plan))).scalars().all()}
+    # Consumo de IA del mes y total
+    ia_mes = {r.negocio_id: r for r in (await db.execute(
+        select(ConsumoIA.negocio_id, func.count().label("llamadas"),
+               func.coalesce(func.sum(ConsumoIA.segundos_audio), 0).label("seg"),
+               func.coalesce(func.sum(ConsumoIA.tokens_entrada), 0).label("tin"),
+               func.coalesce(func.sum(ConsumoIA.tokens_salida), 0).label("tout"),
+               func.coalesce(func.sum(ConsumoIA.costo_usd), 0).label("costo"),
+               func.coalesce(func.sum(ConsumoIA.costo_usd).filter(ConsumoIA.clave_propia == False), 0).label("global_"))  # noqa: E712
+        .where(ConsumoIA.created_at >= inicio_mes).group_by(ConsumoIA.negocio_id))).all()}
+    ia_total = {r[0]: float(r[1] or 0) for r in (await db.execute(
+        select(ConsumoIA.negocio_id, func.sum(ConsumoIA.costo_usd)).group_by(ConsumoIA.negocio_id))).all()}
+    # Uso de la app (últimos 30 días) y ventas del mes
+    uso = {r.negocio_id: r for r in (await db.execute(
+        select(ActividadDiaria.negocio_id, func.coalesce(func.sum(ActividadDiaria.minutos), 0).label("minutos"),
+               func.count(func.distinct(ActividadDiaria.fecha)).label("dias"),
+               func.max(ActividadDiaria.ultimo_ts).label("ultima"))
+        .where(ActividadDiaria.fecha >= hoy_lima - timedelta(days=29)).group_by(ActividadDiaria.negocio_id))).all()}
+    ventas = {r.negocio_id: r for r in (await db.execute(
+        select(Venta.negocio_id, func.count().label("n"), func.coalesce(func.sum(Venta.total), 0).label("total"))
+        .where(Venta.estado == EstadoVenta.ACTIVA, Venta.created_at >= inicio_mes).group_by(Venta.negocio_id))).all()}
+
     items: list[NegocioAdminItem] = []
     for negocio, suscripcion, conf_negocio, sistema in filas:
-        ultimo_pago_monto = None
-        ultimo_pago_fecha = None
-        if suscripcion:
-            rp = await db.execute(
-                select(PagoSuscripcion)
-                .where(PagoSuscripcion.suscripcion_id == suscripcion.id)
-                .order_by(PagoSuscripcion.created_at.desc())
-                .limit(1)
-            )
-            ultimo_pago = rp.scalar_one_or_none()
-            if ultimo_pago:
-                ultimo_pago_monto = ultimo_pago.monto_cents
-                ultimo_pago_fecha = ultimo_pago.created_at
-
+        ultimo_pago = ultimos.get(suscripcion.id) if suscripcion else None
         dias_trial_restantes = 0
+        prueba = None
         if suscripcion and suscripcion.estado == EstadoSuscripcion.TRIAL:
             dias_pasados = (date.today() - suscripcion.trial_inicio).days
             dias_trial_restantes = max(0, suscripcion.trial_dias - dias_pasados)
-
+        if suscripcion and suscripcion.trial_inicio:
+            prueba = {"inicio": suscripcion.trial_inicio.isoformat(), "dias": suscripcion.trial_dias,
+                      "fin": (suscripcion.trial_inicio + timedelta(days=suscripcion.trial_dias or 0)).isoformat(),
+                      "premio_aplicado": bool(getattr(suscripcion, "trial_bonus_aplicado", False))}
         max_dispositivos = (
             conf_negocio.max_dispositivos
             if conf_negocio and conf_negocio.max_dispositivos is not None
             else (sistema.max_dispositivos_por_negocio if sistema else 3)
         )
+        plan = None
+        if suscripcion and (suscripcion.plan_nombre or suscripcion.plan_id):
+            pl = planes.get(suscripcion.plan_id) if suscripcion.plan_id else None
+            plan = {"nombre": suscripcion.plan_nombre or (pl.nombre if pl else None),
+                    "precio_cents": suscripcion.plan_precio_cents if suscripcion.plan_precio_cents is not None else (pl.precio_cents if pl else None),
+                    "dispositivos": pl.dispositivos if pl else max_dispositivos,
+                    "minutos_voz_mes": suscripcion.minutos_voz_mes if suscripcion.minutos_voz_mes is not None else (pl.minutos_voz_mes if pl else None),
+                    "duracion_dias": pl.duracion_dias if pl else None,
+                    "inicio": suscripcion.fecha_inicio_plan.isoformat() if suscripcion.fecha_inicio_plan else None,
+                    "vence": suscripcion.fecha_vencimiento.isoformat() if suscripcion.fecha_vencimiento else None,
+                    "renovacion": bool(suscripcion.renovacion_automatica)}
+        sol_plan = None
+        if suscripcion and suscripcion.solicitud_contacto_fecha:
+            spl = planes.get(getattr(suscripcion, "solicitud_contacto_plan_id", None))
+            sol_plan = (f"{spl.nombre} · S/{spl.precio_cents / 100:.2f} · {spl.dispositivos} disp."
+                        if spl else f"{suscripcion.solicitud_contacto_dispositivos or '?'} dispositivo(s)")
+        m = ia_mes.get(negocio.id)
+        ia = {"llamadas": int(m.llamadas) if m else 0, "minutos_voz": round(float(m.seg) / 60, 1) if m else 0,
+              "tokens_entrada": int(m.tin) if m else 0, "tokens_salida": int(m.tout) if m else 0,
+              "costo_usd": round(float(m.costo), 4) if m else 0, "costo_global_usd": round(float(m.global_), 4) if m else 0,
+              "costo_total_usd": round(ia_total.get(negocio.id, 0), 4)}
+        a, v = uso.get(negocio.id), ventas.get(negocio.id)
+        uso_d = {"minutos_30d": int(a.minutos) if a else 0, "dias_activos_30d": int(a.dias) if a else 0,
+                 "ultima_actividad": a.ultima.isoformat() if a and a.ultima else None,
+                 "ventas_mes": int(v.n) if v else 0, "ventas_mes_total": round(float(v.total), 2) if v else 0}
+        adm = admins.get(negocio.id)
 
         items.append(NegocioAdminItem(
             negocio_id=negocio.id,
@@ -673,8 +730,8 @@ async def listar_negocios_admin(
             solicitud_pendiente=bool(suscripcion and suscripcion.solicitud_contacto_fecha),
             solicitud_fecha=suscripcion.solicitud_contacto_fecha if suscripcion else None,
             solicitud_dispositivos=suscripcion.solicitud_contacto_dispositivos if suscripcion else None,
-            ultimo_pago_monto_cents=ultimo_pago_monto,
-            ultimo_pago_fecha=ultimo_pago_fecha,
+            ultimo_pago_monto_cents=ultimo_pago.monto_cents if ultimo_pago else None,
+            ultimo_pago_fecha=ultimo_pago.created_at if ultimo_pago else None,
             pais=negocio.pais or "PE",
             ruc=negocio.ruc,
             etiqueta_id=etiqueta(negocio.pais),
@@ -683,9 +740,38 @@ async def listar_negocios_admin(
             lectura_documentos_cupo=int(conf_negocio.lectura_documentos_cupo or 0) if conf_negocio else 0,
             lectura_documentos_usados=(await usados_mes(db, negocio.id)) if conf_negocio and conf_negocio.lectura_documentos_activa else 0,
             lectura_documentos_solicitada=conf_negocio.lectura_documentos_solicitada_at if conf_negocio else None,
+            lectura_documentos_solicitante=(conf_negocio.lectura_documentos_solicitante if conf_negocio else None)
+                                           or (adm.email if adm and conf_negocio and conf_negocio.lectura_documentos_solicitada_at else None),
+            lectura_documentos_mensaje=conf_negocio.lectura_documentos_mensaje if conf_negocio else None,
+            solicitud_email=(getattr(suscripcion, "solicitud_contacto_email", None) or (adm.email if adm else None))
+                            if suscripcion and suscripcion.solicitud_contacto_fecha else None,
+            solicitud_plan=sol_plan,
+            direccion=negocio.direccion,
+            creado=negocio.created_at,
+            admin_nombre=adm.nombre if adm else None,
+            admin_email=adm.email if adm else None,
+            usuarios=usuarios_n.get(negocio.id, 0),
+            plan=plan, prueba=prueba, ia=ia, uso=uso_d,
         ))
 
-    return NegociosAdminListResponse(negocios=items)
+    estados = [i.estado for i in items]
+    resumen = {
+        "total": len(items),
+        "prueba": sum(e == EstadoSuscripcion.TRIAL for e in estados),
+        "activos": sum(e == EstadoSuscripcion.ACTIVA for e in estados),
+        "vencidos": sum(e in (EstadoSuscripcion.VENCIDA, EstadoSuscripcion.CANCELADA) for e in estados),
+        "solicitudes": sum(1 for i in items if i.solicitud_pendiente or (i.lectura_documentos_solicitada and not i.lectura_documentos_activa)),
+        "ia_costo_mes_usd": round(sum(i.ia.get("costo_usd", 0) for i in items), 4),
+        "ia_costo_global_mes_usd": round(sum(i.ia.get("costo_global_usd", 0) for i in items), 4),
+        "ia_minutos_voz_mes": round(sum(i.ia.get("minutos_voz", 0) for i in items), 1),
+        "ia_tokens_mes": sum(i.ia.get("tokens_entrada", 0) + i.ia.get("tokens_salida", 0) for i in items),
+        "ingresos_ultimos_pagos_cents": None,
+        "minutos_uso_30d": sum(i.uso.get("minutos_30d", 0) for i in items),
+        "activos_7d": sum(1 for i in items if i.uso.get("ultima_actividad")
+                          and datetime.fromisoformat(i.uso["ultima_actividad"]) >= datetime.now(timezone.utc) - timedelta(days=7)),
+    }
+    resumen.pop("ingresos_ultimos_pagos_cents")
+    return NegociosAdminListResponse(negocios=items, resumen=resumen)
 
 
 @router.patch("/admin/negocios/{negocio_id}/lectura-documentos")

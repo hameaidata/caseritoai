@@ -58,6 +58,9 @@ class Suscripcion(Base):
     # mostrar "pendiente hace X dias" en vez de depender solo del correo.
     solicitud_contacto_fecha: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=True)
     solicitud_contacto_dispositivos: Mapped[int] = mapped_column(Integer, nullable=True)
+    # [v2.2] Quién pidió el plan y cuál (para responderle desde el panel del superadmin). Migración 0025.
+    solicitud_contacto_email: Mapped[str] = mapped_column(String(200), nullable=True)
+    solicitud_contacto_plan_id: Mapped[uuid.UUID] = mapped_column(nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())

@@ -151,6 +151,20 @@ class NegocioAdminItem(BaseModel):
     lectura_documentos_cupo: int = 0
     lectura_documentos_usados: int = 0
     lectura_documentos_solicitada: Optional[datetime] = None
+    # [v2.2] Panel del superadmin: contacto, ubicación, plan detallado, uso y consumo de IA
+    lectura_documentos_solicitante: Optional[str] = None
+    lectura_documentos_mensaje: Optional[str] = None
+    solicitud_email: Optional[str] = None
+    solicitud_plan: Optional[str] = None
+    direccion: Optional[str] = None
+    creado: Optional[datetime] = None
+    admin_nombre: Optional[str] = None
+    admin_email: Optional[str] = None
+    usuarios: int = 0
+    plan: Optional[dict] = None          # nombre, precio_cents, dispositivos, minutos_voz_mes, inicio, vence, renovacion
+    prueba: Optional[dict] = None        # inicio, fin, dias, premio_aplicado
+    ia: dict = {}                        # mes: llamadas, minutos_voz, tokens_entrada, tokens_salida, costo_usd, costo_global_usd; costo_total_usd
+    uso: dict = {}                       # minutos_30d, dias_activos_30d, ultima_actividad, ventas_mes, ventas_mes_total
 
 
 class LecturaDocumentosRequest(BaseModel):
@@ -165,3 +179,4 @@ class IdentificacionNegocioRequest(BaseModel):
 
 class NegociosAdminListResponse(BaseModel):
     negocios: list[NegocioAdminItem]
+    resumen: dict = {}                   # [v2.2] totales para el encabezado del panel

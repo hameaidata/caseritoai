@@ -328,6 +328,8 @@ async def solicitar_servicio(db, usuario, mensaje: str | None) -> ServicioDocume
     if cfg.lectura_documentos_solicitada_at and ahora - cfg.lectura_documentos_solicitada_at < timedelta(hours=12):
         raise HTTPException(429, "Ya enviamos tu solicitud. Te escribiremos pronto al correo del negocio.")
     cfg.lectura_documentos_solicitada_at = ahora
+    cfg.lectura_documentos_solicitante = (usuario.email or "")[:200] or None     # [v2.2] para responderle
+    cfg.lectura_documentos_mensaje = (mensaje or "").strip()[:500] or None
     await db.commit()
     neg = (await db.execute(select(Negocio).where(Negocio.id == usuario.negocio_id))).scalar_one()
     pais = paises._ID.get(neg.pais or "PE")

@@ -71,6 +71,9 @@ async def _sembrar_todo(negocio_id: uuid.UUID) -> None:
         valores = {}
         for c in [c for c in cols if c["table_name"] == tabla]:
             n, dt, udt = c["column_name"], c["data_type"], c["udt_name"]
+            if n == "negocio_id" and (tabla, n) not in fk:     # [v2.2] tablas sin FK (p. ej. actividad_diaria)
+                valores[n] = negocio_id
+                continue
             if (tabla, n) in fk:
                 valores[n] = ids.get(fk[(tabla, n)]) if fk[(tabla, n)] in ids else None
                 if valores[n] is None and c["is_nullable"] == "NO":

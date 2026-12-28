@@ -14,7 +14,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity,
-  ActivityIndicator, TextInput, Modal, RefreshControl, Switch,
+  ActivityIndicator, TextInput, Modal, RefreshControl, Switch, Linking,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
@@ -55,7 +55,40 @@ interface NegocioItem {
   lectura_documentos_cupo: number;
   lectura_documentos_usados: number;
   lectura_documentos_solicitada: string | null;
+  // [v2.2] Contacto, ubicación, plan detallado, consumo de IA y uso
+  lectura_documentos_solicitante?: string | null;
+  lectura_documentos_mensaje?: string | null;
+  solicitud_email?: string | null;
+  solicitud_plan?: string | null;
+  direccion?: string | null;
+  creado?: string | null;
+  admin_nombre?: string | null;
+  admin_email?: string | null;
+  usuarios?: number;
+  plan?: { nombre: string | null; precio_cents: number | null; dispositivos: number | null; minutos_voz_mes: number | null;
+           duracion_dias: number | null; inicio: string | null; vence: string | null; renovacion: boolean } | null;
+  prueba?: { inicio: string; fin: string; dias: number; premio_aplicado: boolean } | null;
+  ia?: { llamadas: number; minutos_voz: number; tokens_entrada: number; tokens_salida: number; costo_usd: number;
+         costo_global_usd: number; costo_total_usd: number };
+  uso?: { minutos_30d: number; dias_activos_30d: number; ultima_actividad: string | null; ventas_mes: number; ventas_mes_total: number };
 }
+
+interface Resumen { total: number; prueba: number; activos: number; vencidos: number; solicitudes: number;
+  ia_costo_mes_usd: number; ia_costo_global_mes_usd: number; ia_minutos_voz_mes: number; ia_tokens_mes: number;
+  minutos_uso_30d: number; activos_7d: number }
+
+type Filtro = 'TODOS' | 'TRIAL' | 'ACTIVA' | 'VENCIDA' | 'SOLICITUDES';
+const FILTROS: { valor: Filtro; texto: string }[] = [
+  { valor: 'TODOS', texto: 'Todos' }, { valor: 'SOLICITUDES', texto: 'Solicitudes' },
+  { valor: 'TRIAL', texto: 'En prueba' }, { valor: 'ACTIVA', texto: 'Activos' }, { valor: 'VENCIDA', texto: 'Vencidos' },
+];
+
+const sinTildes = (t: string) => (t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+const fecha = (iso?: string | null) => (iso ? format(new Date(iso.length === 10 ? iso + 'T12:00:00' : iso), 'd MMM yyyy', { locale: es }) : '—');
+const hace = (iso?: string | null) => (iso ? formatDistanceToNow(new Date(iso), { locale: es, addSuffix: true }) : 'nunca');
+const horas = (min: number) => (min >= 60 ? `${Math.floor(min / 60)} h ${min % 60} min` : `${min} min`);
+const miles = (n: number) => (n || 0).toLocaleString('es-PE');
+const usd = (n: number) => `US$ ${(n || 0).toFixed(n && n < 1 ? 4 : 2)}`;
 
 const COLOR_ESTADO: Record<string, string> = {
   TRIAL: Colors.warning,
@@ -80,6 +113,10 @@ export default function NegociosDesarrolladorScreen() {
   const [cargando, setCargando] = useState(true);
   const [refrescando, setRefrescando] = useState(false);
   const [negocios, setNegocios] = useState<NegocioItem[]>([]);
+  const [resumen, setResumen] = useState<Resumen | null>(null);
+  const [busqueda, setBusqueda] = useState('');
+  const [filtro, setFiltro] = useState<Filtro>('TODOS');
+  const [abiertos, setAbiertos] = useState<Record<string, boolean>>({});
 
   // Modal confirmar pago
   const [pagoVisible, setPagoVisible] = useState(false);
@@ -117,6 +154,7 @@ export default function NegociosDesarrolladorScreen() {
     try {
       const res = await adminNegociosApi.listar();
       setNegocios(res.data.negocios);
+      setResumen(res.data.resumen || null);
     } catch {
       Toast.show({ type: 'error', text1: 'No se pudo cargar la lista de negocios' });
     } finally {
@@ -244,6 +282,25 @@ export default function NegociosDesarrolladorScreen() {
     );
   }
 
+  const abrirEnlace = (url: string) => Linking.openURL(url).catch(() => Toast.show({ type: 'error', text1: 'No se pudo abrir' }));
+  const whatsapp = (cel?: string | null) => {
+    const d = (cel || '').replace(/\D/g, '');
+    if (d) abrirEnlace(`https://wa.me/${d.length === 9 ? '51' + d : d}`);
+  };
+  const correo = (email?: string | null, asunto = 'CaseritoAI') => email && abrirEnlace(`mailto:${email}?subject=${encodeURIComponent(asunto)}`);
+  const ubicar = (n: NegocioItem) =>
+    abrirEnlace(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(n.direccion ? `${n.direccion}, Perú` : `${n.nombre} Perú`)}`);
+  const tieneSolicitud = (n: NegocioItem) => n.solicitud_pendiente || (!!n.lectura_documentos_solicitada && !n.lectura_documentos_activa);
+  const q = sinTildes(busqueda.trim());
+  const visibles = negocios.filter((n) => {
+    if (filtro === 'SOLICITUDES' && !tieneSolicitud(n)) return false;
+    if (filtro === 'TRIAL' && n.estado !== 'TRIAL') return false;
+    if (filtro === 'ACTIVA' && n.estado !== 'ACTIVA') return false;
+    if (filtro === 'VENCIDA' && n.estado !== 'VENCIDA' && n.estado !== 'CANCELADA') return false;
+    if (!q) return true;
+    return [n.nombre, n.ruc, n.admin_email, n.admin_nombre, n.celular, n.direccion].some((v) => sinTildes(v || '').includes(q));
+  });
+
   const pendientes = negocios.filter((n) => n.solicitud_pendiente);
   const sinRuc = negocios.filter((n) => n.datos_pendientes?.length > 0);
   const pidenDocs = negocios.filter((n) => n.lectura_documentos_solicitada && !n.lectura_documentos_activa);
@@ -265,6 +322,41 @@ export default function NegociosDesarrolladorScreen() {
           contentContainerStyle={styles.scroll}
           refreshControl={<RefreshControl refreshing={refrescando} onRefresh={onRefresh} />}
         >
+          {resumen && (
+            <View style={styles.resumen}>
+              <View style={styles.resumenFila}>
+                {[['Negocios', resumen.total], ['En prueba', resumen.prueba], ['Activos', resumen.activos], ['Vencidos', resumen.vencidos]].map(([t, v]) => (
+                  <View key={String(t)} style={styles.resumenItem}>
+                    <Text style={styles.resumenNum}>{v}</Text>
+                    <Text style={styles.resumenTxt}>{t}</Text>
+                  </View>
+                ))}
+              </View>
+              <Text style={styles.resumenLinea}>
+                IA este mes: {usd(resumen.ia_costo_mes_usd)} ({usd(resumen.ia_costo_global_mes_usd)} con tu clave global) · {resumen.ia_minutos_voz_mes} min de voz · {miles(resumen.ia_tokens_mes)} tokens
+              </Text>
+              <Text style={styles.resumenLinea}>
+                Uso de la app (30 días): {horas(resumen.minutos_uso_30d)} · {resumen.activos_7d} negocio(s) activo(s) en los últimos 7 días
+              </Text>
+            </View>
+          )}
+
+          <View style={styles.buscador}>
+            <Ionicons name="search" size={moderateScale(18)} color={Colors.gray400} />
+            <TextInput style={styles.buscadorInput} value={busqueda} onChangeText={setBusqueda}
+              placeholder="Buscar por nombre, RUC, correo o celular" placeholderTextColor={Colors.gray400} autoCapitalize="none" />
+            {busqueda ? <TouchableOpacity onPress={() => setBusqueda('')}><Ionicons name="close-circle" size={moderateScale(18)} color={Colors.gray400} /></TouchableOpacity> : null}
+          </View>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filtros}>
+            {FILTROS.map((f) => (
+              <TouchableOpacity key={f.valor} style={[styles.filtro, filtro === f.valor && styles.filtroActivo]} onPress={() => setFiltro(f.valor)}>
+                <Text style={[styles.filtroTexto, filtro === f.valor && styles.filtroTextoActivo]}>
+                  {f.texto}{f.valor === 'SOLICITUDES' && resumen?.solicitudes ? ` (${resumen.solicitudes})` : ''}
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </ScrollView>
+
           {pendientes.length > 0 && (
             <View style={styles.avisoBox}>
               <Ionicons name="notifications-outline" size={moderateScale(18)} color={Colors.warning} />
@@ -295,82 +387,133 @@ export default function NegociosDesarrolladorScreen() {
 
           {negocios.length === 0 ? (
             <Text style={styles.vacioTexto}>Aún no hay negocios registrados.</Text>
+          ) : visibles.length === 0 ? (
+            <Text style={styles.vacioTexto}>Ningún negocio coincide con la búsqueda.</Text>
           ) : (
-            negocios.map((n) => (
-              <View key={n.negocio_id} style={styles.card}>
+            visibles.map((n) => {
+              const abierto = !!abiertos[n.negocio_id];
+              const ia = n.ia; const uso = n.uso; const plan = n.plan;
+              const pideDocs = !!n.lectura_documentos_solicitada && !n.lectura_documentos_activa;
+              return (
+              <View key={n.negocio_id} style={[styles.card, tieneSolicitud(n) && { borderColor: Colors.warning }]}>
                 <View style={styles.cardHeader}>
-                  <Text style={styles.nombre} numberOfLines={1}>{n.nombre}</Text>
+                  <Text style={styles.nombre} numberOfLines={2}>{n.nombre}</Text>
                   <View style={[styles.badge, { backgroundColor: COLOR_ESTADO[n.estado] + '20' }]}>
-                    <Text style={[styles.badgeTexto, { color: COLOR_ESTADO[n.estado] }]}>
-                      {LABEL_ESTADO[n.estado]}
-                    </Text>
+                    <Text style={[styles.badgeTexto, { color: COLOR_ESTADO[n.estado] }]}>{LABEL_ESTADO[n.estado]}</Text>
                   </View>
                 </View>
-                {n.celular ? <Text style={styles.sub}>{n.celular}</Text> : null}
+                <Text style={styles.sub}>
+                  {n.etiqueta_id || 'RUC'} {n.ruc || 'sin registrar'}{n.datos_pendientes?.length > 0 ? ' (no válido)' : ''}
+                  {n.creado ? ` · desde ${fecha(n.creado)}` : ''}
+                </Text>
+                <Text style={styles.sub} numberOfLines={1}>
+                  {n.admin_nombre || 'Administrador'}{n.admin_email ? ` · ${n.admin_email}` : ''}{n.usuarios ? ` · ${n.usuarios} usuario(s)` : ''}
+                </Text>
 
-                <View style={styles.filaInfo}>
-                  <Text style={styles.infoLabel}>Plan</Text>
-                  <Text style={styles.infoValor}>{n.plan_nombre || '—'}</Text>
+                {/* Contacto y ubicación */}
+                <View style={styles.contacto}>
+                  <TouchableOpacity style={styles.contactoBtn} onPress={() => whatsapp(n.celular)} disabled={!n.celular}>
+                    <Ionicons name="logo-whatsapp" size={moderateScale(16)} color={n.celular ? Colors.secondary : Colors.gray400} />
+                    <Text style={styles.contactoTxt}>{n.celular || 'Sin celular'}</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity style={styles.contactoBtn} onPress={() => correo(n.admin_email, `CaseritoAI — ${n.nombre}`)} disabled={!n.admin_email}>
+                    <Ionicons name="mail-outline" size={moderateScale(16)} color={n.admin_email ? Colors.primary : Colors.gray400} />
+                    <Text style={styles.contactoTxt}>Correo</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity style={styles.contactoBtn} onPress={() => ubicar(n)}>
+                    <Ionicons name="location-outline" size={moderateScale(16)} color={Colors.primary} />
+                    <Text style={styles.contactoTxt} numberOfLines={1}>{n.direccion ? 'Ubicar' : 'Buscar en mapa'}</Text>
+                  </TouchableOpacity>
                 </View>
-                <View style={styles.filaInfo}>
-                  <Text style={styles.infoLabel}>Dispositivos</Text>
-                  <Text style={styles.infoValor}>{n.max_dispositivos}</Text>
-                </View>
-                <View style={styles.filaInfo}>
-                  <Text style={styles.infoLabel}>
-                    {n.estado === 'TRIAL' ? 'Días de prueba restantes' : 'Vence'}
-                  </Text>
-                  <Text style={styles.infoValor}>
-                    {n.estado === 'TRIAL'
-                      ? `${n.dias_trial_restantes} días`
-                      : n.fecha_vencimiento
-                        ? format(new Date(n.fecha_vencimiento), "d MMM yyyy", { locale: es })
-                        : '—'}
-                  </Text>
-                </View>
-                <View style={styles.filaInfo}>
-                  <Text style={styles.infoLabel}>{n.etiqueta_id || 'RUC'} · {n.pais || 'PE'}</Text>
-                  <Text style={[styles.infoValor, n.datos_pendientes?.length > 0 && { color: Colors.danger }]}>
-                    {n.ruc ? `${n.ruc}${n.datos_pendientes?.length > 0 ? ' (no válido)' : ''}` : 'Falta registrar'}
-                  </Text>
-                </View>
-                <View style={styles.filaInfo}>
-                  <Text style={styles.infoLabel}>Lectura de documentos</Text>
-                  <Text style={[styles.infoValor, n.lectura_documentos_solicitada && !n.lectura_documentos_activa ? { color: Colors.warning } : null]}>
-                    {n.lectura_documentos_activa
-                      ? `${n.lectura_documentos_usados}/${n.lectura_documentos_cupo} este mes`
-                      : n.lectura_documentos_solicitada ? 'Solicitado' : 'No contratado'}
-                  </Text>
-                </View>
-                <View style={styles.filaInfo}>
-                  <Text style={styles.infoLabel}>Clave OpenAI propia</Text>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-                    <Ionicons
-                      name={n.openai_api_key_configurada ? 'checkmark-circle' : 'close-circle-outline'}
-                      size={moderateScale(14)}
-                      color={n.openai_api_key_configurada ? Colors.secondary : Colors.gray400}
-                    />
-                    <Text style={styles.infoValor}>{n.openai_api_key_configurada ? 'Sí' : 'No (usa la global)'}</Text>
-                  </View>
-                </View>
-                {n.ultimo_pago_monto_cents != null && (
-                  <View style={styles.filaInfo}>
-                    <Text style={styles.infoLabel}>Último pago</Text>
-                    <Text style={styles.infoValor}>
-                      S/{(n.ultimo_pago_monto_cents / 100).toFixed(2)}
-                      {n.ultimo_pago_fecha ? ` · ${formatDistanceToNow(new Date(n.ultimo_pago_fecha), { locale: es, addSuffix: true })}` : ''}
-                    </Text>
-                  </View>
-                )}
+                {n.direccion ? <Text style={styles.sub}>📍 {n.direccion}</Text> : null}
 
+                {/* Solicitudes */}
                 {n.solicitud_pendiente && (
                   <View style={styles.solicitudBox}>
                     <Ionicons name="time-outline" size={moderateScale(14)} color={Colors.warning} />
-                    <Text style={styles.solicitudTexto}>
-                      Pidió el plan de {n.solicitud_dispositivos} dispositivo(s)
-                      {n.solicitud_fecha ? ` ${formatDistanceToNow(new Date(n.solicitud_fecha), { locale: es, addSuffix: true })}` : ''}
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.solicitudTexto}>
+                        Pidió el plan {n.solicitud_plan || `de ${n.solicitud_dispositivos} dispositivo(s)`} {hace(n.solicitud_fecha)}
+                      </Text>
+                      {n.solicitud_email ? (
+                        <TouchableOpacity onPress={() => correo(n.solicitud_email, `Tu plan de CaseritoAI — ${n.nombre}`)}>
+                          <Text style={styles.enlace}>Responder a {n.solicitud_email}</Text>
+                        </TouchableOpacity>
+                      ) : null}
+                    </View>
+                  </View>
+                )}
+                {pideDocs && (
+                  <View style={styles.solicitudBox}>
+                    <Ionicons name="scan-outline" size={moderateScale(14)} color={Colors.warning} />
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.solicitudTexto}>Pidió la lectura de boletas/facturas (foto o PDF) {hace(n.lectura_documentos_solicitada)}</Text>
+                      {n.lectura_documentos_mensaje ? <Text style={styles.solicitudTexto}>«{n.lectura_documentos_mensaje}»</Text> : null}
+                      {n.lectura_documentos_solicitante ? (
+                        <TouchableOpacity onPress={() => correo(n.lectura_documentos_solicitante, `Lectura de documentos — ${n.nombre}`)}>
+                          <Text style={styles.enlace}>Responder a {n.lectura_documentos_solicitante}</Text>
+                        </TouchableOpacity>
+                      ) : null}
+                    </View>
+                  </View>
+                )}
+
+                {/* Plan */}
+                <Text style={styles.seccion}>Plan</Text>
+                {n.estado === 'TRIAL' ? (
+                  <View style={styles.filaInfo}>
+                    <Text style={styles.infoLabel}>Prueba gratuita</Text>
+                    <Text style={styles.infoValor}>
+                      {n.dias_trial_restantes} días restantes{n.prueba ? ` · hasta ${fecha(n.prueba.fin)}` : ''}{n.prueba?.premio_aplicado ? ' · ganó +7' : ''}
                     </Text>
                   </View>
+                ) : plan ? (
+                  <>
+                    <View style={styles.filaInfo}><Text style={styles.infoLabel}>Contrató</Text>
+                      <Text style={styles.infoValor}>{plan.nombre || '—'}{plan.precio_cents != null ? ` · S/${(plan.precio_cents / 100).toFixed(2)}` : ''}{plan.duracion_dias ? ` / ${plan.duracion_dias} días` : ''}</Text></View>
+                    <View style={styles.filaInfo}><Text style={styles.infoLabel}>Incluye</Text>
+                      <Text style={styles.infoValor}>{plan.dispositivos ?? n.max_dispositivos} dispositivo(s) · {plan.minutos_voz_mes ?? 0} min de voz/mes</Text></View>
+                    <View style={styles.filaInfo}><Text style={styles.infoLabel}>Vigencia</Text>
+                      <Text style={styles.infoValor}>{fecha(plan.inicio)} → {fecha(plan.vence)}</Text></View>
+                  </>
+                ) : (
+                  <View style={styles.filaInfo}><Text style={styles.infoLabel}>Plan</Text><Text style={styles.infoValor}>Sin plan pagado</Text></View>
+                )}
+                {n.ultimo_pago_monto_cents != null && (
+                  <View style={styles.filaInfo}><Text style={styles.infoLabel}>Último pago</Text>
+                    <Text style={styles.infoValor}>S/{(n.ultimo_pago_monto_cents / 100).toFixed(2)} · {hace(n.ultimo_pago_fecha)}</Text></View>
+                )}
+
+                {/* Uso e IA (resumen) */}
+                <Text style={styles.seccion}>Uso este mes</Text>
+                <View style={styles.filaInfo}><Text style={styles.infoLabel}>Última actividad</Text><Text style={styles.infoValor}>{hace(uso?.ultima_actividad)}</Text></View>
+                <View style={styles.filaInfo}><Text style={styles.infoLabel}>Tiempo en la app (30 días)</Text>
+                  <Text style={styles.infoValor}>{horas(uso?.minutos_30d || 0)} · {uso?.dias_activos_30d || 0} día(s) activos</Text></View>
+                <View style={styles.filaInfo}><Text style={styles.infoLabel}>Ventas del mes</Text>
+                  <Text style={styles.infoValor}>{uso?.ventas_mes || 0} · S/{(uso?.ventas_mes_total || 0).toFixed(2)}</Text></View>
+                <View style={styles.filaInfo}><Text style={styles.infoLabel}>Voz con IA (mes)</Text>
+                  <Text style={styles.infoValor}>{ia?.minutos_voz || 0} min · {ia?.llamadas || 0} usos · {usd(ia?.costo_usd || 0)}</Text></View>
+
+                <TouchableOpacity onPress={() => setAbiertos((a) => ({ ...a, [n.negocio_id]: !abierto }))}>
+                  <Text style={[styles.enlace, { marginTop: 6 }]}>{abierto ? '▲ Menos detalle' : '▼ Más detalle (tokens, clave de IA, documentos)'}</Text>
+                </TouchableOpacity>
+                {abierto && (
+                  <>
+                    <View style={styles.filaInfo}><Text style={styles.infoLabel}>Clave de IA que usa</Text>
+                      <Text style={styles.infoValor}>{n.openai_api_key_configurada ? 'Propia del negocio' : 'Global de CaseritoAI (tuya)'}</Text></View>
+                    <View style={styles.filaInfo}><Text style={styles.infoLabel}>Tokens del mes</Text>
+                      <Text style={styles.infoValor}>{miles(ia?.tokens_entrada || 0)} entrada · {miles(ia?.tokens_salida || 0)} salida</Text></View>
+                    <View style={styles.filaInfo}><Text style={styles.infoLabel}>Costo con tu clave (mes)</Text>
+                      <Text style={styles.infoValor}>{usd(ia?.costo_global_usd || 0)}</Text></View>
+                    <View style={styles.filaInfo}><Text style={styles.infoLabel}>Costo de IA histórico</Text>
+                      <Text style={styles.infoValor}>{usd(ia?.costo_total_usd || 0)}</Text></View>
+                    <View style={styles.filaInfo}><Text style={styles.infoLabel}>Dispositivos permitidos</Text>
+                      <Text style={styles.infoValor}>{n.max_dispositivos}</Text></View>
+                    <View style={styles.filaInfo}><Text style={styles.infoLabel}>Lectura de documentos</Text>
+                      <Text style={[styles.infoValor, pideDocs ? { color: Colors.warning } : null]}>
+                        {n.lectura_documentos_activa ? `${n.lectura_documentos_usados}/${n.lectura_documentos_cupo} este mes` : pideDocs ? 'Solicitado' : 'No contratado'}
+                      </Text></View>
+                  </>
                 )}
 
                 <View style={styles.acciones}>
@@ -378,27 +521,28 @@ export default function NegociosDesarrolladorScreen() {
                     <Ionicons name="cash-outline" size={moderateScale(16)} color={Colors.white} />
                     <Text style={styles.accionTexto}>Confirmar pago</Text>
                   </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[styles.accionBtn, { backgroundColor: pideDocs ? Colors.warning : Colors.primary }]}
+                    onPress={() => abrirDocumentos(n)}
+                  >
+                    <Ionicons name="scan-outline" size={moderateScale(16)} color={Colors.white} />
+                    <Text style={styles.accionTexto}>Lectura docs</Text>
+                  </TouchableOpacity>
                   <TouchableOpacity style={[styles.accionBtn, { backgroundColor: Colors.textSecondary }]} onPress={() => abrirKey(n)}>
                     <Ionicons name="key-outline" size={moderateScale(16)} color={Colors.white} />
-                    <Text style={styles.accionTexto}>Clave OpenAI</Text>
+                    <Text style={styles.accionTexto}>Clave IA</Text>
                   </TouchableOpacity>
                   <TouchableOpacity
                     style={[styles.accionBtn, { backgroundColor: n.datos_pendientes?.length > 0 ? Colors.warning : Colors.gray400 }]}
                     onPress={() => abrirIdentificacion(n)}
                   >
                     <Ionicons name="document-text-outline" size={moderateScale(16)} color={Colors.white} />
-                    <Text style={styles.accionTexto}>Corregir {n.etiqueta_id || 'RUC'}</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    style={[styles.accionBtn, { backgroundColor: n.lectura_documentos_solicitada && !n.lectura_documentos_activa ? Colors.warning : Colors.primary }]}
-                    onPress={() => abrirDocumentos(n)}
-                  >
-                    <Ionicons name="scan-outline" size={moderateScale(16)} color={Colors.white} />
-                    <Text style={styles.accionTexto}>Lectura docs</Text>
+                    <Text style={styles.accionTexto}>Corregir RUC</Text>
                   </TouchableOpacity>
                 </View>
               </View>
-            ))
+              );
+            })
           )}
         </ScrollView>
       )}
@@ -575,14 +719,34 @@ const styles = StyleSheet.create({
   nombre: { flex: 1, fontSize: Typography.base, fontWeight: Typography.bold, color: Colors.textPrimary },
   badge: { paddingHorizontal: Spacing.sm, paddingVertical: 2, borderRadius: Radius.full },
   badgeTexto: { fontSize: Typography.xs, fontWeight: Typography.semibold },
-  sub: { fontSize: Typography.xs, color: Colors.textSecondary, marginTop: 2, marginBottom: Spacing.sm },
+  sub: { fontSize: Typography.xs, color: Colors.textSecondary, marginTop: 2 },
   filaInfo: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 3 },
   infoLabel: { fontSize: Typography.xs, color: Colors.textSecondary },
   infoValor: { fontSize: Typography.xs, color: Colors.textPrimary, fontWeight: Typography.medium },
-  solicitudBox: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: Colors.warningLight, borderRadius: Radius.sm, padding: Spacing.sm, marginTop: Spacing.sm },
-  solicitudTexto: { flex: 1, fontSize: Typography.xs, color: Colors.warning, fontWeight: Typography.medium },
-  acciones: { flexDirection: 'row', gap: Spacing.sm, marginTop: Spacing.md },
-  accionBtn: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingVertical: Spacing.sm, borderRadius: Radius.md },
+  solicitudBox: { flexDirection: 'row', alignItems: 'flex-start', gap: 6, backgroundColor: Colors.warningLight, borderRadius: Radius.sm, padding: Spacing.sm, marginTop: Spacing.sm },
+  solicitudTexto: { fontSize: Typography.xs, color: Colors.warning, fontWeight: Typography.medium },
+  acciones: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.sm, marginTop: Spacing.md },
+  accionBtn: { flexGrow: 1, flexBasis: '45%', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingVertical: Spacing.sm, borderRadius: Radius.md },
+  resumen: { backgroundColor: Colors.white, borderRadius: Radius.lg, padding: Spacing.md, marginBottom: Spacing.md, borderWidth: 1, borderColor: Colors.border, gap: 6 },
+  resumenFila: { flexDirection: 'row', justifyContent: 'space-between' },
+  resumenItem: { alignItems: 'center', flex: 1 },
+  resumenNum: { fontSize: Typography.lg, fontWeight: Typography.bold, color: Colors.textPrimary },
+  resumenTxt: { fontSize: Typography.xs, color: Colors.textSecondary },
+  resumenLinea: { fontSize: Typography.xs, color: Colors.textSecondary, lineHeight: moderateScale(17) },
+  buscador: { flexDirection: 'row', alignItems: 'center', gap: Spacing.sm, backgroundColor: Colors.white, borderRadius: Radius.md,
+              borderWidth: 1, borderColor: Colors.border, paddingHorizontal: Spacing.sm, marginBottom: Spacing.sm },
+  buscadorInput: { flex: 1, paddingVertical: 10, fontSize: Typography.sm, color: Colors.textPrimary },
+  filtros: { gap: Spacing.sm, paddingBottom: Spacing.md },
+  filtro: { borderWidth: 1, borderColor: Colors.border, borderRadius: 999, paddingHorizontal: Spacing.md, paddingVertical: 6, backgroundColor: Colors.white },
+  filtroActivo: { backgroundColor: Colors.primary, borderColor: Colors.primary },
+  filtroTexto: { fontSize: Typography.xs, color: Colors.textPrimary, fontWeight: Typography.medium },
+  filtroTextoActivo: { color: Colors.white },
+  contacto: { flexDirection: 'row', gap: Spacing.sm, marginTop: Spacing.sm },
+  contactoBtn: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4, borderWidth: 1, borderColor: Colors.border,
+                 borderRadius: Radius.md, paddingVertical: 6, paddingHorizontal: 4 },
+  contactoTxt: { fontSize: Typography.xs, color: Colors.textPrimary, flexShrink: 1 },
+  seccion: { fontSize: Typography.xs, fontWeight: Typography.bold, color: Colors.textPrimary, marginTop: Spacing.sm, marginBottom: 2, textTransform: 'uppercase', letterSpacing: 0.5 },
+  enlace: { fontSize: Typography.xs, color: Colors.primary, fontWeight: Typography.semibold },
   accionTexto: { fontSize: Typography.xs, color: Colors.white, fontWeight: Typography.semibold },
   // Modal
   modalSafe: { flex: 1, backgroundColor: Colors.background },

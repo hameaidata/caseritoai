@@ -79,4 +79,8 @@ async def get_current_usuario(
     if not usuario:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Usuario no encontrado")
 
+    # [v2.2] Tiempo de uso para las estadísticas (como máximo 1 escritura por minuto)
+    if not usuario.es_superadmin:
+        from app.services import actividad
+        await actividad.anotar(usuario.id, usuario.negocio_id)
     return usuario

@@ -1,6 +1,6 @@
 import uuid
 from datetime import datetime
-from sqlalchemy import String, DateTime, Integer, Boolean, Text, ForeignKey, func, text, Index
+from sqlalchemy import String, DateTime, Date, Integer, Boolean, Text, ForeignKey, func, text, Index
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.db.base import Base
 
@@ -92,6 +92,9 @@ class ConfiguracionNegocio(Base):
     lectura_documentos_activa: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("false"))
     lectura_documentos_cupo: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"))
     lectura_documentos_solicitada_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=True)
+    # [v2.2] Quién pidió el servicio y su mensaje (migración 0025)
+    lectura_documentos_solicitante: Mapped[str] = mapped_column(String(200), nullable=True)
+    lectura_documentos_mensaje: Mapped[str] = mapped_column(String(500), nullable=True)
     # [v2.2] Compras e inventario (solo 3 opciones, las cambia el administrador)
     compras_alerta_perdida: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("true"))
     compras_productos_nuevos: Mapped[str] = mapped_column(String(10), default="BLOQUEADOS", server_default="BLOQUEADOS")  # o PREGUNTAR
@@ -147,3 +150,19 @@ class SesionUsuario(Base):
         # Índice para buscar sesiones de un usuario específico
         Index("ix_sesiones_usuario_activo", "usuario_id", "activo"),
     )
+
+
+class ActividadDiaria(Base):
+    """[v2.2] Minutos de uso de la app por usuario y día (hora de Lima), para las
+    estadísticas del superadmin. Se suma con cada petición autenticada, como
+    máximo una escritura por minuto por usuario (app/services/actividad.py)."""
+    __tablename__ = "actividad_diaria"
+
+    usuario_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    fecha: Mapped[datetime] = mapped_column(Date, primary_key=True)
+    negocio_id: Mapped[uuid.UUID] = mapped_column(index=True)
+    minutos: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"))
+    peticiones: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"))
+    ultimo_ts: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    __table_args__ = (Index("ix_actividad_negocio_fecha", "negocio_id", "fecha"),)

@@ -523,6 +523,23 @@ Solo en fiados a clientes (`MovimientoScreen.tsx`, lógica en `src/utils/validar
 - **Ventanas:** diálogos de compra y venta, hoja de importación de inventario, QR del cobro y anular compra.
   - Tienen ancho máximo y alto máximo según la pantalla.
   - El QR se adapta al ancho.
+
+## 1.28 Panel del superadmin «Negocios y pagos» completo — v2.2
+
+- **Buscador** por nombre, RUC, correo, nombre del administrador, celular o dirección (sin importar tildes). Filtros: Todos, Solicitudes, En prueba, Activos y Vencidos.
+- **Resumen arriba:** negocios por estado; costo de IA del mes (total y con la clave global), minutos de voz y tokens; uso de la app en 30 días; negocios activos en los últimos 7 días.
+- **Por negocio:**
+  - RUC, fecha de alta, administrador con su correo y número de usuarios.
+  - Contacto con un toque: WhatsApp, correo y «Ubicar» (Google Maps con la dirección, o búsqueda por nombre si no tiene).
+  - **Solicitudes:** plan pedido (nombre, precio y dispositivos) y lectura de documentos con su mensaje, cada una con «Responder a <correo>».
+  - **Plan contratado:** precio, duración, dispositivos, minutos de voz, vigencia y último pago. En prueba: días restantes, fecha de fin y si ganó el premio.
+  - **Uso:** última actividad, minutos en la app y días activos (30 días), ventas del mes, y voz con IA del mes (minutos, usos y costo).
+  - **«Más detalle»:** clave de IA que usa (ahora dice «Global de CaseritoAI (tuya)» o «Propia del negocio»), tokens de entrada y salida, costo con tu clave, costo histórico, dispositivos y lectura de documentos.
+- **Backend:**
+  - `GET /suscripcion/admin/negocios` con consultas agrupadas (ya no una por negocio) y `resumen`.
+  - Se guarda quién pidió el plan o el servicio, con su mensaje (migración **0025**).
+  - **Tiempo de uso:** tabla `actividad_diaria` (minutos por usuario y día, hora de Lima), anotada en `get_current_usuario` como máximo 1 vez por minuto (`services/actividad.py`). Es una estimación desde este despliegue. Entra en la purga de cuenta.
+- Prueba: `tests/test_panel_superadmin_v2.py`.
 ## 2. Pipeline backend (`.github/workflows/deploy-caseritoai.yml`)
 
 | # | Cambio | Por qué |

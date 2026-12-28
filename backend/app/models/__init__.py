@@ -4,7 +4,7 @@ from app.models.suscripcion import Suscripcion, PagoSuscripcion, OperacionDiaria
 from app.models.cliente import Cliente, MovimientoCliente, TipoMovimiento, EstadoCliente
 from app.models.proveedor import (Proveedor, MovimientoProveedor, DetalleCompra, TipoMovimientoProveedor,
                                   AplicacionPago, ProductoProveedor)
-from app.models.configuracion import ConfiguracionSistema, ConfiguracionNegocio, SesionUsuario
+from app.models.configuracion import ConfiguracionSistema, ConfiguracionNegocio, SesionUsuario, ActividadDiaria
 from app.models.inventario import (HistorialPrecio, AliasProducto,
     Categoria, Producto, MovimientoKardex,
     UnidadMedida, AfectacionIGV, TipoKardex,
