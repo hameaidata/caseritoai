@@ -105,16 +105,23 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=settings.BACKEND_CORS_ORIGINS,
-    # [v2] Antes True. La app autentica con JWT en el header Authorization,
-    # no con cookies, así que no necesita credenciales CORS — y "*" + True
-    # es una combinación que los navegadores rechazan / es insegura.
-    allow_credentials=False,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+# [v2.3] En AWS Lambda el CORS lo pone la Function URL (infra/aws/caseritoai-function-url-cors.json).
+# Si FastAPI también lo pusiera, el navegador recibe DOS valores
+# ("Access-Control-Allow-Origin: *, https://caserito.hameraidata.com") y bloquea
+# la petición: así fallaba la página /pagar de la landing. La app móvil no usa
+# CORS, por eso nunca se notó. Fuera de Lambda (local, docker) lo pone FastAPI.
+import os as _os  # noqa: E402
+if not _os.environ.get("AWS_LAMBDA_FUNCTION_NAME"):
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.BACKEND_CORS_ORIGINS,
+        # [v2] Antes True. La app autentica con JWT en el header Authorization,
+        # no con cookies, así que no necesita credenciales CORS — y "*" + True
+        # es una combinación que los navegadores rechazan / es insegura.
+        allow_credentials=False,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
 
 # [v2] Compresión gzip de respuestas >= 1 KB (listas de clientes/ventas,
 # reportes, personalización con logo y QR en base64). Un JSON se reduce

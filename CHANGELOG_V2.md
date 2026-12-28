@@ -605,6 +605,14 @@ Solo en fiados a clientes (`MovimientoScreen.tsx`, lógica en `src/utils/validar
   - `/checkout` muestra «Empieza en 3 pasos».
   - La prueba gratis dice 7 días en todo el sitio (antes decía 14).
   - Términos y reembolsos sin «renovación automática».
+
+## 1.32 CORS: la landing no podía llamar a la API — v2.3
+
+- **Causa:** en Lambda, el header `Access-Control-Allow-Origin` salía dos veces: `*` de FastAPI y el origen de la Function URL. El navegador bloqueaba toda llamada desde `caserito.hameraidata.com` («Failed to fetch» / «NetworkError»).
+  - Por eso la web mostraba los precios de respaldo y no los de la BD.
+  - La app móvil no usa CORS, por eso nunca falló.
+- **Arreglo:** en Lambda, el CORS lo pone solo la Function URL; FastAPI lo agrega únicamente fuera de Lambda (local o docker). Prueba nueva.
+- **Landing:** un error de red muestra «No pudimos conectar» con un botón «Reintentar», en lugar de «Este enlace ya no sirve» o el texto técnico. Los precios de respaldo ahora coinciden con los de la BD.
 ## 2. Pipeline backend (`.github/workflows/deploy-caseritoai.yml`)
 
 | # | Cambio | Por qué |

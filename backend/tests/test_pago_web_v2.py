@@ -185,3 +185,13 @@ def test_el_cliente_pide_su_enlace_por_correo_sin_revelar_cuentas(monkeypatch):
     assert enviados[0][0] == correo and "/pagar?t=" in enviados[0][1]
     assert ver.status_code == 200
     assert n == 3 and len(enviados) == 3
+
+
+def test_en_lambda_el_cors_lo_pone_solo_la_function_url():
+    """Dos Access-Control-Allow-Origin (FastAPI + Function URL) hacen que el navegador
+    bloquee la landing. En Lambda, FastAPI no debe agregar el suyo."""
+    import os
+    from app.main import app
+    from fastapi.middleware.cors import CORSMiddleware
+    assert os.environ.get("AWS_LAMBDA_FUNCTION_NAME")
+    assert not any(m.cls is CORSMiddleware for m in app.user_middleware)
