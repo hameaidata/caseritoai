@@ -638,6 +638,10 @@ Solo en fiados a clientes (`MovimientoScreen.tsx`, lógica en `src/utils/validar
 6. **Todos los secretos de la BD cifrados** (`COLUMNAS_SECRETAS`): `cuentas_culqi.secret_key`, `configuracion_sistema.culqi_secret_key`, `configuracion_sistema.openai_api_key` y `configuracion_negocio.openai_api_key`.
    - La migración **0029** amplía esas columnas a `varchar(600)`, porque el texto cifrado de una clave de OpenAI no cabía en 200.
    - El job diario cifra lo que aún esté en texto plano, incluido lo pegado a mano por SQL.
+   - ⚠ **Incidente del deploy:** cambiar el tipo de una columna invalida las sentencias preparadas que guarda el pooler de Neon (PgBouncer). El seed falló con «cached statement plan is invalid» y la API respondía error en las consultas a esas tablas.
+     - **Solución:** reiniciar el compute de Neon (cierra las conexiones del pooler) y volver a correr el deploy.
+     - El seed ahora reintenta.
+     - **Regla:** evitar `ALTER COLUMN ... TYPE` en tablas usadas en cada petición; si hace falta, reiniciar el compute de Neon después de migrar.
 ## 2. Pipeline backend (`.github/workflows/deploy-caseritoai.yml`)
 
 | # | Cambio | Por qué |

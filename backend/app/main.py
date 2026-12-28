@@ -41,6 +41,22 @@ async def _seed_configuracion():
     Los valores reales (Culqi, OpenAI, planes) se gestionan desde el panel admin
     y se persisten en la base de datos; el seed solo garantiza que exista la fila.
     """
+    # [v2.3] Tras una migración que cambia el TIPO de una columna, el pooler de Neon puede
+    # devolver una sentencia preparada vieja ("cached statement plan is invalid"). SQLAlchemy
+    # invalida su caché con ese error: se reintenta con una sesión nueva.
+    from sqlalchemy.exc import NotSupportedError
+    for intento in range(3):
+        try:
+            await _seed_configuracion_una_vez()
+            return
+        except NotSupportedError as e:
+            if "InvalidCachedStatement" not in str(e) or intento == 2:
+                raise
+            logger.warning("Sentencia preparada inválida tras la migración; reintentando el seed (%s)", intento + 1)
+            await asyncio.sleep(2)
+
+
+async def _seed_configuracion_una_vez():
     async with AsyncSessionLocal() as db:
         result = await db.execute(select(ConfiguracionSistema).where(ConfiguracionSistema.id == 1))
         if not result.scalar_one_or_none():
