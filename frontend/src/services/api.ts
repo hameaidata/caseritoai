@@ -81,15 +81,16 @@ api.interceptors.response.use(
       }
     }
     // [v2.1] Minutos de voz del plan agotados (402 VOZ_AGOTADA): un solo aviso
-    // para todas las pantallas de voz. Al administrador se le ofrece mejorar
-    // el plan; a un empleado, avisar al administrador. La pantalla que llamó
+    // para todas las pantallas de voz. Al administrador se le ofrece ver el
+    // estado de su plan (sin pagos en la app: política de Google Play); a un
+    // empleado, avisar al administrador. La pantalla que llamó
     // ve `error.manejado` y no repite el mensaje.
     if (error.response?.status === 402 && error.response?.data?.codigo === 'VOZ_AGOTADA') {
       const d = error.response.data;
       error.manejado = true;
       const botones: any[] = [{ text: 'Entendido', style: 'cancel' }];
       if (d.puede_mejorar) {
-        botones.push({ text: 'Mejorar plan', onPress: () => router.push('/suscripcion') });
+        botones.push({ text: 'Ver mi plan', onPress: () => router.push('/suscripcion') });
       }
       Alert.alert('Minutos de voz agotados', String(d.detail), botones);
     }

@@ -557,6 +557,23 @@ Solo en fiados a clientes (`MovimientoScreen.tsx`, lógica en `src/utils/validar
 - **Costo en 0:** si el modelo no tenía precio en `modelos_ia`, el costo se guardaba en 0.
   - Ahora se usa un precio de respaldo (`voz_service.costo_estimado`): transcripción 0.006 USD/min (0.003 los modelos «mini»), texto 0.15 y 0.60 USD por millón de tokens.
   - La migración **0026** recalcula los consumos antiguos guardados en 0.
+
+## 1.30 Sin pagos dentro de la app (política de pagos de Google Play) — v2.3
+
+- **Suscripción** solo muestra el estado:
+  - Plan, fechas, días de prueba, minutos de voz y el premio de la prueba.
+  - Ya no hay precios, planes a la venta, formulario de Culqi ni «Solicitar activación».
+  - Nuevo «Actualizar estado»: trae el plan activado en el servidor y, si estaba bloqueado, desbloquea la app.
+  - Nuevo «Ayuda con mi cuenta» (WhatsApp de soporte, sin enlace de pago).
+- `CulqiCheckout.tsx` sale de la app: el cobro se hará fuera de ella (correo, WhatsApp, página web).
+  - Los endpoints `/suscripcion/pagar` y `/solicitar-contacto` siguen en el backend, sin cambios.
+- **Textos sin invitar a pagar:**
+  - Banner de la prueba: «Toca para ver el estado de tu cuenta».
+  - Voz agotada: botón «Ver mi plan».
+  - Mensajes 402 del servidor: «Tu plan no está activo. Tus datos siguen guardados…».
+  - Ayuda de Suscripción.
+  - Términos en Acerca de: sin precios viejos ni mención del procesador de pagos.
+- La activación manual del plan desde el panel del superadmin sigue igual.
 ## 2. Pipeline backend (`.github/workflows/deploy-caseritoai.yml`)
 
 | # | Cambio | Por qué |

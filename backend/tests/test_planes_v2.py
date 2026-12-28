@@ -216,7 +216,7 @@ def test_voz_se_bloquea_al_agotar_minutos_y_solo_al_admin_se_le_ofrece_mejorar(o
     r1, r2, r3, r4, cupo, filas = asyncio.run(go())
     assert r1.status_code == 200 and r2.status_code == 200, (r1.text, r2.text)
     assert r3.status_code == 402 and r3.json()["codigo"] == "VOZ_AGOTADA" and r3.json()["puede_mejorar"] is True
-    assert "Mejora tu plan" in r3.json()["detail"]
+    assert "estado de tu plan" in r3.json()["detail"] and "Mejora" not in r3.json()["detail"]
     assert r4.status_code == 402 and r4.json()["puede_mejorar"] is False and "administrador" in r4.json()["detail"]
     assert cupo["minutos_incluidos"] == 2 and cupo["minutos_usados"] == 2.0 and cupo["agotado"] is True
     assert [f["funcion"] for f in filas] == ["voz_cliente", "voz_venta"], "los bloqueados no consumen"

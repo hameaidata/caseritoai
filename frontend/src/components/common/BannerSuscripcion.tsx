@@ -38,7 +38,7 @@ export const BannerSuscripcion: React.FC<BannerSuscripcionProps> = ({
           {diasRestantes === 0 ? 'Tu prueba terminó' : diasRestantes === 1 ? 'Hoy es el último día de tu prueba' : `Te quedan ${diasRestantes} días de prueba`}
         </Text>
         <Text style={[styles.sub, { color: textColor }]}>
-          Toca para elegir tu plan y seguir sin interrupciones
+          Toca para ver el estado de tu cuenta
         </Text>
       </View>
       <Ionicons name="chevron-forward" size={moderateScale(16)} color={textColor} />

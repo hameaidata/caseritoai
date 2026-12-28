@@ -60,9 +60,9 @@ Desarrollado por hamer ai & data
 CaseritoAI es una herramienta de gestión para pequeños negocios. El usuario es responsable de la exactitud de los datos ingresados.
 
 2. SUSCRIPCIÓN
-• Periodo de prueba: 14 días con 10 operaciones diarias.
-• Plan Pro: S/29.00/mes con operaciones ilimitadas.
-• Los pagos se procesan a través de Culqi y no son reembolsables salvo falla técnica comprobada.
+• Periodo de prueba gratuito al registrarte; su duración se muestra en la sección Suscripción.
+• Las condiciones de cada plan se informan al momento de contratarlo.
+• Los pagos no son reembolsables salvo falla técnica comprobada.
 
 3. LIMITACIONES
 El servicio depende de conexión a internet. hamer ai & data no es responsable por pérdida de datos causada por falta de conectividad o fuerza mayor.

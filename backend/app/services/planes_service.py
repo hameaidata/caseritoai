@@ -43,7 +43,8 @@ class VozAgotada(Exception):
             base = f"Usaste los {incluidos} minutos de voz de la prueba gratuita."
         else:
             base = f"Se agotaron los {incluidos} minutos de voz de tu plan en este periodo."
-        extra = (" Mejora tu plan en Suscripción para seguir usando la voz."
+        # [v2.3] Sin invitar a pagar desde la app (política de pagos de Google Play).
+        extra = (" Puedes ver el estado de tu plan en Suscripción. Mientras tanto puedes registrar a mano."
                  if es_admin else " Avisa al administrador del negocio. Mientras tanto puedes registrar a mano.")
         self.mensaje = base + extra
         super().__init__(self.mensaje)

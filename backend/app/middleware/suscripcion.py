@@ -40,7 +40,7 @@ async def verificar_limite_operacion(
     if suscripcion.estado == EstadoSuscripcion.VENCIDA:
         raise HTTPException(
             status_code=status.HTTP_402_PAYMENT_REQUIRED,
-            detail="Suscripción vencida. Renueva tu plan para continuar."
+            detail="Tu plan no está activo. Tus datos siguen guardados sin ningún cambio."
         )
 
     if suscripcion.estado == EstadoSuscripcion.TRIAL:
@@ -83,7 +83,7 @@ async def verificar_limite_operacion(
             await db.commit()
             raise HTTPException(
                 status_code=status.HTTP_402_PAYMENT_REQUIRED,
-                detail="Tu suscripción ha vencido. Renueva para continuar."
+                detail="Tu plan no está activo. Tus datos siguen guardados sin ningún cambio."
             )
 
 
@@ -147,8 +147,8 @@ async def bloquear_si_suscripcion_vencida(
         raise HTTPException(
             status_code=402,
             detail=(
-                "Tu plan venció. Renueva tu suscripción para volver a usar "
-                "CaseritoAI — tus datos siguen guardados sin ningún cambio."
+                "Tu plan no está activo. Tus datos siguen guardados sin "
+                "ningún cambio."
             ),
         )
 
