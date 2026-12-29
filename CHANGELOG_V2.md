@@ -656,6 +656,10 @@ Solo en fiados a clientes (`MovimientoScreen.tsx`, lógica en `src/utils/validar
 - **Menú de abajo:** Inicio · Ventas · Fiados · Stock (antes 6 pestañas, muy cargado).
   - Compras y Reportes siguen en las tarjetas de Inicio (`href: null`).
   - La tarjeta Reportes la ve solo el administrador, como antes la pestaña.
+- **Inicio, resumen de deudas:**
+  - «Debes a proveedores» lo ve solo el administrador. El empleado ve solo «Te deben tus clientes», en una tarjeta a lo ancho.
+  - Arreglado «S/NaN»: el backend manda `saldo = null` de proveedores a los empleados y se sumaba como NaN.
+  - Diseño más suave: tarjetas blancas con borde fino, ícono en un círculo de color tenue y monto en gris oscuro. Al tocar una tarjeta se abre Fiados o Compras.
 - **Panel de administración:** las 5 secciones (Usuarios, Dispositivos, Diseño, Cobro QR, Compras) eran píldoras apretadas y con el texto cortado. Ahora se desplazan a lo ancho, con espacio entre ellas, texto completo e ícono más grande.
 ## 2. Pipeline backend (`.github/workflows/deploy-caseritoai.yml`)
 

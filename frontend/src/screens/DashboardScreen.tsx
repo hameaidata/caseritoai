@@ -9,7 +9,6 @@ import { Ionicons } from '@expo/vector-icons';
 
 import { useAuthStore } from '../store/authStore';
 import { suscripcionApi, clientesApi, proveedoresApi, inventarioApi } from '../services/api';
-import { Card } from '../components/common/Card';
 import { BannerSuscripcion } from '../components/common/BannerSuscripcion';
 import { PremioPrueba } from '../components/common/PremioPrueba';
 import { Colors, Typography, Spacing, Radius, moderateScale, Shadow } from '../theme';
@@ -57,10 +56,12 @@ export default function DashboardScreen() {
       const alertasTotal = (alertaData.productos_bajo_stock?.length || 0) + (alertaData.productos_por_vencer?.length || 0);
       setStats({
         totalClientes: clientes.length,
-        clientesConDeuda: clientes.filter((c: any) => parseFloat(c.saldo) > 0).length,
-        montoClientes: clientes.reduce((s: number, c: any) => s + parseFloat(c.saldo), 0),
+        // [v2.3] parseFloat(null) = NaN: el backend no manda montos de proveedores a los
+        // empleados (saldo = null). Se suma 0 en vez de mostrar «S/NaN».
+        clientesConDeuda: clientes.filter((c: any) => (parseFloat(c.saldo) || 0) > 0).length,
+        montoClientes: clientes.reduce((s: number, c: any) => s + (parseFloat(c.saldo) || 0), 0),
         totalProveedores: proveedores.length,
-        montoProveedores: proveedores.reduce((s: number, p: any) => s + parseFloat(p.saldo), 0),
+        montoProveedores: proveedores.reduce((s: number, p: any) => s + (parseFloat(p.saldo) || 0), 0),
         totalProductos: (alertaData.productos_bajo_stock?.length || 0),
         alertasStock: alertasTotal,
       });
@@ -176,22 +177,33 @@ export default function DashboardScreen() {
         {limite?.es_trial && <View style={{ paddingHorizontal: Spacing.base, marginTop: Spacing.md }}><PremioPrueba compacto /></View>}
 
         {/* Stats */}
+        {/* [v2.3] Resumen suave: tarjetas blancas con un ícono en un círculo de color tenue.
+            La deuda con proveedores es SOLO del administrador; el empleado ve únicamente
+            lo que le deben los clientes (en una tarjeta a lo ancho). */}
         <View style={styles.statsGrid}>
-          <Card style={[styles.statCard, { borderLeftColor: Colors.danger, borderLeftWidth: 4 }]}>
-            <Text style={styles.statLabel}>Deuda clientes</Text>
-            <Text style={[styles.statMonto, { color: Colors.danger }]}>
-              S/{stats.montoClientes.toFixed(2)}
-            </Text>
-            <Text style={styles.statSub}>{stats.clientesConDeuda} de {stats.totalClientes} clientes</Text>
-          </Card>
+          <TouchableOpacity activeOpacity={0.85} style={[styles.statCard, !usuario?.es_admin && styles.statCardAncho]}
+            onPress={() => router.navigate('/(tabs)/clientes')}>
+            <View style={[styles.statIcono, { backgroundColor: Colors.dangerLight }]}>
+              <Ionicons name="people-outline" size={moderateScale(18)} color={Colors.danger} />
+            </View>
+            <View style={{ flex: usuario?.es_admin ? undefined : 1 }}>
+              <Text style={styles.statLabel}>Te deben tus clientes</Text>
+              <Text style={styles.statMonto} numberOfLines={1} adjustsFontSizeToFit>S/{stats.montoClientes.toFixed(2)}</Text>
+              <Text style={styles.statSub}>{stats.clientesConDeuda} de {stats.totalClientes} {stats.totalClientes === 1 ? 'cliente' : 'clientes'} con deuda</Text>
+            </View>
+            {!usuario?.es_admin && <Ionicons name="chevron-forward" size={moderateScale(18)} color={Colors.gray400} />}
+          </TouchableOpacity>
 
-          <Card style={[styles.statCard, { borderLeftColor: Colors.warning, borderLeftWidth: 4 }]}>
-            <Text style={styles.statLabel}>Deuda proveedores</Text>
-            <Text style={[styles.statMonto, { color: Colors.warning }]}>
-              S/{stats.montoProveedores.toFixed(2)}
-            </Text>
-            <Text style={styles.statSub}>{stats.totalProveedores} proveedores</Text>
-          </Card>
+          {usuario?.es_admin && (
+            <TouchableOpacity activeOpacity={0.85} style={styles.statCard} onPress={() => router.navigate('/(tabs)/proveedores')}>
+              <View style={[styles.statIcono, { backgroundColor: Colors.warningLight }]}>
+                <Ionicons name="storefront-outline" size={moderateScale(18)} color={Colors.warning} />
+              </View>
+              <Text style={styles.statLabel}>Debes a proveedores</Text>
+              <Text style={styles.statMonto} numberOfLines={1} adjustsFontSizeToFit>S/{stats.montoProveedores.toFixed(2)}</Text>
+              <Text style={styles.statSub}>{stats.totalProveedores} {stats.totalProveedores === 1 ? 'proveedor' : 'proveedores'}</Text>
+            </TouchableOpacity>
+          )}
         </View>
 
         {/* Accesos rápidos */}
@@ -302,10 +314,14 @@ const styles = StyleSheet.create({
   opsText: { fontSize: Typography.sm, color: Colors.primary, textAlign: 'center' },
   opsBold: { fontWeight: Typography.bold },
   statsGrid: { flexDirection: 'row', gap: Spacing.sm, margin: Spacing.base },
-  statCard: { flex: 1, overflow: 'hidden' },
-  statLabel: { fontSize: Typography.xs, color: Colors.textSecondary, fontWeight: Typography.medium },
-  statMonto: { fontSize: Typography['2xl'], fontWeight: Typography.extrabold, marginVertical: Spacing.xs },
-  statSub: { fontSize: Typography.xs, color: Colors.textSecondary },
+  statCard: { flex: 1, backgroundColor: Colors.white, borderRadius: Radius.xl, borderWidth: 1, borderColor: Colors.border,
+              padding: Spacing.base, gap: Spacing.xs, ...Shadow.sm },
+  statCardAncho: { flexDirection: 'row', alignItems: 'center', gap: Spacing.md },
+  statIcono: { width: moderateScale(36), height: moderateScale(36), borderRadius: moderateScale(18),
+               alignItems: 'center', justifyContent: 'center', marginBottom: Spacing.xs },
+  statLabel: { fontSize: Typography.xs, color: Colors.textSecondary, fontWeight: Typography.medium, letterSpacing: 0.2 },
+  statMonto: { fontSize: Typography.xl, fontWeight: Typography.bold, color: Colors.textPrimary, marginVertical: 2 },
+  statSub: { fontSize: Typography.xs, color: Colors.gray400 },
   sectionTitle: { fontSize: Typography.lg, fontWeight: Typography.semibold, color: Colors.textPrimary, marginHorizontal: Spacing.base, marginBottom: Spacing.sm },
   quickGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.sm, marginHorizontal: Spacing.base, marginBottom: Spacing.xl },
   quickCard: { width: '47.5%', borderRadius: Radius.xl, padding: Spacing.base, gap: Spacing.xs, ...Shadow.md },
