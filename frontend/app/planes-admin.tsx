@@ -17,7 +17,7 @@ import {
   View, Text, StyleSheet, ScrollView, TouchableOpacity, TextInput, Switch,
   ActivityIndicator, Modal, KeyboardAvoidingView, Platform, Alert, Share,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import Toast from 'react-native-toast-message';
@@ -294,10 +294,11 @@ export default function PlanesAdminScreen() {
 // ── Editores ────────────────────────────────────────────────────────────────
 
 function Hoja({ titulo, children, onCerrar, onGuardar, guardando }: any) {
+  const insets = useSafeAreaInsets();   // [v2.3] que los botones del celular no tapen Guardar
   return (
     <Modal visible transparent animationType="slide" onRequestClose={onCerrar}>
       <KeyboardAvoidingView style={s.modalFondo} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <View style={s.modal}>
+        <View style={[s.modal, { paddingBottom: Spacing.lg + insets.bottom }]}>
           <Text style={s.title}>{titulo}</Text>
           <ScrollView keyboardShouldPersistTaps="handled">{children}</ScrollView>
           <View style={[s.fila, { marginTop: Spacing.md }]}>

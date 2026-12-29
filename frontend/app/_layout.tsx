@@ -2,7 +2,8 @@ import { useEffect, useRef } from 'react';
 import { AppState, StyleSheet, View } from 'react-native';
 import { Stack, useRouter, useSegments } from 'expo-router';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
-import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+import { Colors } from '../src/theme';
 import Toast from 'react-native-toast-message';
 import { toastConfig, instalarToastLegible } from '../src/utils/toastConfig';
 import { useAuthStore } from '../src/store/authStore';
@@ -141,6 +142,10 @@ export default function RootLayout() {
     <GestureHandlerRootView style={{ flex: 1 }}>
       <SafeAreaProvider>
         <AuthGuard />
+        {/* [v2.3] Android dibuja de borde a borde (SDK 54): los botones del celular o la
+            barra de gestos tapaban el menú de abajo y los botones finales de cada pantalla.
+            Este SafeAreaView deja libre solo la franja que tapa esa barra (0 si no hay). */}
+        <SafeAreaView style={{ flex: 1, backgroundColor: Colors.white }} edges={['bottom']}>
         <Stack screenOptions={{ headerShown: false }}>
           <Stack.Screen name="login" />
           <Stack.Screen name="register" />
@@ -169,6 +174,7 @@ export default function RootLayout() {
           <Stack.Screen name="negocios" />
           <Stack.Screen name="reportes-contables" />
         </Stack>
+        </SafeAreaView>
 
         {/* Se muestra encima SOLO mientras se valida la sesion guardada al
             abrir la app (loadingInicial) - evita el hueco en blanco que

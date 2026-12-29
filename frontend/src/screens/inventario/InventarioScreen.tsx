@@ -3,7 +3,7 @@ import {
   View, Text, FlatList, StyleSheet, TouchableOpacity,
   TextInput, RefreshControl, ActivityIndicator, Alert, Modal, ScrollView,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { useFocusEffect } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
@@ -72,6 +72,7 @@ const ProductoItem = memo(({ item, onPress }: { item: Producto; onPress: (id: st
 ));
 
 export default function InventarioScreen() {
+  const insets = useSafeAreaInsets();   // [v2.3] hojas de abajo sobre los botones del celular
   const router = useRouter();
   const { usuario } = useAuthStore();
   const esAdmin = usuario?.es_admin ?? false;
@@ -414,7 +415,7 @@ export default function InventarioScreen() {
       {/* [v2.2] Fusionar duplicados ya ingresados */}
       <Modal visible={verDuplicados} transparent animationType="slide" onRequestClose={() => setVerDuplicados(false)}>
         <View style={styles.revFondo}>
-          <View style={styles.revHoja}>
+          <View style={[styles.revHoja, { paddingBottom: Spacing.xl + insets.bottom }]}>
             <Text style={styles.revTitulo}>Productos duplicados</Text>
             <Text style={styles.revAyuda}>
               Al fusionar queda un solo producto con la suma del stock, y su historial (ventas, fiados, compras, kárdex) pasa a él.
@@ -462,7 +463,7 @@ export default function InventarioScreen() {
       {/* [v2.2] Códigos que ya existen: se suma el stock; el administrador elige el nombre */}
       <Modal visible={!!revision} transparent animationType="slide" onRequestClose={() => setRevision(null)}>
         <View style={styles.revFondo}>
-          <View style={styles.revHoja}>
+          <View style={[styles.revHoja, { paddingBottom: Spacing.xl + insets.bottom }]}>
             <Text style={styles.revTitulo}>Productos que ya existen</Text>
             <Text style={styles.revAyuda}>
               {revision?.existentes.length} código{revision?.existentes.length === 1 ? '' : 's'} del Excel ya

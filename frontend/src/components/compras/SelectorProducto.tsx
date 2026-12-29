@@ -1,6 +1,9 @@
 /** [v2.2] Buscar y elegir un producto del inventario (para una línea de compra). */
 import React, { useEffect, useState } from 'react';
-import { Modal, View, Text, TextInput, FlatList, TouchableOpacity, StyleSheet, ActivityIndicator } from 'react-native';
+import {
+  View, Text, TextInput, FlatList, TouchableOpacity, StyleSheet, ActivityIndicator,
+} from 'react-native';
+import { Modal } from '../common/Modal';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { inventarioApi } from '../../services/api';

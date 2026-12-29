@@ -23,13 +23,15 @@ import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { Colors, Typography, Spacing, Radius, Shadow, moderateScale } from '../../theme';
 import { useActualizacionApp } from '../../hooks/useActualizacionApp';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 export const BannerActualizacion: React.FC = () => {
   const nativa = useActualizacionApp();
+  const insets = useSafeAreaInsets();   // [v2.3] sobre los botones del celular
 
   if (nativa.disponible) {
     return (
-      <View style={[styles.contenedor, Shadow.lg]} pointerEvents="box-none">
+      <View style={[styles.contenedor, { bottom: Spacing.xl + insets.bottom }, Shadow.lg]} pointerEvents="box-none">
         <View style={styles.tarjeta}>
           <Ionicons name="arrow-up-circle" size={moderateScale(22)} color={Colors.warning} />
           <View style={styles.textos}>

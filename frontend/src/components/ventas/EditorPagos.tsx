@@ -5,7 +5,10 @@
  * corrección de pago y la corrección de productos.
  */
 import React, { useEffect, useState } from 'react';
-import { View, Text, TextInput, TouchableOpacity, StyleSheet, Modal, FlatList, ScrollView } from 'react-native';
+import {
+  View, Text, TextInput, TouchableOpacity, StyleSheet, FlatList, ScrollView,
+} from 'react-native';
+import { Modal } from '../common/Modal';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { clientesApi } from '../../services/api';

@@ -1,8 +1,8 @@
 import React, { useState, useEffect, useCallback, memo } from 'react';
 import {
-  Modal, View, Text, StyleSheet, FlatList, TouchableOpacity,
-  TextInput, ActivityIndicator,
+  View, Text, StyleSheet, FlatList, TouchableOpacity, TextInput, ActivityIndicator,
 } from 'react-native';
+import { Modal } from './Modal';
 import * as Contacts from 'expo-contacts';
 import { Ionicons } from '@expo/vector-icons';
 import Toast from 'react-native-toast-message';

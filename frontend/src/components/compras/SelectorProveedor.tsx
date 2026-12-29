@@ -1,6 +1,9 @@
 /** [v2.2] Elegir un proveedor existente o escribir uno nuevo (se crea al guardar la compra). */
 import React, { useEffect, useState } from 'react';
-import { Modal, View, Text, TextInput, FlatList, TouchableOpacity, StyleSheet } from 'react-native';
+import {
+  View, Text, TextInput, FlatList, TouchableOpacity, StyleSheet,
+} from 'react-native';
+import { Modal } from '../common/Modal';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { proveedoresApi } from '../../services/api';

@@ -642,6 +642,14 @@ Solo en fiados a clientes (`MovimientoScreen.tsx`, lógica en `src/utils/validar
      - **Solución:** reiniciar el compute de Neon (cierra las conexiones del pooler) y volver a correr el deploy.
      - El seed ahora reintenta.
      - **Regla:** evitar `ALTER COLUMN ... TYPE` en tablas usadas en cada petición; si hace falta, reiniciar el compute de Neon después de migrar.
+
+## 1.34 Los botones del celular ya no tapan el menú — v2.3
+
+- **Causa:** desde Expo SDK 54 / RN 0.81, Android dibuja la app de borde a borde. Los botones del celular (atrás · inicio · recientes) o la barra de gestos quedaban encima del menú de abajo y de los botones finales de cada pantalla.
+- **Raíz (`app/_layout.tsx`):** un `SafeAreaView` con `edges={['bottom']}` envuelve todas las pantallas y deja libre solo la franja que tapa la barra del sistema (0 si no hay barra).
+  - Las pantallas que ya tenían su propio `SafeAreaView` no suman margen doble, porque mide lo que de verdad se superpone.
+- **Modales a pantalla completa:** nuevo `components/common/Modal.tsx` (mismo uso que el de react-native) que envuelve el contenido en un `SafeAreaView` arriba y abajo. Se usa en admin, negocios, proveedor, detalle de venta, contactos, selectores de producto y proveedor, editor de pagos y perfil del cliente.
+- **Hojas que suben desde abajo** (Planes, Culqi e IA; revisión de inventario) y aviso de actualización: margen inferior con `useSafeAreaInsets`.
 ## 2. Pipeline backend (`.github/workflows/deploy-caseritoai.yml`)
 
 | # | Cambio | Por qué |
