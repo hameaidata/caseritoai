@@ -603,21 +603,21 @@ export default function AdminScreen() {
         <View style={{ width: moderateScale(22) }} />
       </View>
 
-      {/* Tabs */}
-      <View style={styles.tabs}>
+      {/* Tabs — [v2.3] desplazables y con aire entre ellas (antes 5 apretadas y cortadas) */}
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.tabsScroll} contentContainerStyle={styles.tabs}>
         {TABS.map(t => (
           <TouchableOpacity
             key={t.key}
             style={[styles.tab, tab === t.key && styles.tabActivo]}
             onPress={() => setTab(t.key)}
           >
-            <Ionicons name={t.icon as any} size={moderateScale(14)} color={tab === t.key ? Colors.primary : Colors.textSecondary} />
+            <Ionicons name={t.icon as any} size={moderateScale(16)} color={tab === t.key ? Colors.primary : Colors.textSecondary} />
             <Text style={[styles.tabLabel, tab === t.key && styles.tabLabelActivo]} numberOfLines={1}>
               {t.label}
             </Text>
           </TouchableOpacity>
         ))}
-      </View>
+      </ScrollView>
 
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scroll}>
 
@@ -762,10 +762,12 @@ const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: Colors.background },
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: Spacing.base, paddingVertical: Spacing.md },
   headerTitle: { fontSize: Typography.lg, fontWeight: '700' as any, color: Colors.textPrimary },
-  tabs: { flexDirection: 'row', marginHorizontal: Spacing.base, marginBottom: Spacing.sm, backgroundColor: Colors.gray100, borderRadius: Radius.lg, padding: 3 },
-  tab: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 3, paddingVertical: Spacing.sm, borderRadius: Radius.md },
-  tabActivo: { backgroundColor: Colors.white, ...Shadow.sm },
-  tabLabel: { fontSize: Typography.xs, color: Colors.textSecondary, fontWeight: '500' as any },
+  tabsScroll: { flexGrow: 0, marginBottom: Spacing.md },
+  tabs: { flexDirection: 'row', gap: Spacing.sm, paddingHorizontal: Spacing.base, paddingVertical: 2 },
+  tab: { flexDirection: 'row', alignItems: 'center', gap: Spacing.xs, paddingVertical: Spacing.sm, paddingHorizontal: Spacing.md,
+         borderRadius: Radius.full, backgroundColor: Colors.gray100, borderWidth: 1, borderColor: Colors.border },
+  tabActivo: { backgroundColor: Colors.white, borderColor: Colors.primary, ...Shadow.sm },
+  tabLabel: { fontSize: Typography.sm, color: Colors.textSecondary, fontWeight: '500' as any },
   tabLabelActivo: { color: Colors.primary, fontWeight: '700' as any },
   scroll: { paddingHorizontal: Spacing.base, paddingBottom: Spacing['3xl'], gap: Spacing.sm },
   crearBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: Spacing.sm, backgroundColor: Colors.primary, borderRadius: Radius.lg, paddingVertical: Spacing.md, marginBottom: Spacing.xs },

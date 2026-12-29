@@ -236,12 +236,14 @@ export default function DashboardScreen() {
             <Text style={styles.quickSub}>Proveedores · Crédito</Text>
           </TouchableOpacity>
 
-          {/* Reportes */}
+          {/* Reportes — [v2.3] solo el administrador (ya no está en el menú de abajo) */}
+          {usuario?.es_admin && (
           <TouchableOpacity style={[styles.quickCard, { backgroundColor: Colors.gray600 }]} onPress={() => router.navigate('/(tabs)/reportes')}>
             <Ionicons name="bar-chart" size={moderateScale(28)} color={Colors.white} />
             <Text style={styles.quickLabel}>Reportes</Text>
             <Text style={styles.quickSub}>PDF y Excel</Text>
           </TouchableOpacity>
+          )}
 
           {/* Solo administrador */}
           {usuario?.es_admin && (

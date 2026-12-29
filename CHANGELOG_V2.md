@@ -650,6 +650,13 @@ Solo en fiados a clientes (`MovimientoScreen.tsx`, lógica en `src/utils/validar
   - Las pantallas que ya tenían su propio `SafeAreaView` no suman margen doble, porque mide lo que de verdad se superpone.
 - **Modales a pantalla completa:** nuevo `components/common/Modal.tsx` (mismo uso que el de react-native) que envuelve el contenido en un `SafeAreaView` arriba y abajo. Se usa en admin, negocios, proveedor, detalle de venta, contactos, selectores de producto y proveedor, editor de pagos y perfil del cliente.
 - **Hojas que suben desde abajo** (Planes, Culqi e IA; revisión de inventario) y aviso de actualización: margen inferior con `useSafeAreaInsets`.
+
+## 1.35 Menú de abajo con 4 pestañas y panel de administración con aire — v2.3
+
+- **Menú de abajo:** Inicio · Ventas · Fiados · Stock (antes 6 pestañas, muy cargado).
+  - Compras y Reportes siguen en las tarjetas de Inicio (`href: null`).
+  - La tarjeta Reportes la ve solo el administrador, como antes la pestaña.
+- **Panel de administración:** las 5 secciones (Usuarios, Dispositivos, Diseño, Cobro QR, Compras) eran píldoras apretadas y con el texto cortado. Ahora se desplazan a lo ancho, con espacio entre ellas, texto completo e ícono más grande.
 ## 2. Pipeline backend (`.github/workflows/deploy-caseritoai.yml`)
 
 | # | Cambio | Por qué |
