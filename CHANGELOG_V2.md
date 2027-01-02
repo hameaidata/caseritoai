@@ -661,6 +661,17 @@ Solo en fiados a clientes (`MovimientoScreen.tsx`, lógica en `src/utils/validar
   - Arreglado «S/NaN»: el backend manda `saldo = null` de proveedores a los empleados y se sumaba como NaN.
   - Diseño más suave: tarjetas blancas con borde fino, ícono en un círculo de color tenue y monto en gris oscuro. Al tocar una tarjeta se abre Fiados o Compras.
 - **Panel de administración:** las 5 secciones (Usuarios, Dispositivos, Diseño, Cobro QR, Compras) eran píldoras apretadas y con el texto cortado. Ahora se desplazan a lo ancho, con espacio entre ellas, texto completo e ícono más grande.
+
+## 1.36 R8: código del release optimizado y ofuscado — v2.3
+
+- **Aviso de Play Console** «La optimización de código DEX está por debajo de nuestro umbral» (ofuscación 1 %, plazo feb 2027).
+  - Se activan `android.enableMinifyInReleaseBuilds` y `android.enableShrinkResourcesInReleaseBuilds` en `android/gradle.properties`.
+  - También en `expo-build-properties` de `app.json`, por si se regenera la carpeta android.
+- **`proguard-rules.pro`:**
+  - Conserva los métodos que React Native llama por reflexión (`@ReactMethod`, `@ReactProp`).
+  - Conserva el módulo nativo propio `com.caseritoai.app.*`.
+- El `.aab` incluye el archivo de mapeo: los errores en Android vitals se ven con nombres reales.
+- ⚠ **Probar el build en prueba interna antes de pasarlo a la prueba cerrada:** R8 puede romper librerías que usan reflexión.
 ## 2. Pipeline backend (`.github/workflows/deploy-caseritoai.yml`)
 
 | # | Cambio | Por qué |

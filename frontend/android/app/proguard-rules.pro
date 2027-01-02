@@ -11,4 +11,15 @@
 -keep class com.swmansion.reanimated.** { *; }
 -keep class com.facebook.react.turbomodule.** { *; }
 
+# [v2.3] Con R8 activo (gradle.properties). React Native llama por reflexión a los
+# métodos marcados con @ReactMethod / @ReactProp: no se deben renombrar ni borrar.
+-keepclassmembers class * {
+    @com.facebook.react.bridge.ReactMethod *;
+    @com.facebook.react.uimanager.annotations.ReactProp *;
+    @com.facebook.react.uimanager.annotations.ReactPropGroup *;
+}
+# Módulo nativo propio (RecreateActivityModule) y su paquete
+-keep class com.caseritoai.app.** { *; }
+-dontwarn com.facebook.react.**
+
 # Add any project specific keep options here:
